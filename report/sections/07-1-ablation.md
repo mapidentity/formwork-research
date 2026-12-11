@@ -59,7 +59,7 @@ All five arms with tooling share the checks. Pooled against the 48 baseline runs
 | `auto` | 746 | 323 | 12–60 |
 | `repl` | 54 | 90 | 14–44 |
 
-The medians over all runs are the same in every arm (20–31 s). What the REPL arms remove is the tail: a shell command that hangs runs into its timeout (three minutes by default) and returns nothing; an evaluation or test run started through the tools is stopped when it stalls and reports where.
+The medians over all runs are the same in every arm (20–31 s). What the REPL arms remove is the tail. In `conv`, 13 shell commands ran longer than 30 seconds — nine experiments typed as `clojure -e '…'`, four test runs — and hold 1,302 of the arm's 1,581 seconds of tool time; six of them ended in a timeout or with the heap exhausted and returned nothing useful. In `repl` the whole arm used 169 seconds of tool time and the longest call of any kind took 32 seconds: experiments go through an evaluation that has a deadline and is stopped with a report when it stalls.
 
 **Tools the model has to choose** [M]. In `repl` the model started tests through `clj_test` 1.8 times per run and still through the shell 1.0 times; it used `clj_eval` in 14 of 24 runs. In `full` it used `clj_replace_form` in 8 of 24 runs (1.2 calls per run, next to 4.9 exact-text edits), `clj_insert_form` in 7 and `clj_outline` in 3. The share of changes made through the shell falls from 18–20% (`conv`, `check`, `auto`) to 7–9% where a REPL is offered.
 
