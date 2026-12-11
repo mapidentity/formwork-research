@@ -14,14 +14,16 @@ Every experiment that produced data, including those stopped early and those sup
 | repair-bench | accuracy of delimiter repair on synthetic damage | 400 files × 8 kinds of damage × 4 policies; no model | done (v4 with the final code) | 7.2 |
 | E08 | the ablation, final tools | `conv`, `check`, `repl`, `full` × 8 × 3, interleaved | ⟨status⟩ (paused and resumed once; second half on a slightly newer code version) | 7.1 |
 | E08b | does automatic verification add to it | `auto`, `auto-repl` × 8 × 3 | ⟨status⟩ | 7.1 |
-| E09 | edit interfaces in isolation | 40 edit items × 6 interfaces × none / high; one request each | ⟨status⟩ | 7.4 |
+| E09 | edit interfaces in isolation | 40 edit items × 6 interfaces × none / high; one request each | done (480 trials) | 7.4 |
+| E09b | is E09 biased against interfaces that need several calls | 40 items × `edit`, `sexp`, `lines`, `form` × none / high, the model told that it has one response | ⟨status⟩ | 7.4 |
+| E09c | do the non-thinking sampling settings hurt exact-text edits | 40 items × `edit`, `write` × two sampling variants, thinking off | ⟨status⟩ | 7.3 |
 | E10 | does the Pi arm work | 2 smoke runs, stub scenarios | done (not evidence) | 7.6 |
 | E11 | does clojure-mcp already solve it | `cmcp-repl`, `cmcp-full` × 8 × ⟨reps⟩ | ⟨status⟩ (paused once for server load) | 7.6 |
-| E13 | does the effect carry over to an existing harness | Pi without / with the extension, 8 × 2 | ⟨status⟩ | 7.6 |
+| E13 | does the effect carry over to an existing harness | Pi without / with the extension, 8 × 2 | ⟨status⟩ (the extension arm was restarted with the version that also runs the tests; 5 runs of the earlier version are kept but not compared) | 7.6 |
 | E14 | which idiom intervention changes the code | 161 problems × default / skill text / examples / lint feedback / review pass | ⟨status⟩ | 7.5 |
 | E15 | storefront pilot | 1 run recorded | stopped on purpose (pilot for load, not analysed) | — |
 | E16 | can tooling substitute for reasoning | `conv` vs tooling arm × effort none / low, 8 × 2 | ⟨status⟩ | 7.3 |
-| E17 | larger project; project map; clojure-mcp again | 9 storefront development tasks × 2 × 4 arms | ⟨status⟩ | 7.7 |
+| E17 | larger project; project map; clojure-mcp again | 9 storefront development tasks × 2 × 5 arms (`conv`, `auto`, `auto-repl`, `auto-repl+map`, `cmcp-repl`) | ⟨status⟩ | 7.7 |
 | E18 | confirmation on tasks never used for design | 8 held-out storefront tasks × 3 × 2 arms | ⟨status⟩ | 7.8 |
 | E19 | do sampling settings matter with thinking off | 161 problems × 4 sampling variants | ⟨status⟩ | 7.3 |
 | Qwen Code | does the hook adapter work in a real harness | stub scenarios + 1 real-model session | done (verification, not a comparison) | 7.6 |
