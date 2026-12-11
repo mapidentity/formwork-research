@@ -32,3 +32,20 @@ Every experiment that produced data, including those stopped early and those sup
 | Qwen Code | does the hook adapter work in a real harness | stub scenarios + 1 real-model session | done (verification, not a comparison) | 7.6 |
 
 Not run, and why: fine-tuning (no training access, Section 10); grammar-constrained decoding in the agentic loop (collides with thinking on this server, Section 2); embedding retrieval *inside the agent* (the server's embeddings endpoint does not answer; offline, with a local embedding model, it is compared in Section 7.9, and the largest project fits a one-page map); OpenCode, ECA, Aider and Psi as harness arms (time; studied from source, Section 6).
+
+**The brief's illustrative matrix (§20) and what stands for each row here.**
+
+| Brief | Intervention | Here |
+|---|---|---|
+| A | conventional coding tools | `conv` (E02, E08, E17, E18) |
+| B | A + idiomatic instructions | single requests only: the skill-text and examples variants of E14 |
+| C | A + Clojure MCP REPL tools | `cmcp-repl` (E17, E11) |
+| D | A + Clojure MCP structural editing | `cmcp-full` (E11) |
+| E | + optimized tool interfaces | the edit-interface benchmark (E09) and `full` (E08) |
+| F | + semantic code retrieval | offline comparison of eight methods (7.9); the project-map arm (E17) |
+| G | + automatic validation | `check`, `auto` (E08, E08b, E17) |
+| H | + optimized REPL workflows | `repl`, `auto-repl` (E08, E08b, E17) |
+| I | best combination | the arm selected by the rule fixed in advance (E17 → E18) |
+| J | I + optimized inference configuration | reasoning effort and sampling: E01, E19, E09c, E16 |
+| K | I + LoRA adapter | not possible with the access given (Section 10) |
+| L | best overall | Section 11 |

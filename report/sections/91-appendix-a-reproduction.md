@@ -77,3 +77,26 @@ Each run directory `results/EXP/CONFIG/TASK/rN/` holds the full record: `trace.j
 ### A.6 What the programme cost
 
 ⟨totals table: python3 scripts/totals.py --md, at the end⟩
+
+### A.7 The brief's metrics and where they are reported
+
+| Metric (brief, §22) | How it is recorded | Where |
+|---|---|---|
+| Task success rate; semantic correctness | hidden tests on a fresh copy of the final workspace in a fresh JVM; runs whose visible tests were green and hidden tests red are counted separately | every results table; 7.1, 8.3 |
+| Syntax correctness | reader errors as events, the turns until each was cleared, final files that do not read | 4.2, 4.3, 7.1 |
+| Idiomatic quality | style-linter findings introduced and fixed, state and loop forms, lines, each against the reference solution | 7.5 |
+| Input, cached and output tokens | per response from the server's usage record; thinking tokens separately | results tables; A.6 |
+| Inference cycles | turns | results tables |
+| Tool calls, failed tool calls, failed edits, file reads | per run by tool and by kind of failure | 4.2, 4.3, 7.4 |
+| Bytes returned by tools; context growth | characters of tool results by kind; first and largest prompt of a run | 4.2, 8.4, 7.3 |
+| Correction cycles | every turn attributed to building or to repairing a reader, compile, runtime or test failure; episodes with their length | 4.2, 7.1 |
+| Repeated actions | identical calls without a change in between | 8.2 |
+| Retrieval precision | offline: rank of the definitions a task changes, recall at a token budget | 7.9 |
+| Time to first valid edit | turns before the first change | 4.2 |
+| Time to successful completion; model and tool time | compute seconds per run and per passed run: generation time as the server reports it, tool time, and prompt time at the measured rate (Section 3.5); wall-clock time is not used because it measures the queue for the single slot | results tables |
+| Unnecessary modifications; diff size | lines against the reference; text changed by whole-file rewrites outside the requested change; comment lines lost | 7.5, 7.3, 4.2 |
+| Human intervention | none in any run | — |
+| Regression rate | not separate: the hidden suites contain the visible tests, so a regression fails the run | — |
+| GPU resources | not measurable with the access given | 12.2 |
+| Successful tasks per million tokens, per unit of compute; tokens and cycles per successful task | `scripts/combined.py`: passes per million output tokens and per compute hour, output tokens and turns per passed run, failed runs included in the cost | 7.1, 7.7, 7.8 |
+| Correct edits per model invocation | not computed; the nearest figures are changes per run and failed edits per run | 4.2, 7.4 |

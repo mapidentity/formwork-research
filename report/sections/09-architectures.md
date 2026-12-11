@@ -29,6 +29,22 @@ Four architectures were considered. Three were built and run with the model at l
 | **Extensibility** | add tools (each one more choice for the model) | add checks (each one more deterministic note); the two tool layers remain optional | unconstrained | — |
 | **Community value** | exists | new: measured, harness-neutral; plus the benchmark, which lets anyone re-measure with their own model | fragmenting: another harness | low until the tooling is stable |
 
-### 9.2 Conclusion
+### 9.2 Where each responsibility belongs
+
+The brief names nine places where a responsibility can live (§19). The allocation this study supports [J, from the measurements cited]:
+
+| Place | Belongs there | Does not belong there | Evidence |
+|---|---|---|---|
+| The model | deciding what to change and writing it as text; choosing what to try | counting delimiters; remembering to verify; building well-formed structural arguments | 7.1, 7.4 |
+| The inference server | the reasoning-effort setting; a prefix cache that survives a few interleaved conversations | syntax by grammar (it collides with thinking here) | 2, 7.3 |
+| The general-purpose harness | the loop, the four tools, permissions, context management, and a way for others to post-process tool results | Clojure knowledge | 6.5 |
+| A harness extension | calling one command after a tool result and appending what it prints; registering two tools | logic of its own (the adapters here are 100–260 lines) | 7.6 |
+| An MCP server | the optional tools, for clients without hooks | the core benefit: a server cannot see the harness's own edits, and its tools must be chosen | 6.5, 7.6 |
+| A reusable Clojure library | repair, check, test-run delta, condensed reports, form addressing | anything that needs a model | 5 |
+| A persistent workspace service | only the project REPL, started on demand and ending by itself, and a state directory outside the project for deltas | a daemon the user has to manage | 5.2 |
+| Deterministic development tools | reading (edamame), rewriting (rewrite-clj), static analysis (clj-kondo), the project's test runner | — | 5.6 |
+| An external retrieval component | nothing at this project size | an embedding index and a second model | 7.9, 7.7 |
+
+### 9.3 Conclusion
 
 ⟨to be written from the results: which architecture; why not the others; what of A and C is kept as an optional layer.⟩
