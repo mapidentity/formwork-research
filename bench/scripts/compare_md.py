@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Markdown rendering of a `bench.compare` output file, for the report.
 
-    python3 scripts/compare_md.py results/tables/e17-compare.txt
+    python3 scripts/compare_md.py results/tables/e17-compare.txt [--measures pass,turns,out-tok]
 
 The text output of `bb -m bench.compare BASE ARM...` is read, not recomputed: every number printed
 here is a number of that file. One comparison arm gives a table with the two means, the paired
@@ -79,7 +79,14 @@ def pfmt(p):
 
 
 def main():
-    text = open(sys.argv[1]).read()
+    global MEASURES
+    args = sys.argv[1:]
+    if "--measures" in args:  # e.g. --measures pass,turns,out-tok
+        i = args.index("--measures")
+        keep = args[i + 1].split(",")
+        MEASURES = [m for m in MEASURES if m[0] in keep]
+        del args[i:i + 2]
+    text = open(args[0]).read()
     secs = sections(text)
     head = secs[0][0] if secs and "shared tasks" in secs[0][0] else ""
     means, diffs, ps, arms, base = {}, {}, {}, [], None

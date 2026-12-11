@@ -20,7 +20,7 @@ Consequences for the method:
 
 - **No fine-tuning experiments were possible** (no training endpoint, no GPU in the sandbox, no access to weights). Section 10 therefore assesses fine-tuning from the measured failure distribution and specifies a pipeline, as the brief asks for that case.
 - **No seeds.** A seed disables the prefix cache, which would change the cost profile under study. Stochasticity is handled by repetitions and paired statistics.
-- **One slot bounds the experimental capacity** at roughly 700k output tokens per hour regardless of the number of parallel workers. Experiments were sized in output tokens; the whole programme used about N million (Appendix A).
+- **One slot bounds the experimental capacity** at roughly 700k output tokens per hour regardless of the number of parallel workers. Experiments were sized in output tokens; what the whole programme used is in Appendix A.6.
 - **Output tokens dominate latency.** A cached input token is nearly free and an uncached one costs ≈0.2–0.5 ms; an output token costs ≈4–5 ms. For this deployment the order of optimization targets is therefore: fewer inference cycles and output tokens first, input tokens second. The order would differ for a deployment that pays per input token or has no prefix cache.
 - **The JSON-escaping failure class does not exist for this model family.** Code inside tool parameters is emitted raw. Results about edit formats elsewhere that are driven by escaping errors do not transfer.
 

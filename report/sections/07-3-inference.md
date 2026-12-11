@@ -64,8 +64,36 @@ By the rule fixed beforehand (highest single-shot pass count among the thinking-
 
 ### Can tooling substitute for thinking? (E16)
 
-⟨E16: conv and the tooling arm at thinking off (with the sampling chosen by the rule fixed in advance) and at low effort, 8 tasks × 2 runs each; against the default-effort runs of 7.1 — pass, turns, output tokens, compute⟩
+**Design.** The baseline and the arm with checks (`check`), each at low effort and with thinking switched off (sampling as chosen above), on the eight standalone tasks, two runs each: 64 runs, interleaved. The default-effort rows are the 24 runs per arm of 7.1, made earlier the same day; they are a reference, not part of the interleaving.
+
+{{table e16-status.txt}}
+
+{{table e16-combined-md.txt}}
+
+`check` against `conv` at low effort, and with thinking off:
+
+{{table e16-compare-low-md.txt}}
+
+{{table e16-compare-none-md.txt}}
+
+Each arm against its own default-effort runs:
+
+{{table e16-compare-conv-md.txt}}
+
+{{table e16-compare-check-md.txt}}
+
+By task:
+
+{{table e16-task-matrix.txt}}
+
+{{table e16-failures-md.txt}}
+
+⟨E16: reading — does the arm with checks lose less than the baseline when thinking is reduced; what low effort saves in agent runs; failures read.⟩
 
 ### How much context can be added before a simple edit suffers? (E20)
 
-⟨E20: the 40 edit items with the exact-text interface, with the other sources (≈ 17k tokens) or the whole project (≈ 33k tokens) added to the prompt before or after the file to change; against E09's arm without added context⟩
+**Design, reduced in advance** (journal 15:05): the 40 edit items with the exact-text interface and the whole project (about 33k tokens) placed in the prompt before the file to change, at default effort and, if time allowed, with thinking off; against E09's arm without added context (36 of 40 at default effort, 28 of 40 with thinking off). Reading rule fixed in advance: "no detectable effect up to about 33k tokens" if the result is within four items of E09's.
+
+{{pre e20-ctx-all-before-summary.txt}}
+
+⟨E20: reading by the rule above.⟩

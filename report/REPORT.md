@@ -102,7 +102,7 @@ Consequences for the method:
 
 - **No fine-tuning experiments were possible** (no training endpoint, no GPU in the sandbox, no access to weights). Section 10 therefore assesses fine-tuning from the measured failure distribution and specifies a pipeline, as the brief asks for that case.
 - **No seeds.** A seed disables the prefix cache, which would change the cost profile under study. Stochasticity is handled by repetitions and paired statistics.
-- **One slot bounds the experimental capacity** at roughly 700k output tokens per hour regardless of the number of parallel workers. Experiments were sized in output tokens; the whole programme used about N million (Appendix A).
+- **One slot bounds the experimental capacity** at roughly 700k output tokens per hour regardless of the number of parallel workers. Experiments were sized in output tokens; what the whole programme used is in Appendix A.6.
 - **Output tokens dominate latency.** A cached input token is nearly free and an uncached one costs ≈0.2–0.5 ms; an output token costs ≈4–5 ms. For this deployment the order of optimization targets is therefore: fewer inference cycles and output tokens first, input tokens second. The order would differ for a deployment that pays per input token or has no prefix cache.
 - **The JSON-escaping failure class does not exist for this model family.** Code inside tool parameters is emitted raw. Results about edit formats elsewhere that are driven by escaping errors do not transfer.
 
@@ -931,11 +931,94 @@ By the rule fixed beforehand (highest single-shot pass count among the thinking-
 
 ### Can tooling substitute for thinking? (E16)
 
-⟨E16: conv and the tooling arm at thinking off (with the sampling chosen by the rule fixed in advance) and at low effort, 8 tasks × 2 runs each; against the default-effort runs of 7.1 — pass, turns, output tokens, compute⟩
+**Design.** The baseline and the arm with checks (`check`), each at low effort and with thinking switched off (sampling as chosen above), on the eight standalone tasks, two runs each: 64 runs, interleaved. The default-effort rows are the 24 runs per arm of 7.1, made earlier the same day; they are a reference, not part of the interleaving.
+
+*INCOMPLETE DATA: 6 of the 64 runs of the design were recorded when these tables were generated (16:06); the numbers below describe those runs only and are not the result of the experiment.*
+
+| Configuration | Runs | Passed | 95% interval | Turns per run | Output tokens per run: mean (median) | per passed run | Compute s per run: mean (median) | of which tools | Passes per million output tokens | Passes per compute hour | Runs ended by a limit |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `e16-effort:conv@low` | 1 | 1 (100%) | 21–100 | 10.0 | 2,802 (2,802) | 2,802 | 14 (14) | 12% | 357 | 251 | 0 |
+| `e16-effort:check@low` | 3 | 3 (100%) | 44–100 | 26.0 | 9,838 (5,630) | 9,838 | 237 (31) | 80% | 102 | 15 | 1 |
+| `e16-effort:conv@none_t07` | 2 | 1 (50%) | 9–91 | 17.0 | 3,246 (3,246) | 6,491 | 86 (86) | 82% | 154 | 21 | 0 |
+| `e16-effort:check@none_t07` | 0 | 0 (nan%) | 0–0 | nan | nan (nan) | nan | nan (nan) | nan% | nan | nan | 0 |
+| `conv@high` | 24 | 20 (83%) | 64–93 | 17.7 | 7,230 (4,097) | 8,676 | 101 (27) | 65% | 115 | 30 | 1 |
+| `check@high` | 24 | 23 (96%) | 80–99 | 16.6 | 7,749 (4,325) | 8,085 | 101 (25) | 61% | 124 | 34 | 1 |
+
+`check` against `conv` at low effort, and with thinking off:
+
+*0 shared tasks; e16-effort:conv@low n=0, e16-effort:check@low n=0*
+
+| Measure | `conv@low` | `check@low` | Paired difference (95% interval over tasks) | p (permutation) |
+|---|---|---|---|---|
+
+*0 shared tasks; e16-effort:conv@none_t07 n=0, e16-effort:check@none_t07 n=0*
+
+| Measure | `conv@none_t07` | `check@none_t07` | Paired difference (95% interval over tasks) | p (permutation) |
+|---|---|---|---|---|
+
+Each arm against its own default-effort runs:
+
+*0 shared tasks; e08-st:conv n=0, e16-effort:conv@low n=0, e16-effort:conv@none_t07 n=0*
+
+| Difference from `conv` | `conv@low` | `conv@none_t07` |
+|---|---|---|
+
+| Mean over tasks | `conv` | `conv@low` | `conv@none_t07` |
+|---|---|---|---|
+| Passed | 0.0% | 0.0% | 0.0% |
+| Turns per run | 0.00 | 0.00 | 0.00 |
+| Output tokens per run | 0.00 | 0.00 | 0.00 |
+| Compute seconds per run | 0.00 | 0.00 | 0.00 |
+| of which in tools | 0.00 | 0.00 | 0.00 |
+| Turns repairing an unreadable file | 0.00 | 0.00 | 0.00 |
+| Turns on compile errors | 0.00 | 0.00 | 0.00 |
+| Largest prompt, tokens | 0.00 | 0.00 | 0.00 |
+| Prompt tokens per run, summed over requests | 0.00 | 0.00 | 0.00 |
+
+*0 shared tasks; e08-st:check n=0, e16-effort:check@low n=0, e16-effort:check@none_t07 n=0*
+
+| Difference from `check` | `check@low` | `check@none_t07` |
+|---|---|---|
+
+| Mean over tasks | `check` | `check@low` | `check@none_t07` |
+|---|---|---|---|
+| Passed | 0.0% | 0.0% | 0.0% |
+| Turns per run | 0.00 | 0.00 | 0.00 |
+| Output tokens per run | 0.00 | 0.00 | 0.00 |
+| Compute seconds per run | 0.00 | 0.00 | 0.00 |
+| of which in tools | 0.00 | 0.00 | 0.00 |
+| Turns repairing an unreadable file | 0.00 | 0.00 | 0.00 |
+| Turns on compile errors | 0.00 | 0.00 | 0.00 |
+| Largest prompt, tokens | 0.00 | 0.00 | 0.00 |
+| Prompt tokens per run, summed over requests | 0.00 | 0.00 | 0.00 |
+
+By task:
+
+| Task | `conv@low` | `check@low` | `conv@none_t07` | `check@none_t07` |
+|---|---|---|---|---|
+| st-04-lazy-streams |  | 1/1 (40) | **0/1 (18)** |  |
+| st-05-debug-sales |  | 1/1 (20) | 1/1 (16) |  |
+| st-06-rename-ns | 1/1 (10) |  |  |  |
+| st-08-rules-operators |  | 1/1 (18) |  |  |
+| **all** | **1/1** | **3/3** | **1/2** | **0/0** |
+
+*Cells: runs passed / runs, and in parentheses the mean number of turns; bold where a run failed.*
+
+*1 of 6 runs failed the hidden tests.*
+
+| Task | Configuration | Run | Ended | Turns | Output tokens | Hidden tests | Failing tests |
+|---|---|---|---|---|---|---|---|
+| st-04-lazy-streams | `conv@none_t07` | 1 | finished | 18 | 4,203 | 1 failures, 0 errors in 39 assertions | `dedupe-by-test` |
+
+⟨E16: reading — does the arm with checks lose less than the baseline when thinking is reduced; what low effort saves in agent runs; failures read.⟩
 
 ### How much context can be added before a simple edit suffers? (E20)
 
-⟨E20: the 40 edit items with the exact-text interface, with the other sources (≈ 17k tokens) or the whole project (≈ 33k tokens) added to the prompt before or after the file to change; against E09's arm without added context⟩
+**Design, reduced in advance** (journal 15:05): the 40 edit items with the exact-text interface and the whole project (about 33k tokens) placed in the prompt before the file to change, at default effort and, if time allowed, with thinking off; against E09's arm without added context (36 of 40 at default effort, 28 of 40 with thinking off). Reading rule fixed in advance: "no detectable effect up to about 33k tokens" if the result is within four items of E09's.
+
+⟨table not yet generated: e20-ctx-all-before-summary.txt⟩
+
+⟨E20: reading by the rule above.⟩
 
 
 ### 7.4 Edit interfaces (E09, E09b)
@@ -1017,13 +1100,17 @@ Not compared with the model: zipper paths, stable node identifiers, structural s
 | Tool names and descriptions | not varied. The names of the four conventional tools are those of Pi and Claude Code; the model called an optional form tool in 8 of 24 runs that offered it [M] | [H] untested: other names or descriptions change how often optional tools are chosen |
 | Schema complexity, parameter count, nesting, optional parameters | all tools flat, 1–4 parameters, code as raw text; 3,040 calls, none malformed (7.3) [M]. The interfaces that fail (expression, diff) fail on the *content* of an argument, not on the schema | nothing to gain from simpler schemas for this model; nesting and optional parameters were not varied |
 | Native function calling, structured output, grammar-constrained invocation | native calling works without exception; a grammar collides with thinking on this server (Section 2) [M] | native calling; no grammar |
-| Output format of results | ⟨format tokens: compact text against JSON and EDN for an outline, lint findings and a test report⟩ | ⟨⟩ |
+| Output format of results | [M] The same content as compact text, JSON and EDN, in characters: the outline of a 33-form source file 2,797 / 3,496 / 3,463 (pretty-printed 4,478 / 3,750); six linter findings 281 / 629 / 623; a failing test run 7,867 as the runner prints it, 2,874 condensed. Token counts by the server's own counter are below the table. The effect of the format on what the model does next was not measured | compact text, one item per line; nothing in the measurements argues for structured output towards the model |
 | Error format | the wording of the notes was revised once after reading the first traces: a repair note names the smallest change per line ("line 206: added `)`" instead of "removed `]`, added `)]`"), a nesting note names the line and the form it is indented under [one design iteration, not a controlled comparison] | a note names the file, the line, what was changed or found, and nothing else |
 | Discoverability, progressive disclosure, hierarchical discovery | not tested: with four to nine tools there is nothing to discover. clojure-mcp's sixteen definitions cost 30.5k characters in every request; 7.6 | [J] disclose by event (a note appears when it applies) rather than by catalogue |
 | Batched operations | the model batches by itself: 9–16% of turns with calls carry more than one call, and 22–40% of edit calls share a turn with another edit to the same file (Section 8) [M] | no batch tool needed; the checks run once per call and report per file |
 | Automatic validation, context enrichment, error recovery | 7.1, 7.2 [M] | the core of the design |
 | Many specialised tools or few powerful ones; clojure-mcp's tools unchanged, wrapped or selected | 7.6, 7.7 [M] | ⟨E11, E17⟩ |
 | Declarative edit programs, direct access to Clojure data structures | not tested beyond the expression interface | finding 1 argues against: they require well-formed expressions as arguments |
+
+Token counts of those payloads (`bb scripts/format_tokens.clj`; counted by the server, no generation):
+
+⟨table not yet generated: format-tokens.txt⟩
 
 **Limits.** One response per trial (finding 5); small files with the current text in the prompt, which favours exact matching and whole-file rewriting; one model; items from one code base written for this purpose; one trial per cell and item.
 
@@ -1111,7 +1198,47 @@ Fairness: server start (4.5–5.9 s) is not charged to clojure-mcp; a dead serve
 
 **What its tools do with delimiter errors** [M, scripted checks without the model]: `clojure_edit` completes closers missing at the end silently (the result is a diff, empty if nothing else changed); an extra closer *inside* the form is accepted without notice and changes the meaning (`(str/join "." (map #(…) path))` became `(str/join "." (map #(…)) path)`); `file_edit` repairs three missing closers silently, and reports success for an edit that loses a string quote and leaves the file unreadable; `clojure_edit_replace_sexp` does not repair. Namespaces are not reloaded automatically after an edit. A timed-out evaluation returns no partial output.
 
-**Results.** ⟨E11: runs, pass, turns, output tokens, compute seconds vs `conv`, `repl`, `auto-repl` on the same eight tasks; tool usage (how often `paren_repair`, `clojure_eval`, `clojure_edit` were called; share of test runs through `bash`); stale-code evaluations (evaluations after an edit without a reload); delimiter-repair turns; every failure read. Storefront arm in 7.7.⟩
+**Results.** Two runs per task and arm (reduced from three, journal 15:05); the rows for `conv`, `repl` and `auto-repl` are the runs of 7.1 on the same tasks, made earlier the same day.
+
+*INCOMPLETE DATA: 3 of the 32 runs of the design were recorded when these tables were generated (16:06); the numbers below describe those runs only and are not the result of the experiment.*
+
+| Configuration | Runs | Passed | 95% interval | Turns per run | Output tokens per run: mean (median) | per passed run | Compute s per run: mean (median) | of which tools | Passes per million output tokens | Passes per compute hour | Runs ended by a limit |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `conv` | 24 | 20 (83%) | 64–93 | 17.7 | 7,230 (4,097) | 8,676 | 101 (27) | 65% | 115 | 30 | 1 |
+| `repl` | 24 | 21 (88%) | 69–96 | 15.2 | 6,177 (4,395) | 7,059 | 37 (26) | 19% | 142 | 86 | 0 |
+| `auto-repl` | 24 | 21 (88%) | 69–96 | 15.1 | 7,909 (4,778) | 9,039 | 50 (31) | 23% | 111 | 63 | 2 |
+| `cmcp-repl` | 1 | 1 (100%) | 21–100 | 37.0 | 18,387 (18,387) | 18,387 | 358 (358) | 75% | 54 | 10 | 0 |
+| `cmcp-full` | 2 | 2 (100%) | 34–100 | 20.5 | 11,538 (11,538) | 11,538 | 433 (433) | 86% | 87 | 8 | 1 |
+
+*0 shared tasks; e08-st:conv n=0, e08-st:repl n=0, e08b-st-auto:auto-repl n=0, e11-cmcp-st:cmcp-repl n=0, e11-cmcp-st:cmcp-full n=0*
+
+| Difference from `conv` | `repl` | `auto-repl` | `cmcp-repl` | `cmcp-full` |
+|---|---|---|---|---|
+
+| Mean over tasks | `conv` | `repl` | `auto-repl` | `cmcp-repl` | `cmcp-full` |
+|---|---|---|---|---|---|
+| Passed | 0.0% | 0.0% | 0.0% | 0.0% | 0.0% |
+| Turns per run | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| Output tokens per run | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| Compute seconds per run | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| of which in tools | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| Turns repairing an unreadable file | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| Turns on compile errors | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| Largest prompt, tokens | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+| Prompt tokens per run, summed over requests | 0.00 | 0.00 | 0.00 | 0.00 | 0.00 |
+
+| Task | `cmcp-repl` | `cmcp-full` |
+|---|---|---|
+| st-02-cache-once |  | 1/1 (28) |
+| st-04-lazy-streams | 1/1 (37) |  |
+| st-07-simplify-logstats |  | 1/1 (13) |
+| **all** | **1/1** | **2/2** |
+
+*Cells: runs passed / runs, and in parentheses the mean number of turns; bold where a run failed.*
+
+*0 of 3 runs failed the hidden tests.*
+
+⟨E11: reading — tool usage (how often `paren_repair`, `clojure_eval`, `clojure_edit` were called; share of test runs through `bash`); delimiter-repair turns; every failure read. Storefront arm in 7.7.⟩
 
 #### Pi (E13)
 
@@ -1119,7 +1246,29 @@ Fairness: server start (4.5–5.9 s) is not charged to clojure-mcp; a dead serve
 
 An earlier arm with the first extension (checks only, no verification) was superseded before its results were looked at and stays in the data as an incomplete arm (5 runs).
 
-**Results.** ⟨E13: runs, pass, turns, output tokens per arm; notes delivered; whether the model used the registered tools; failures read.⟩
+**Results.** One run per task and arm (reduced from two, journal 15:05). Seconds are not reported: Pi's event stream carries no generation time per request.
+
+*INCOMPLETE DATA: 3 of the 16 runs of the design were recorded when these tables were generated (16:06); the numbers below describe those runs only and are not the result of the experiment.*
+
+*0 shared tasks; e13-pi-st:pi n=0, e13-pi-st:pi+formwork-next n=0*
+
+| Measure | `pi` | `pi+formwork-next` | Paired difference (95% interval over tasks) | p (permutation) |
+|---|---|---|---|---|
+
+| Task | `pi` | `pi+formwork-next` |
+|---|---|---|
+| st-01-lazy-import | 1/1 (7) |  |
+| st-03-macro-retry | 1/1 (12) |  |
+| st-04-lazy-streams |  |  |
+| st-06-rename-ns | 2/2 (10) |  |
+| st-07-simplify-logstats |  |  |
+| **all** | **4/4** | **0/0** |
+
+*Cells: runs passed / runs, and in parentheses the mean number of turns; bold where a run failed.*
+
+*0 of 9 runs failed the hidden tests.*
+
+⟨E13: reading — notes delivered; whether the model used the registered tools; failures read.⟩
 
 #### Qwen Code (hook adapter, verification only)
 
@@ -1163,75 +1312,75 @@ Rules fixed before the experiment (journal 13:27 and 14:22): candidates for the 
 
 **Results.**
 
-*INCOMPLETE DATA: 60 of the 108 runs of the design were recorded when these tables were generated (16:00); the numbers below describe those runs only and are not the result of the experiment.*
+*INCOMPLETE DATA: 66 of the 108 runs of the design were recorded when these tables were generated (16:07); the numbers below describe those runs only and are not the result of the experiment.*
 
 | Configuration | Runs | Passed | 95% interval | Turns per run | Output tokens per run: mean (median) | per passed run | Compute s per run: mean (median) | of which tools | Passes per million output tokens | Passes per compute hour | Runs ended by a limit |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `e17-sf-dev:conv` | 8 | 8 (100%) | 68–100 | 30.4 | 15,382 (15,162) | 15,382 | 91 (92) | 18% | 65 | 39 | 4 |
-| `e17-sf-dev:check` | 11 | 10 (91%) | 62–98 | 28.5 | 12,215 (11,168) | 13,437 | 185 (82) | 68% | 74 | 18 | 3 |
-| `e17-sf-dev:auto` | 10 | 9 (90%) | 60–98 | 22.6 | 12,656 (10,654) | 14,062 | 96 (82) | 36% | 71 | 34 | 2 |
-| `e17-sf-dev:auto-repl` | 12 | 10 (83%) | 55–95 | 24.3 | 11,337 (12,234) | 13,605 | 77 (75) | 28% | 74 | 39 | 1 |
-| `e17-sf-dev:auto-repl+map` | 11 | 11 (100%) | 74–100 | 25.3 | 12,981 (12,483) | 12,981 | 110 (89) | 42% | 77 | 33 | 1 |
-| `e17-sf-dev:cmcp-repl` | 8 | 7 (88%) | 53–98 | 31.0 | 12,134 (12,301) | 13,867 | 74 (73) | 19% | 72 | 42 | 4 |
+| `conv` | 8 | 8 (100%) | 68–100 | 30.4 | 15,382 (15,162) | 15,382 | 91 (92) | 18% | 65 | 39 | 4 |
+| `check` | 13 | 12 (92%) | 67–99 | 28.5 | 12,589 (13,085) | 13,638 | 170 (82) | 64% | 73 | 20 | 3 |
+| `auto` | 10 | 9 (90%) | 60–98 | 22.6 | 12,656 (10,654) | 14,062 | 96 (82) | 36% | 71 | 34 | 2 |
+| `auto-repl` | 13 | 11 (85%) | 58–96 | 25.2 | 11,705 (12,766) | 13,833 | 80 (78) | 29% | 72 | 38 | 1 |
+| `auto-repl+map` | 11 | 11 (100%) | 74–100 | 25.3 | 12,981 (12,483) | 12,981 | 110 (89) | 42% | 77 | 33 | 1 |
+| `cmcp-repl` | 11 | 9 (82%) | 52–95 | 31.2 | 12,151 (12,415) | 14,851 | 73 (73) | 18% | 67 | 40 | 6 |
 
 Differences from the baseline, paired by task. Percentages are relative to the baseline's mean; p is from the permutation test within tasks (Section 3.6); bold marks p < 0.05:
 
-*2 shared tasks; e17-sf-dev:conv n=2, e17-sf-dev:check n=2, e17-sf-dev:auto n=3, e17-sf-dev:auto-repl n=3, e17-sf-dev:auto-repl+map n=3, e17-sf-dev:cmcp-repl n=2*
+*3 shared tasks; e17-sf-dev:conv n=3, e17-sf-dev:check n=6, e17-sf-dev:auto n=5, e17-sf-dev:auto-repl n=4, e17-sf-dev:auto-repl+map n=4, e17-sf-dev:cmcp-repl n=3*
 
 | Difference from `conv` | `check` | `auto` | `auto-repl` | `auto-repl+map` | `cmcp-repl` |
 |---|---|---|---|---|---|
-| Passed | +0.0 points, p = 1.0 | +0.0 points, p = 1.0 | +0.0 points, p = 1.0 | +0.0 points, p = 1.0 | +0.0 points, p = 1.0 |
-| Turns per run | +15%, p = 0.50 | −28%, p = 0.17 | −17%, p = 0.66 | −50%, p = 0.34 | −21%, p = 0.50 |
-| Output tokens per run | −15%, p = 1.0 | −35%, p = 0.50 | −34%, p = 0.83 | −48%, p = 0.66 | −32%, p = 1.0 |
-| Compute seconds per run | −14%, p = 1.0 | −25%, p = 0.83 | −26%, p = 0.83 | −41%, p = 0.66 | −31%, p = 1.0 |
-| of which in tools | −1%, p = 1.0 | +31%, p = 0.34 | +24%, p = 0.84 | −13%, p = 0.83 | −24%, p = 1.0 |
-| Turns repairing an unreadable file | −89%, p = 0.50 | −100%, p = 0.17 | −94%, p = 0.17 | −100%, p = 0.17 | −67%, p = 0.50 |
-| Turns on compile errors | −100% | −50% | +75% | −100% | +200% |
-| Largest prompt, tokens | −14% | −23% | −18% | −36% | −23% |
-| Prompt tokens per run, summed over requests | +3% | −41% | −30% | −64% | −35% |
+| Passed | +0.0 points, p = 1.0 | −16.7 points, p = 1.0 | −33.3 points, p = 1.0 | +0.0 points, p = 1.0 | −33.3 points, p = 1.0 |
+| Turns per run | +16%, p = 0.37 | −15%, p = 0.49 | −6%, p = 0.84 | −35%, p = 0.34 | +20%, p = 1.0 |
+| Output tokens per run | −12%, p = 0.56 | −27%, p = 0.66 | −30%, p = 0.51 | −38%, p = 0.66 | −11%, p = 1.0 |
+| Compute seconds per run | −11%, p = 0.56 | −11%, p = 0.94 | −16%, p = 0.92 | −23%, p = 0.82 | −7%, p = 1.0 |
+| of which in tools | +0%, p = 1.0 | +76%, p = 0.060 | +62%, p = 0.41 | +46%, p = 0.67 | +6%, p = 1.0 |
+| Turns repairing an unreadable file | −89%, p = 0.11 | −100%, p = 0.17 | −94%, p = 0.17 | −100%, p = 0.17 | −22%, p = 1.0 |
+| Turns on compile errors | +100% | +150% | +125% | −50% | +750% |
+| Largest prompt, tokens | −10% | −17% | −17% | −27% | +3% |
+| Prompt tokens per run, summed over requests | +6% | −31% | −24% | −49% | +23% |
 
 | Mean over tasks | `conv` | `check` | `auto` | `auto-repl` | `auto-repl+map` | `cmcp-repl` |
 |---|---|---|---|---|---|---|
-| Passed | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
-| Turns per run | 23.5 | 27.0 | 17.0 | 19.5 | 11.8 | 18.5 |
-| Output tokens per run | 17,298 | 14,774 | 11,208 | 11,497 | 9,064 | 11,825 |
-| Compute seconds per run | 99.9 | 85.4 | 75.0 | 74.4 | 59.2 | 69.1 |
-| of which in tools | 15.7 | 15.5 | 20.6 | 19.4 | 13.6 | 11.9 |
-| Turns repairing an unreadable file | 4.50 | 0.50 | 0.00 | 0.25 | 0.00 | 1.50 |
-| Turns on compile errors | 1.00 | 0.00 | 0.50 | 1.75 | 0.00 | 3.00 |
-| Largest prompt, tokens | 27,175 | 23,427 | 20,940 | 22,191 | 17,528 | 20,916 |
-| Prompt tokens per run, summed over requests | 408,575 | 419,235 | 243,007 | 285,805 | 148,019 | 264,311 |
+| Passed | 100.0% | 100.0% | 83.3% | 66.7% | 100.0% | 66.7% |
+| Turns per run | 21.3 | 24.7 | 18.2 | 20.0 | 13.8 | 25.7 |
+| Output tokens per run | 14,184 | 12,473 | 10,353 | 9,864 | 8,757 | 12,691 |
+| Compute seconds per run | 82.5 | 73.2 | 73.8 | 69.0 | 63.4 | 76.7 |
+| of which in tools | 13.5 | 13.5 | 23.8 | 21.8 | 19.8 | 14.4 |
+| Turns repairing an unreadable file | 3.00 | 0.33 | 0.00 | 0.17 | 0.00 | 2.33 |
+| Turns on compile errors | 0.67 | 1.33 | 1.67 | 1.50 | 0.33 | 5.67 |
+| Largest prompt, tokens | 23,118 | 20,885 | 19,106 | 19,288 | 16,776 | 23,728 |
+| Prompt tokens per run, summed over requests | 330,892 | 351,651 | 229,167 | 252,690 | 168,198 | 406,375 |
 
 The four arms with checks pooled against the baseline. This comparison was added to the analysis plan when a third of the runs had been seen (journal 15:37) and is therefore secondary:
 
-*6 shared tasks; e17-sf-dev:conv n=8, tooling n=29*
+*6 shared tasks; e17-sf-dev:conv n=8, tooling n=32*
 
 | Measure | `conv` | `tooling` | Paired difference (95% interval over tasks) | p (permutation) |
 |---|---|---|---|---|
 | Passed | 100.0% | 94.4% | −5.6 points [−19.8, +8.7] | 1.0 |
-| Turns per run | 28.9 | 25.2 | −3.71 (−13%) [−11.0, +3.55] | 0.27 |
-| Output tokens per run | 14,662 | 11,480 | −3,181 (−22%) [−8,977, +2,614] | 0.055 |
-| Compute seconds per run | 87.5 | 80.2 | −7.25 (−8%) [−41.6, +27.1] | 0.50 |
-| of which in tools | 16.1 | 24.4 | +8.25 (+51%) [−1.08, +17.6] | 0.051 |
-| **Turns repairing an unreadable file** | **2.50** | **0.46** | **−2.04 (−82%) [−5.66, +1.57]** | **0.047** |
-| Turns on compile errors | 2.08 | 2.14 | +0.06 (+3%) [−1.66, +1.78] |  |
-| Largest prompt, tokens | 28,080 | 24,170 | −3,909 (−14%) [−12,403, +4,585] |  |
-| Prompt tokens per run, summed over requests | 567,914 | 418,995 | −148,919 (−26%) [−372,970, +75,132] |  |
+| Turns per run | 28.9 | 25.9 | −3.03 (−10%) [−9.97, +3.91] | 0.33 |
+| Output tokens per run | 14,662 | 11,753 | −2,909 (−20%) [−8,817, +2,999] | 0.071 |
+| Compute seconds per run | 87.5 | 82.0 | −5.49 (−6%) [−40.8, +29.8] | 0.59 |
+| **of which in tools** | **16.1** | **24.8** | **+8.68 (+54%) [−0.45, +17.8]** | **0.045** |
+| **Turns repairing an unreadable file** | **2.50** | **0.40** | **−2.10 (−84%) [−5.60, +1.40]** | **0.040** |
+| Turns on compile errors | 2.08 | 2.17 | +0.09 (+4%) [−1.62, +1.79] |  |
+| Largest prompt, tokens | 28,080 | 24,530 | −3,549 (−13%) [−12,273, +5,175] |  |
+| Prompt tokens per run, summed over requests | 567,914 | 434,705 | −133,208 (−23%) [−365,904, +99,488] |  |
 
 By task:
 
 | Task | `conv` | `check` | `auto` | `auto-repl` | `auto-repl+map` | `cmcp-repl` |
 |---|---|---|---|---|---|---|
-| sf-01-money-allocation | 1/1 (31) | 1/1 (36) | 1/1 (22) | 1/1 (21) | 1/1 (12) | 1/1 (22) |
+| sf-01-money-allocation | 1/1 (31) | 2/2 (32) | 1/1 (22) | 1/1 (21) | 1/1 (12) | 1/1 (22) |
 | sf-02-discount-type | 2/2 (30) | 1/1 (28) | 2/2 (34) | 2/2 (40) |  |  |
 | sf-04-reserve-race |  | **1/2 (33)** | 1/1 (18) | 1/1 (30) | 2/2 (38) |  |
-| sf-06-audited-store | 1/1 (17) | 2/2 (19) | **1/2 (20)** | **0/1 (21)** | 1/1 (18) |  |
+| sf-06-audited-store | 1/1 (17) | 2/2 (19) | **1/2 (20)** | **0/1 (21)** | 1/1 (18) | **0/1 (40)** |
 | sf-08-tags-500 |  | 1/1 (33) | 1/1 (40) | 1/1 (16) | 2/2 (38) | 2/2 (33) |
-| sf-10-schema-region | 2/2 (40) | 1/1 (40) |  | 1/1 (31) | 1/1 (21) | **0/1 (40)** |
-| sf-12-shipping-tests | 1/1 (16) | 1/1 (18) | 2/2 (12) | 2/2 (18) | 2/2 (12) | 1/1 (15) |
-| sf-13-search-all-tags | 1/1 (40) | 2/2 (28) |  | 1/1 (22) | 1/1 (38) | 2/2 (40) |
-| sf-16-simplify-allocate |  |  | 1/1 (13) | **1/2 (18)** | 1/1 (12) | 1/1 (25) |
-| **all** | **8/8** | **10/11** | **9/10** | **10/12** | **11/11** | **7/8** |
+| sf-10-schema-region | 2/2 (40) | 1/1 (40) |  | 1/1 (31) | 1/1 (21) | **1/2 (40)** |
+| sf-12-shipping-tests | 1/1 (16) | 2/2 (22) | 2/2 (12) | 2/2 (18) | 2/2 (12) | 1/1 (15) |
+| sf-13-search-all-tags | 1/1 (40) | 2/2 (28) |  | 2/2 (28) | 1/1 (38) | 2/2 (40) |
+| sf-16-simplify-allocate |  |  | 1/1 (13) | **1/2 (18)** | 1/1 (12) | 2/2 (20) |
+| **all** | **8/8** | **12/13** | **9/10** | **11/13** | **11/11** | **9/11** |
 
 *Cells: runs passed / runs, and in parentheses the mean number of turns; bold where a run failed.*
 
@@ -1239,64 +1388,73 @@ By task:
 
 **The map.** `auto-repl+map` against `auto-repl`, which differ only in the map:
 
-*8 shared tasks; e17-sf-dev:auto-repl n=10, e17-sf-dev:auto-repl+map n=11*
+*8 shared tasks; e17-sf-dev:auto-repl n=11, e17-sf-dev:auto-repl+map n=11*
 
 | Measure | `auto-repl` | `auto-repl+map` | Paired difference (95% interval over tasks) | p (permutation) |
 |---|---|---|---|---|
-| Passed | 81.3% | 100.0% | +18.8 points [−12.4, +49.9] | 0.50 |
-| Turns per run | 22.1 | 23.7 | +1.56 (+7%) [−8.84, +12.0] | 0.68 |
-| Output tokens per run | 10,528 | 12,242 | +1,714 (+16%) [−2,471, +5,899] | 0.35 |
-| Compute seconds per run | 72.3 | 98.8 | +26.5 (+37%) [−21.8, +74.8] | 0.31 |
-| of which in tools | 20.9 | 38.3 | +17.5 (+84%) [−17.9, +52.8] | 0.42 |
-| Turns repairing an unreadable file | 0.31 | 0.13 | −0.19 (−60%) [−0.50, +0.12] | 0.49 |
-| Turns on compile errors | 2.44 | 2.19 | −0.25 (−10%) [−1.83, +1.33] |  |
-| Largest prompt, tokens | 21,010 | 25,222 | +4,212 (+20%) [−3,663, +12,087] |  |
-| Prompt tokens per run, summed over requests | 323,446 | 450,919 | +127,472 (+39%) [−179,768, +434,713] |  |
+| Passed | 81.3% | 100.0% | +18.8 points [−12.4, +49.9] | 0.51 |
+| Turns per run | 22.9 | 23.7 | +0.75 (+3%) [−8.90, +10.4] | 0.84 |
+| Output tokens per run | 10,912 | 12,242 | +1,329 (+12%) [−2,431, +5,090] | 0.41 |
+| Compute seconds per run | 75.3 | 98.8 | +23.5 (+31%) [−24.0, +71.0] | 0.38 |
+| of which in tools | 22.1 | 38.3 | +16.3 (+74%) [−19.4, +52.0] | 0.47 |
+| Turns repairing an unreadable file | 0.31 | 0.13 | −0.19 (−60%) [−0.50, +0.12] | 0.50 |
+| Turns on compile errors | 2.38 | 2.19 | −0.19 (−8%) [−1.78, +1.41] |  |
+| Largest prompt, tokens | 21,569 | 25,222 | +3,653 (+17%) [−3,802, +11,108] |  |
+| Prompt tokens per run, summed over requests | 346,477 | 450,919 | +104,442 (+30%) [−183,825, +392,709] |  |
 
 ⟨E17 map: turns before the first change, calls that look, reading.⟩
 
 **clojure-mcp's REPL profile.** `cmcp-repl` against `auto-repl` (the comparison with the baseline is in the table of differences above):
 
-*6 shared tasks; e17-sf-dev:auto-repl n=8, e17-sf-dev:cmcp-repl n=8*
+*7 shared tasks; e17-sf-dev:auto-repl n=10, e17-sf-dev:cmcp-repl n=11*
 
 | Measure | `auto-repl` | `cmcp-repl` | Paired difference (95% interval over tasks) | p (permutation) |
 |---|---|---|---|---|
-| Passed | 91.7% | 83.3% | −8.3 points [−59.9, +43.3] | 0.83 |
-| **Turns per run** | **21.0** | **29.2** | **+8.17 (+39%) [−0.65, +17.0]** | **0.021** |
-| Output tokens per run | 10,809 | 11,956 | +1,146 (+11%) [−1,416, +3,709] | 0.30 |
-| Compute seconds per run | 73.6 | 72.2 | −1.33 (−2%) [−17.8, +15.1] | 0.91 |
-| of which in tools | 20.9 | 13.0 | −7.90 (−38%) [−19.9, +4.07] | 0.19 |
-| Turns repairing an unreadable file | 0.25 | 0.83 | +0.58 (+233%) [−1.06, +2.22] | 0.50 |
-| Turns on compile errors | 2.42 | 3.00 | +0.58 (+24%) [−1.82, +2.99] |  |
-| Largest prompt, tokens | 22,290 | 25,637 | +3,347 (+15%) [−3,119, +9,814] |  |
-| Prompt tokens per run, summed over requests | 330,818 | 518,180 | +187,362 (+57%) [−40,942, +415,666] |  |
+| Passed | 78.6% | 78.6% | +0.0 points [−26.7, +26.7] | 1.0 |
+| **Turns per run** | **21.9** | **30.0** | **+8.07 (+37%) [+0.32, +15.8]** | **0.026** |
+| Output tokens per run | 10,648 | 12,267 | +1,619 (+15%) [−1,611, +4,849] | 0.29 |
+| Compute seconds per run | 74.9 | 74.2 | −0.68 (−1%) [−19.2, +17.9] | 0.93 |
+| **of which in tools** | **23.1** | **13.2** | **−9.80 (−43%) [−18.7, −0.92]** | **0.012** |
+| Turns repairing an unreadable file | 0.21 | 1.29 | +1.07 (+500%) [−0.71, +2.85] | 0.26 |
+| Turns on compile errors | 2.14 | 4.14 | +2.00 (+93%) [−1.57, +5.57] |  |
+| Largest prompt, tokens | 21,670 | 25,979 | +4,309 (+20%) [−2,836, +11,453] |  |
+| Prompt tokens per run, summed over requests | 336,516 | 530,313 | +193,797 (+58%) [−23,908, +411,501] |  |
 
 ⟨E17 clojure-mcp: how often its three tools were called and in how many runs; where tests were run; delimiter-repair turns; reading.⟩
 
 **Failures.** Every failed run was read. The facts:
 
-*5 of 60 runs failed the hidden tests.*
+*6 of 66 runs failed the hidden tests.*
 
 | Task | Configuration | Run | Ended | Turns | Output tokens | Hidden tests | Failing tests |
 |---|---|---|---|---|---|---|---|
 | sf-04-reserve-race | `check` | 2 | compute-timeout | 26 | 10,671 | 187 failures, 0 errors in 707 assertions | `concurrent-orders-for-the-last-units`, `reserve-all-works-with-any-stock-store`, `stock-is-conserved-when-reservations-are-given-back`, `reserve-all-never-oversells` and 1 more |
 | sf-06-audited-store | `auto` | 1 | finished | 15 | 7,541 | 7 failures, 13 errors in 464 assertions | `entries-are-stamped-by-the-clock` |
 | sf-06-audited-store | `auto-repl` | 1 | finished | 21 | 6,599 | 2 failures, 0 errors in 558 assertions | `low-stock-query` |
+| sf-06-audited-store | `cmcp-repl` | 1 | max-turns | 40 | 14,423 | did not run to a summary | last line: /tmp/clojure-16163360504305141051.edn |
 | sf-10-schema-region | `cmcp-repl` | 2 | max-turns | 40 | 13,198 | did not run to a summary | last line: /tmp/clojure-17361434235102017099.edn |
 | sf-16-simplify-allocate | `auto-repl` | 1 | finished | 16 | 14,866 | 45 failures, 0 errors in 516 assertions |  |
 
-⟨E17 failures: the cause of each, from the traces.⟩
+What each failed run shows, from its trace (⟨E17 failures: list complete up to run 61 of 108; add later failures and the summary by cause⟩):
+
+| Run | What happened | Kind |
+|---|---|---|
+| sf-16, `auto-repl`, run 1 | The rewritten allocation drops the sign of negative amounts. The model did write a differential test against the original in the REPL, but the test could not fail: its comparison function compared one vector with nothing, its random sign was never negative, and the one negative example it printed (−100 split three ways as 34, 33, 33) went unremarked. The visible tests have no negative case. | semantic; a self-made check that checks nothing |
+| sf-04, `check`, run 2 | Twenty-six turns, 822 s of tool time: race-reproduction scripts written under `/tmp` hang (shell commands of 300 s and 240 s). When the compute budget ended, the first half of the fix was in place and the reservation over several items was untouched. | budget lost to hanging commands; the stall watchdog covers test runs only |
+| sf-06, `auto`, run 1 | The task specifies `(audited-store inner {:clock f})`; the model implemented `(audited-store inner clock)` and wrote its own tests to match. | a stated requirement missed; own tests confirm the misreading |
+| sf-06, `auto-repl`, run 1 | The task asks for a vector of pairs from `low-stock`; the model's docstring says "vector", its code returns the lazy sequence of `sort-by`, and its tests compare with `=`, which holds between a vector and a sequence with the same elements. | a stated requirement missed; Clojure's sequence equality hides it from the model's tests |
+| sf-10, `cmcp-repl`, run 2 | Thirty-four turns exploring the schema library in the REPL and in its unpacked jar under `/tmp`; the first edit came at turn 35 of 40, and the run ended with code that does not compile. | exploration without a budget |
 
 **Selection.** The rule as applied by `scripts/select_e18.py`:
 
 ```text
-check           runs 11  passes 10  output tokens per run    12215
+check           runs 13  passes 12  output tokens per run    12589
 auto            runs 10  passes  9  output tokens per run    12656
-auto-repl       runs 12  passes 10  output tokens per run    11337
+auto-repl       runs 13  passes 11  output tokens per run    11705
 auto-repl+map   runs 11  passes 11  output tokens per run    12981
 NOT FINAL: arms without 18 runs: check, auto, auto-repl, auto-repl+map
-highest pass count 11; within one pass: check, auto-repl, auto-repl+map
-fewest output tokens per run among those 11337; within 5%: auto-repl
+highest pass count 12; within one pass: check, auto-repl, auto-repl+map
+fewest output tokens per run among those 11705; within 5%: auto-repl
 selected: auto-repl
 ```
 
@@ -1934,7 +2092,7 @@ Runners skip what a results file already contains, so every command can be inter
 | E19 | `bb -m bench.oneshot --exp e19-sampling --dataset humaneval-clj-fixed --variants none,none+t07,none+nt,low+t06` |
 | E14 | `bb -m bench.oneshot --exp e14-idiom --dataset humaneval-clj-fixed --variants low,low+skill,low+examples,low+lint,low+review` |
 | E17 | `bb -m bench.run run --exp e17-sf-dev --configs conv,check,auto,auto-repl,auto-repl+map,cmcp-repl --tasks 'sf-*' --split dev --reps 2 --workers 4` |
-| E18 | `python3 scripts/select_e18.py` prints the arm selected on the development tasks (⟨S⟩); then `bb -m bench.run run --exp e18-sf-heldout --configs conv,⟨S⟩ --tasks 'sf-03*,sf-05*,sf-09*,sf-14*,sf-07*,sf-11*,sf-15*,sf-17*' --reps 3 --workers 4` |
+| E18 | `python3 scripts/select_e18.py` prints the arm selected on the development tasks (Section 7.7 gives its output); then, with that arm in place of `ARM`, `bb -m bench.run run --exp e18-sf-heldout --configs conv,ARM --tasks 'sf-03*,sf-05*,sf-09*,sf-14*,sf-07*,sf-11*,sf-15*,sf-17*' --reps 3 --workers 4` |
 | E16 | `bb -m bench.run run --exp e16-effort --configs 'conv@low,check@low,conv@none_t07,check@none_t07' --tasks 'st-*' --reps 2 --workers 2` |
 | E11 | `bb -m bench.run run --exp e11-cmcp-st --configs cmcp-repl,cmcp-full --tasks 'st-*' --reps 2 --workers 2` (needs the clojure-mcp server jar; `bench/README.md`) |
 | E13 | `bb -m bench.pi run --exp e13-pi-st --tasks 'st-*' --reps 1 --workers 2` and the same with `--extension /workspace/formwork/adapters/pi/formwork-next.ts --jvm-guard true` (needs Pi and the key-injecting proxy, `scripts/model_proxy.sh start`) |
@@ -1972,7 +2130,38 @@ Each run directory `results/EXP/CONFIG/TASK/rN/` holds the full record: `trace.j
 
 ### A.6 What the programme cost
 
-⟨totals table: python3 scripts/totals.py --md, at the end⟩
+Generated by `python3 scripts/totals.py --md` from the recorded runs:
+
+| Experiment | Unit | Units | Model requests | Prompt tokens evaluated or cached | Output tokens | of which thinking | Server time (h) |
+|---|---|---|---|---|---|---|---|
+| `e01` | single-shot items | 483 | 483 | 103,379 | 285,849 | 167,878 | 0.37 |
+| `e02-baseline` | agent runs | 24 | 429 | 4,494,585 | 194,617 | 104,331 | 0.28 |
+| `e03-semantics` | single-shot items | 390 | 390 | 39,838 | 289,812 | 269,884 | 0.37 |
+| `e04-check-v1` | agent runs | 14 | 198 | 1,567,703 | 83,059 | 41,691 | 0.12 |
+| `e05-repl` | agent runs | 20 | 318 | 2,887,883 | 141,414 | 63,162 | 0.22 |
+| `e05-smoke` | edit trials | 12 | 12 | 22,212 | 4,758 | 0 | 0.01 |
+| `e06-full` | agent runs | 20 | 281 | 2,383,655 | 122,490 | 62,612 | 0.20 |
+| `e07-check` | agent runs | 16 | 203 | 2,295,107 | 121,621 | 74,123 | 0.19 |
+| `e08-st` | agent runs | 96 | 1,517 | 14,208,319 | 653,917 | 323,934 | 1.05 |
+| `e08b-st-auto` | agent runs | 48 | 757 | 8,666,559 | 381,832 | 197,741 | 0.62 |
+| `e09-edit` | edit trials | 480 | 480 | 1,057,780 | 239,056 | 22,432 | 0.35 |
+| `e09b-edit-oneresponse` | edit trials | 146 | 146 | 329,289 | 36,002 | 7,506 | 0.06 |
+| `e09c-edit-sampling` | edit trials | 161 | 161 | 323,727 | 155,921 | 0 | 0.21 |
+| `e10-pi-smoke` | agent runs | 2 | 19 | 76,788 | 5,151 | 1,893 | 0.01 |
+| `e10-pi-stub` | agent runs | 1 | 9 | 23,400 | 720 | 30 | 0.00 |
+| `e10-pi-stub2` | agent runs | 1 | 9 | 23,400 | 720 | 30 | 0.00 |
+| `e10-pi-stub3` | agent runs | 1 | 9 | 23,400 | 720 | 30 | 0.00 |
+| `e11-cmcp-st` | agent runs | 3 | 78 | 1,500,550 | 41,463 | 22,931 | 0.10 |
+| `e13-pi-st` | agent runs | 9 | 105 | 692,856 | 50,329 | 26,025 | 0.08 |
+| `e14-idiom` | single-shot items | 56 | 56 | 9,475 | 29,937 | 20,932 | 0.04 |
+| `e14-smoke` | single-shot items | 9 | 9 | 4,866 | 9,807 | 7,130 | 0.01 |
+| `e15-sf-pilot` | agent runs | 1 | 19 | 326,773 | 9,838 | 5,274 | 0.02 |
+| `e16-effort` | agent runs | 6 | 122 | 1,082,365 | 38,807 | 15,790 | 0.06 |
+| `e17-sf-dev` | agent runs | 66 | 1,787 | 32,109,776 | 841,895 | 385,857 | 1.26 |
+| `e19-sampling` | single-shot items | 644 | 644 | 138,107 | 217,138 | 62,723 | 0.28 |
+| **all** | | 2,709 | 8,241 | 74,391,792 | 3,956,873 | 1,883,939 | 5.9 |
+
+median generation speed over 5,285 traced responses: 218 tokens/s
 
 ### A.7 The brief's metrics and where they are reported
 
@@ -2036,18 +2225,32 @@ Every experiment that produced data, including those stopped early and those sup
 | E09b | is E09 biased against interfaces that need several calls | 40 items × `edit`, `sexp`, `lines`, `form` × none / high, the model told that it has one response | **incomplete: 146 of 320 trials**; stopped when the slot was given to E17 and E18, not resumed; reported as partial | 7.4 |
 | E09c | do the non-thinking sampling settings hurt exact-text edits | 40 items × `edit`, `write` × two sampling variants, thinking off | done (160 trials; one further trial, on a smoke item that a first start without item filter included, is in the file and not used) | 7.3 |
 | E10 | does the Pi arm work | 2 smoke runs, stub scenarios | done (not evidence) | 7.6 |
-| E11 | does clojure-mcp already solve it | `cmcp-repl`, `cmcp-full` × 8 × ⟨reps⟩ | ⟨status⟩ (paused once for server load) | 7.6 |
-| E13 | does the effect carry over to an existing harness | Pi without / with the extension, 8 × 2 | ⟨status⟩ (the extension arm was restarted with the version that also runs the tests; 5 runs of the earlier version are kept but not compared) | 7.6 |
-| E14 | which idiom intervention changes the code | 161 problems × default / skill text / examples / lint feedback / review pass | ⟨status⟩ | 7.5 |
+| E11 | does clojure-mcp already solve it | `cmcp-repl`, `cmcp-full` × 8 × 2 (reduced from 3) | see the table of recorded runs below (paused once for server load) | 7.6 |
+| E13 | does the effect carry over to an existing harness | Pi without / with the extension, 8 × 2 | see the table below (the extension arm was restarted with the version that also runs the tests; 5 runs of the earlier version are kept but not compared) | 7.6 |
+| E14 | which idiom intervention changes the code | 161 problems × default / skill text / examples / lint feedback / review pass | see the table below | 7.5 |
 | E15 | storefront pilot | 1 run recorded | stopped on purpose (pilot for load, not analysed) | — |
-| E16 | can tooling substitute for reasoning | `conv` vs tooling arm × effort none / low, 8 × 2 | ⟨status⟩ | 7.3 |
-| E17 | larger project; project map; clojure-mcp again | 9 storefront development tasks × 2 × 6 arms (`conv`, `check`, `auto`, `auto-repl`, `auto-repl+map`, `cmcp-repl`); `check` was added before the start, as the arm the selection rule picked on the standalone tasks | ⟨status⟩ | 7.7 |
-| E18 | confirmation on tasks never used for design | 8 held-out storefront tasks × 3 × 2 arms | ⟨status⟩ | 7.8 |
+| E16 | can tooling substitute for reasoning | `conv` vs tooling arm × effort none / low, 8 × 2 | see the table below | 7.3 |
+| E17 | larger project; project map; clojure-mcp again | 9 storefront development tasks × 2 × 6 arms (`conv`, `check`, `auto`, `auto-repl`, `auto-repl+map`, `cmcp-repl`); `check` was added before the start, as the arm the selection rule picked on the standalone tasks | see the table below | 7.7 |
+| E18 | confirmation on tasks never used for design | 8 held-out storefront tasks × 3 × 2 arms | see the table below | 7.8 |
 | E19 | do sampling settings matter | 161 problems × 3 sampling variants with thinking off and one at low effort | done (644 requests) | 7.3 |
-| E20 | how much added context before a simple edit suffers | 40 items × exact-text `edit` with the other sources or the whole project added, before or after the file; 4 conditions | ⟨status⟩ | 7.3 |
+| E20 | how much added context before a simple edit suffers | 40 items × exact-text `edit` with the other sources or the whole project added, before or after the file; 4 conditions | see the table below | 7.3 |
 | retrieval (offline) | which retrieval method ranks the code to change first | 9 development-task prompts and 40 edit instructions × 8 methods; no model calls (one arm uses a local embedding model) | done | 7.9 |
 | script review | are the analysis scripts right | independent recomputation on a snapshot; 14 findings, all fixed | done | 3.6 |
 | Qwen Code | does the hook adapter work in a real harness | stub scenarios + 1 real-model session | done (verification, not a comparison) | 7.6 |
+
+**Runs recorded for the last experiments**, counted from the data when the tables were generated. Five of them were reduced in advance when the model server's single slot turned out to be the limit (journal 15:05); none was extended:
+
+*Counted from the records on disk at 16:07.*
+
+| Experiment | Design | Runs recorded | By arm | State |
+|---|---|---|---|---|
+| E17 | 9 development tasks × 6 arms × 2 | 66 of 108 | `conv` 8, `check` 13, `auto` 10, `auto-repl` 13, `auto-repl+map` 11, `cmcp-repl` 11 | **incomplete** |
+| E18 | 8 held-out tasks × 2 arms × 3 | 0 of 48 | none | not started |
+| E16 | 8 standalone tasks × 4 arms × 2 | 6 of 64 | `conv@low` 1, `check@low` 3, `conv@none_t07` 2, `check@none_t07` 0 | **incomplete** |
+| E11 | 8 standalone tasks × 2 arms × 2 (reduced from 3) | 3 of 32 | `cmcp-repl` 1, `cmcp-full` 2 | **incomplete** |
+| E13 | 8 standalone tasks × 2 arms × 1 (reduced from 2) | 3 of 16 | `pi` 3, `pi+formwork-next` 0 | **incomplete**; `pi+formwork` (the earlier extension, 5 runs) is kept and not compared; 1 further runs of a repetition dropped from the design are in the data and are used |
+| E14 | first 81 problems × 5 variants (reduced from 161) | 56 of 405 | `low` 56, `low+skill` 0, `low+examples` 0, `low+lint` 0, `low+review` 0 | **incomplete** |
+| E20 | 40 edit items × whole project before the file × effort default, then off (reduced from 4 conditions) | 0 of 80 | `high` 0, `none` 0 | not started |
 
 Not run, and why: fine-tuning (no training access, Section 10); grammar-constrained decoding in the agentic loop (collides with thinking on this server, Section 2); embedding retrieval *inside the agent* (the server's embeddings endpoint does not answer; offline, with a local embedding model, it is compared in Section 7.9, and the largest project fits a one-page map); OpenCode, ECA, Aider and Psi as harness arms (time; studied from source, Section 6).
 

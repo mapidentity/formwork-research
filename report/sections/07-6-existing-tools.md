@@ -16,7 +16,19 @@ Fairness: server start (4.5–5.9 s) is not charged to clojure-mcp; a dead serve
 
 **What its tools do with delimiter errors** [M, scripted checks without the model]: `clojure_edit` completes closers missing at the end silently (the result is a diff, empty if nothing else changed); an extra closer *inside* the form is accepted without notice and changes the meaning (`(str/join "." (map #(…) path))` became `(str/join "." (map #(…)) path)`); `file_edit` repairs three missing closers silently, and reports success for an edit that loses a string quote and leaves the file unreadable; `clojure_edit_replace_sexp` does not repair. Namespaces are not reloaded automatically after an edit. A timed-out evaluation returns no partial output.
 
-**Results.** ⟨E11: runs, pass, turns, output tokens, compute seconds vs `conv`, `repl`, `auto-repl` on the same eight tasks; tool usage (how often `paren_repair`, `clojure_eval`, `clojure_edit` were called; share of test runs through `bash`); stale-code evaluations (evaluations after an edit without a reload); delimiter-repair turns; every failure read. Storefront arm in 7.7.⟩
+**Results.** Two runs per task and arm (reduced from three, journal 15:05); the rows for `conv`, `repl` and `auto-repl` are the runs of 7.1 on the same tasks, made earlier the same day.
+
+{{table e11-status.txt}}
+
+{{table e11-combined-md.txt}}
+
+{{table e11-compare-md.txt}}
+
+{{table e11-task-matrix.txt}}
+
+{{table e11-failures-md.txt}}
+
+⟨E11: reading — tool usage (how often `paren_repair`, `clojure_eval`, `clojure_edit` were called; share of test runs through `bash`); delimiter-repair turns; every failure read. Storefront arm in 7.7.⟩
 
 #### Pi (E13)
 
@@ -24,7 +36,17 @@ Fairness: server start (4.5–5.9 s) is not charged to clojure-mcp; a dead serve
 
 An earlier arm with the first extension (checks only, no verification) was superseded before its results were looked at and stays in the data as an incomplete arm (5 runs).
 
-**Results.** ⟨E13: runs, pass, turns, output tokens per arm; notes delivered; whether the model used the registered tools; failures read.⟩
+**Results.** One run per task and arm (reduced from two, journal 15:05). Seconds are not reported: Pi's event stream carries no generation time per request.
+
+{{table e13-status.txt}}
+
+{{table e13-compare-md.txt}}
+
+{{table e13-task-matrix.txt}}
+
+{{table e13-failures-md.txt}}
+
+⟨E13: reading — notes delivered; whether the model used the registered tools; failures read.⟩
 
 #### Qwen Code (hook adapter, verification only)
 

@@ -77,12 +77,16 @@ Not compared with the model: zipper paths, stable node identifiers, structural s
 | Tool names and descriptions | not varied. The names of the four conventional tools are those of Pi and Claude Code; the model called an optional form tool in 8 of 24 runs that offered it [M] | [H] untested: other names or descriptions change how often optional tools are chosen |
 | Schema complexity, parameter count, nesting, optional parameters | all tools flat, 1–4 parameters, code as raw text; 3,040 calls, none malformed (7.3) [M]. The interfaces that fail (expression, diff) fail on the *content* of an argument, not on the schema | nothing to gain from simpler schemas for this model; nesting and optional parameters were not varied |
 | Native function calling, structured output, grammar-constrained invocation | native calling works without exception; a grammar collides with thinking on this server (Section 2) [M] | native calling; no grammar |
-| Output format of results | ⟨format tokens: compact text against JSON and EDN for an outline, lint findings and a test report⟩ | ⟨⟩ |
+| Output format of results | [M] The same content as compact text, JSON and EDN, in characters: the outline of a 33-form source file 2,797 / 3,496 / 3,463 (pretty-printed 4,478 / 3,750); six linter findings 281 / 629 / 623; a failing test run 7,867 as the runner prints it, 2,874 condensed. Token counts by the server's own counter are below the table. The effect of the format on what the model does next was not measured | compact text, one item per line; nothing in the measurements argues for structured output towards the model |
 | Error format | the wording of the notes was revised once after reading the first traces: a repair note names the smallest change per line ("line 206: added `)`" instead of "removed `]`, added `)]`"), a nesting note names the line and the form it is indented under [one design iteration, not a controlled comparison] | a note names the file, the line, what was changed or found, and nothing else |
 | Discoverability, progressive disclosure, hierarchical discovery | not tested: with four to nine tools there is nothing to discover. clojure-mcp's sixteen definitions cost 30.5k characters in every request; 7.6 | [J] disclose by event (a note appears when it applies) rather than by catalogue |
 | Batched operations | the model batches by itself: 9–16% of turns with calls carry more than one call, and 22–40% of edit calls share a turn with another edit to the same file (Section 8) [M] | no batch tool needed; the checks run once per call and report per file |
 | Automatic validation, context enrichment, error recovery | 7.1, 7.2 [M] | the core of the design |
 | Many specialised tools or few powerful ones; clojure-mcp's tools unchanged, wrapped or selected | 7.6, 7.7 [M] | ⟨E11, E17⟩ |
 | Declarative edit programs, direct access to Clojure data structures | not tested beyond the expression interface | finding 1 argues against: they require well-formed expressions as arguments |
+
+Token counts of those payloads (`bb scripts/format_tokens.clj`; counted by the server, no generation):
+
+{{pre format-tokens.txt}}
 
 **Limits.** One response per trial (finding 5); small files with the current text in the prompt, which favours exact matching and whole-file rewriting; one model; items from one code base written for this purpose; one trial per cell and item.

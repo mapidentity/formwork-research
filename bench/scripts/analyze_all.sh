@@ -79,6 +79,10 @@ if have e16-effort; then
   run e16-compare-none bb -m bench.compare e16-effort:conv@none_t07 e16-effort:check@none_t07
   run e16-compare-conv bb -m bench.compare e08-st:conv e16-effort:conv@low e16-effort:conv@none_t07
   run e16-compare-check bb -m bench.compare e08-st:check e16-effort:check@low e16-effort:check@none_t07
+  for n in low none conv check; do run e16-compare-$n-md python3 scripts/compare_md.py "$OUT/e16-compare-$n.txt"; done
+  run e16-task-matrix python3 scripts/task_matrix.py e16-effort conv@low check@low conv@none_t07 check@none_t07
+  run e16-failures-md python3 scripts/failures_md.py e16-effort
+  run e16-status      python3 scripts/exp_status.py e16-effort 64 --reps 2
 fi
 
 # single-shot experiments (sampling, idiom interventions): paired statistics on the 161 problems
@@ -104,10 +108,20 @@ done
 if have e11-cmcp-st; then
   run e11-compare bb -m bench.compare e08-st:conv e08-st:repl e08b-st-auto:auto-repl e11-cmcp-st:cmcp-repl e11-cmcp-st:cmcp-full
   run e11-events  python3 scripts/events.py e11-cmcp-st --failures
+  run e11-combined-md python3 scripts/combined.py --md conv=e08-st:conv repl=e08-st:repl auto-repl=e08b-st-auto:auto-repl cmcp-repl=e11-cmcp-st:cmcp-repl cmcp-full=e11-cmcp-st:cmcp-full
+  run e11-compare-md  python3 scripts/compare_md.py "$OUT/e11-compare.txt"
+  run e11-task-matrix python3 scripts/task_matrix.py e11-cmcp-st cmcp-repl cmcp-full
+  run e11-failures-md python3 scripts/failures_md.py e11-cmcp-st
+  run e11-status      python3 scripts/exp_status.py e11-cmcp-st 32 --reps 2
 fi
 if have e13-pi-st; then
   run e13-compare bb -m bench.compare e13-pi-st:pi e13-pi-st:pi+formwork-next
   run e13-events  python3 scripts/events.py e13-pi-st --failures
+  # Pi's event stream has no generation time per request: seconds are left out for these arms
+  run e13-compare-md  python3 scripts/compare_md.py "$OUT/e13-compare.txt" --measures pass,turns,out-tok,reader-fix-turns,compile-fix-turns,max-ctx,in-tok
+  run e13-task-matrix python3 scripts/task_matrix.py e13-pi-st pi pi+formwork-next
+  run e13-failures-md python3 scripts/failures_md.py e13-pi-st
+  run e13-status      python3 scripts/exp_status.py e13-pi-st 16 --reps 1 --configs pi,pi+formwork-next
 fi
 
 # ---- Sections 7.7 and 7.8: storefront
@@ -172,4 +186,8 @@ EOF
   run e18-failures-md python3 scripts/failures_md.py e18-sf-heldout
   run e18-status      python3 scripts/exp_status.py e18-sf-heldout 48
 fi
+# ---- State of the programme, totals, and the token counts of result formats (if measured)
+run status-table python3 scripts/status_table.py
+run totals-md    python3 scripts/totals.py --md
+[ -s "$R/logs/format-tokens.txt" ] && cp "$R/logs/format-tokens.txt" "$OUT/format-tokens.txt"
 echo "tables in $OUT"
