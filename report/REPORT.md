@@ -1899,7 +1899,7 @@ The order of spending, by expected return: tooling first; then inference setting
 
 ### 11.1 The fourteen questions
 
-**1. What should be built?** A small, harness-neutral **feedback layer for Clojure**, and the **benchmark** that measures it. The layer is a command-line tool and library (prototype: `formwork`, about 3,000 lines) that answers, deterministically and without being asked, the questions an agent has after it changed Clojure code — does it read, what did the change break, do the tests still pass, why does this not return — and appends the answers to the results of the tools the agent already uses. ⟨Which parts are in the default configuration follows from E17/E18.⟩ It is not an agent, not a harness, not an editor and not a model.
+**1. What should be built?** A small, harness-neutral **feedback layer for Clojure**, and the **benchmark** that measures it. The layer is a command-line tool and library (prototype: `formwork`, about 3,000 lines) that answers, deterministically and without being asked, the questions an agent has after it changed Clojure code — does it read, what did the change break, do the tests still pass, why does this not return — and appends the answers to the results of the tools the agent already uses. By default only the checks on every change are active — the configuration that the selection rule picked on both task sets; the watched REPL tools, automatic verification and the project map are switches, because their additional effect could not be separated from that of the checks at the sample sizes used here (Sections 7.1, 7.7). It is not an agent, not a harness, not an editor and not a model.
 
 **2. Which problems does it solve?** Those that the baseline measurements show to be costly *and* deterministic (Section 4.5):
 
@@ -1923,6 +1923,7 @@ It does not solve what the remaining failures are made of: semantics of laziness
 
 **4. Which improvements remain hypothetical?** [H] In order of expected value:
 
+- that the optional layers add to the checks. On the storefront every measure orders the four arms the same way as features are added — turns on unreadable files 1.2, 0.8, 0.3, 0.1; runs ended by a limit 5, 4, 3, 1 of 18 — and no step between them was established with 18 runs per arm (Section 7.7); the compute-time saving of the watched REPL is established on the standalone tasks only (7.1);
 - a line of idiom at the right moment for the construct whose absence made a task large and fragile (`delay` for once-only computation): 6 of the 20 failed runs on the standalone tasks (Section 8.6);
 - a completion check against the requirements stated in the task: 5 of the 20;
 - explanations attached to the compiler's and the linter's most cryptic messages;
@@ -1948,7 +1949,7 @@ It does not solve what the remaining failures are made of: semantics of laziness
 
 **9. Is model fine-tuning justified?** No, not on this evidence (Section 10): the syntactic costs are removed deterministically; the failures that remain are few and concentrated in two semantic areas for which a paragraph of context has not been tried; the task pool is two orders of magnitude too small; and the published gains from adapters are efficiency inside one frozen harness. The conditions under which a controlled experiment becomes worthwhile are listed in 10.4; the data pipeline for it exists and is verified up to the training step (`training/`).
 
-**10. What is the smallest coherent initial release?** The command-line tool with the checks, the guard and the two tools exactly as evaluated; the Pi extension and the hook command, each with a settings file tested inside the harness it is for; a README; the unit tests and the repair benchmark in CI. Form-level tools, the MCP server and the project map are left out or marked experimental (proposal, §11).
+**10. What is the smallest coherent initial release?** The command-line tool with the checks (on by default) and, behind switches, the guard, automatic verification and the two tools, all exactly as evaluated; the Pi extension and the hook command, each with a settings file tested inside the harness it is for; a README; the unit tests and the repair benchmark in CI. Form-level tools, the MCP server and the project map are left out or marked experimental (proposal, §11).
 
 **11. How should it be distributed?** As one Babashka tool (source repository, installable with `bbin` or a package manager; a single uberjar exists), one file per harness (a Pi package; a settings snippet for hook-based harnesses), and the benchmark as a separate directory or repository with a one-command runner for any OpenAI-compatible endpoint. No service, no account, no model download.
 
@@ -1994,6 +1995,8 @@ What this study believes without having shown it, each with the experiment that 
 | 12 | On projects of 100k lines a map no longer fits and keyword ranking over definitions, then fusion with embeddings, is the order in which to add retrieval | offline ranking on one small project (7.9) | a benchmark on a large code base with symptom-style tasks |
 | 13 | Fine-tuning inside the frozen harness buys efficiency (fewer turns), not capability | published results in other languages (Section 10) | the conditions of 10.4: several hundred verified tasks, a GPU, held-out evaluation |
 | 14 | Checking against schemas (malli, spec) at the edit would catch data-shape errors early | two storefront tasks turn on data shapes behind an HTTP layer | not designed |
+| 15 | The optional layers (watched REPL, automatic test runs, project map) each add to the checks on a larger project | on the storefront the four arms are ordered the same way by every measure, and no step is established (7.7) | the storefront development tasks with `check` and `auto-repl+map` only, ten runs per task: that is the sample at which a difference of the size seen (turns −11%, runs at a limit 5 against 1 of 18) would show |
+| 16 | A larger turn budget changes the comparison on the larger project | 8 of 18 baseline runs were cut off at 40 turns, all in a passing state (12.1) | the same arms with 80 turns |
 
 
 ## 12. Risks and limitations
