@@ -130,7 +130,7 @@ The research reports give no URL, package coordinate or repository name for thes
 - **Cognitect test-runner** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
 - **Compliment** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
 - **DeepSWE v1.1** (benchmark) — `sections/06-prior-art.md` §6.4 (vendor-reported score 61.8). Report 01 §4.1 takes the score from the Unsloth guide listed above and gives no source for the benchmark; its name "could not be cross-checked" (04 App. A.5). The reports do not say whether it is related to Luo et al., "DeepSWE".
-- **Kaocha** — `sections/06-prior-art.md` §6.7, last paragraph; `PROPOSAL.md` §12 (roadmap item 7).
+- **Kaocha** — `sections/06-prior-art.md` §6.7, last paragraph; `PROPOSAL.md` §12 (roadmap item 9).
 - **Meander** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
 - **refactor-nrepl** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
 - **Specter** — `sections/06-prior-art.md` §6.7, last paragraph (same list).

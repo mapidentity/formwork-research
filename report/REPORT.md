@@ -25,7 +25,7 @@
 
 **What was built.** `formwork/`: a library and command-line tool of about 3,000 lines (Babashka, edamame, rewrite-clj, clj-kondo; no model calls), with a Pi extension, a hook command run inside Qwen Code, and an MCP server. `bench/`: tasks with hidden tests, a sandboxed runner, and the scripts behind every table. `training/`: a data pipeline for fine-tuning, verified up to the training step.
 
-**What is recommended** (Section 11). Build the small, harness-neutral feedback layer — for the kind of work it removes, at no measured cost, not as a way to more solved tasks — and publish the benchmark with it; the held-out result shows why claims in this area need one. Do not build another harness, an expression-level structural editor for this class of model, retrieval infrastructure for projects of this size, or a fine-tuned model. Next, in this order: package it; repeat the measurements with other models and a second code base; bound everything the agent runs; then test two cheap hypotheses about the failures that remain (a line of context for `delay`, a completion check against the stated requirements).
+**What is recommended** (Section 11). Build the small, harness-neutral feedback layer — for the kind of work it removes, at no measured cost, not as a way to more solved tasks — and publish the benchmark with it; the held-out result shows why claims in this area need one. Do not build another harness, an expression-level structural editor for this class of model, retrieval infrastructure for projects of this size, or a fine-tuned model. Next, in this order: package it; repeat the measurements with other models, a second code base and more tasks; make the repair note explain itself, because the model re-reads the file after more than half of the repairs; bound everything the agent runs; then test two cheap hypotheses about the failures that remain (a line of context for `delay`, a completion check against the stated requirements).
 
 **How far the evidence goes** (Section 12). One model in one quantization; small projects written for this study; two or three runs per task and configuration. Differences in cost of a quarter or more are detectable, differences in pass rate below about twenty points are not. No human reviewed the generated code. The supervisor that built the tools, wrote the tasks and wrote this report is itself an AI model.
 
@@ -1882,12 +1882,13 @@ The brief asks whether recurring patterns should turn into workflows, composite 
 | Pattern in the traces | Should become | Status here |
 |---|---|---|
 | A reader error, then delimiter counting by hand | a deterministic step after every change: repair where indentation decides, report always | built and measured (7.1, 7.2) |
+| A look at the file after a repair (57% of repairs), a dispute after a few | a repair note that explains itself: the deleted opening line, the form a removed closer would have ended, an edit that was reversed | [H], roadmap item 3 (7.2, 7.8) |
 | Edit, then a turn that only runs the tests | a deterministic workflow in a harness extension: the test run rides on the edit | built and measured; no net saving on small tasks (7.1) |
 | A blocking experiment typed into the shell | a composite tool: evaluation with reload, deadline and stall report; for scripts, a watchdog | the tool is built and measured (7.1); the watchdog covers test runs only (roadmap) |
 | Test output piped through `tail`, message lost | a compact formatter that applies to every test run of the user | built (the guard); with a test tool on offer the piping falls to 17–33% of test runs |
 | A changed signature, callers missed | a diagnostics delta on the edit | built and measured: 76 such findings; after a lint note with an error of any kind the next turn changes code in 60% of the cases |
-| A hand-built concurrency protocol where a `delay` would do | a line of context — a skill in the narrowest sense, attached to the moment it applies | [H], roadmap item 5 |
-| "Done" with green visible tests and a stated requirement unmet | a completion check against the task text | [H], roadmap item 6 |
+| A hand-built concurrency protocol where a `delay` would do | a line of context — a skill in the narrowest sense, attached to the moment it applies | [H], roadmap item 6 |
+| "Done" with green visible tests and a stated requirement unmet | a completion check against the task text | [H], roadmap item 7 |
 | Two or more turns of looking before the first change | a context policy: a generated map of the project | measured (7.7): 4.4 instead of 6.1 turns before the first change (p = 0.006); no measurable effect on the whole run |
 | Runs that pass, end on their own and leave lint-clean code | training examples | selection pipeline built and verified on these runs (`training/build_dataset.clj`: 11 trajectories selected from 20 runs of one arm of an early experiment); no model trained |
 | Repair episodes (error, attempts, resolution) | a fine-tuning dataset for self-correction | extraction built (170 episodes from 80 development runs); not used |
@@ -2092,14 +2093,15 @@ Ordered by measured impact first, then by information gained per unit of effort.
 | # | Item | Why (evidence) | Effort |
 |---|---|---|---|
 | 1 | Package the release of question 10 | turns measured effects into something installable | days |
-| 2 | Run the benchmark with two more local models and one hosted model; add a second code base | every result here is one model on small projects (Section 12.1); the largest uncertainty of the whole study | days |
-| 3 | Bounded execution for anything the agent runs, not only tests and evaluations | hangs are the largest remaining cost in the arms without a REPL (7.1; one storefront run lost to it, 7.7) | days |
-| 4 | Keep automatic verification on after a slow run, with a selection of tests instead of switching itself off | one run lost to the present rule (7.1) | days |
-| 5 | [H] Context for the two semantic areas: one line on `delay` for once-only computation, and an explanation attached to the compiler's `recur` message inside `lazy-seq` | 6 of 20 failed runs (concurrency), 37 lint findings in 12 runs (`recur`); the cheapest test of the largest remaining failure class | days, plus one experiment |
-| 6 | [H] Completion check against the task's stated requirements | 5 of 20 failed runs | 1–2 weeks with evaluation |
-| 7 | Adapters verified inside Claude Code and Codex CLI; OpenCode plugin; ECA hooks | reach; two of three adapter defects were found only inside the harness (7.6) | days each |
-| 8 | Leiningen, Kaocha, shadow-cljs test commands; Windows | reach | weeks |
-| 9 | [H] Fine-tuning study under the conditions of 10.4 | efficiency, not capability | weeks, GPU |
+| 2 | Run the benchmark with two more local models and one hosted model; add a second code base and several times the tasks, with a held-out part | every result here is one model on small projects (Section 12.1), and the saving over whole runs that nine development tasks showed was absent on eight held-out ones (7.8): the evidence, not the tool, is what is short | days to weeks |
+| 3 | [H] Repair notes that make a second look unnecessary: name an opening line that the edit deleted, the form that a removed closer would have ended, and an edit that the repair reversed | the model looks at the file again after 57% of all repairs (77% on the held-out tasks), which gives back most of the turns a repair saves (7.2, 7.8) | days, plus one experiment |
+| 4 | Bounded execution for anything the agent runs, not only tests and evaluations | hangs are the largest remaining cost in the arms without a REPL (7.1; one storefront run lost to it, 7.7) | days |
+| 5 | Keep automatic verification on after a slow run, with a selection of tests instead of switching itself off | one run lost to the present rule (7.1) | days |
+| 6 | [H] Context for the two semantic areas: one line on `delay` for once-only computation, and an explanation attached to the compiler's `recur` message inside `lazy-seq` | 6 of 20 failed runs (concurrency), 37 lint findings in 12 runs (`recur`); the cheapest test of the largest remaining failure class | days, plus one experiment |
+| 7 | [H] Completion check against the task's stated requirements | 5 of 20 failed runs on the standalone tasks; one failed run per arm on the held-out tasks changed a behaviour the task had said must stay (7.8) | 1–2 weeks with evaluation |
+| 8 | Adapters verified inside Claude Code and Codex CLI; OpenCode plugin; ECA hooks | reach; two of three adapter defects were found only inside the harness (7.6) | days each |
+| 9 | Leiningen, Kaocha, shadow-cljs test commands; Windows | reach | weeks |
+| 10 | [H] Fine-tuning study under the conditions of 10.4 | efficiency, not capability | weeks, GPU |
 
 ### 11.3 Open hypotheses
 
@@ -2123,6 +2125,7 @@ What this study believes without having shown it, each with the experiment that 
 | 14 | Checking against schemas (malli, spec) at the edit would catch data-shape errors early | two storefront tasks turn on data shapes behind an HTTP layer | not designed |
 | 15 | The optional layers (watched REPL, automatic test runs, project map) each add to the checks on a larger project | on the storefront two measures order the four arms as features are added (turns on unreadable files, runs ended by a limit), the others do not, and no step is established (7.7) | the storefront development tasks with `check` and `auto-repl+map` only, with several times the runs used here: the differences seen (turns −11%, runs ended by a limit 1 against 5 of 18) are too small for 18 runs per arm |
 | 16 | A larger turn budget changes the comparison on the larger project | 8 of 18 baseline runs were cut off at 40 turns, all in a passing state (12.1) | the same arms with 80 turns |
+| 17 | The checks shorten whole runs where a task makes the model write much nested code, and not otherwise | development tasks: baseline 4.6 turns per run on unreadable files, runs with checks 14% shorter; held-out tasks: 2.3 turns, runs not shorter (7.8). Two task sets, chosen for other reasons | new tasks in two groups that differ in how much test code has to be written, the checks alone against the baseline, enough runs to see a difference of two turns |
 
 
 ## 12. Risks and limitations
@@ -2306,7 +2309,7 @@ The research reports give no URL, package coordinate or repository name for thes
 - **Cognitect test-runner** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
 - **Compliment** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
 - **DeepSWE v1.1** (benchmark) — `sections/06-prior-art.md` §6.4 (vendor-reported score 61.8). Report 01 §4.1 takes the score from the Unsloth guide listed above and gives no source for the benchmark; its name "could not be cross-checked" (04 App. A.5). The reports do not say whether it is related to Luo et al., "DeepSWE".
-- **Kaocha** — `sections/06-prior-art.md` §6.7, last paragraph; `PROPOSAL.md` §12 (roadmap item 7).
+- **Kaocha** — `sections/06-prior-art.md` §6.7, last paragraph; `PROPOSAL.md` §12 (roadmap item 9).
 - **Meander** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
 - **refactor-nrepl** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
 - **Specter** — `sections/06-prior-art.md` §6.7, last paragraph (same list).

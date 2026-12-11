@@ -259,16 +259,17 @@ information gained per unit of effort. Items marked [H] rest on hypotheses, not 
 | # | item | why | effort |
 |---|---|---|---|
 | 1 | Package the MVP (bbin/brew, Pi package, CI) | turns measured effects into something installable | days |
-| 2 | Independent replication: the benchmark with a one-command runner for any OpenAI-compatible endpoint; two more local models, one hosted model, a second code base | every result is one model, one quantization, small projects — the largest uncertainty of the study | days |
-| 3 | Bounded execution for anything the agent runs, not only tests and evaluations | hangs are the largest remaining cost in the configurations without a REPL | days |
-| 4 | Keep automatic verification on after a slow run: test selection (affected namespaces first, whole suite at the end) instead of switching itself off; a prewarmed JVM [H: keeps verification under 2 s on projects ten times larger] | one run was lost to the present rule; removes the suite-size limit | 1–2 weeks |
-| 5 | [H] Context for the two semantic areas where the model fails: one line on `delay` for once-only computation, an explanation attached to the compiler's `recur` message inside `lazy-seq` | the largest remaining failure class on the standalone tasks; the cheapest test of it | days, plus one experiment |
-| 6 | [H] Completion check against the requirements the task states | the second remaining failure class | 1–2 weeks incl. evaluation |
-| 7 | Hook adapters verified inside Claude Code and Codex CLI; OpenCode plugin; ECA hooks | reach; two of three adapter defects were found only inside the harness | days each |
-| 8 | Leiningen, Kaocha, shadow-cljs/ClojureScript test commands; Windows | reach | weeks |
-| 9 | [H] Fine-tuning study (data pipeline exists; needs hundreds of verified tasks and a GPU) | efficiency, not capability | weeks |
+| 2 | Independent replication: the benchmark with a one-command runner for any OpenAI-compatible endpoint; two more local models, one hosted model, a second code base, and several times the tasks with a held-out part | every result is one model, one quantization, small projects; and the saving over whole runs seen on nine development tasks was absent on eight held-out ones — the evidence, not the tool, is what is short | days to weeks |
+| 3 | [H] Repair notes that make a second look unnecessary: name an opening line the edit deleted, the form a removed closer would have ended, an edit the repair reversed | the model looks at the file again after 57% of all repairs (77% on the held-out tasks), which gives back most of the turns a repair saves | days, plus one experiment |
+| 4 | Bounded execution for anything the agent runs, not only tests and evaluations | hangs are the largest remaining cost in the configurations without a REPL | days |
+| 5 | Keep automatic verification on after a slow run: test selection (affected namespaces first, whole suite at the end) instead of switching itself off; a prewarmed JVM [H: keeps verification under 2 s on projects ten times larger] | one run was lost to the present rule; removes the suite-size limit | 1–2 weeks |
+| 6 | [H] Context for the two semantic areas where the model fails: one line on `delay` for once-only computation, an explanation attached to the compiler's `recur` message inside `lazy-seq` | the largest remaining failure class on the standalone tasks; the cheapest test of it | days, plus one experiment |
+| 7 | [H] Completion check against the requirements the task states | the second remaining failure class; one failed run per arm on the held-out tasks | 1–2 weeks incl. evaluation |
+| 8 | Hook adapters verified inside Claude Code and Codex CLI; OpenCode plugin; ECA hooks | reach; two of three adapter defects were found only inside the harness | days each |
+| 9 | Leiningen, Kaocha, shadow-cljs/ClojureScript test commands; Windows | reach | weeks |
+| 10 | [H] Fine-tuning study (data pipeline exists; needs hundreds of verified tasks and a GPU) | efficiency, not capability | weeks |
 
-Small items that the reading of all 173 repairs suggests (report, Section 7.2), each a matter of
+The parts of item 3, from the reading of all 173 repairs (report, Section 7.2), each a matter of
 hours plus a replay of those repairs as a regression set: when the edit that left a file
 unreadable deleted a line that opens a form, name that line in the repair note (6 of the 14
 wrong repairs follow such an edit; refusing to repair instead was replayed and would have

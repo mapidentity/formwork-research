@@ -124,12 +124,13 @@ The brief asks whether recurring patterns should turn into workflows, composite 
 | Pattern in the traces | Should become | Status here |
 |---|---|---|
 | A reader error, then delimiter counting by hand | a deterministic step after every change: repair where indentation decides, report always | built and measured (7.1, 7.2) |
+| A look at the file after a repair (57% of repairs), a dispute after a few | a repair note that explains itself: the deleted opening line, the form a removed closer would have ended, an edit that was reversed | [H], roadmap item 3 (7.2, 7.8) |
 | Edit, then a turn that only runs the tests | a deterministic workflow in a harness extension: the test run rides on the edit | built and measured; no net saving on small tasks (7.1) |
 | A blocking experiment typed into the shell | a composite tool: evaluation with reload, deadline and stall report; for scripts, a watchdog | the tool is built and measured (7.1); the watchdog covers test runs only (roadmap) |
 | Test output piped through `tail`, message lost | a compact formatter that applies to every test run of the user | built (the guard); with a test tool on offer the piping falls to 17–33% of test runs |
 | A changed signature, callers missed | a diagnostics delta on the edit | built and measured: 76 such findings; after a lint note with an error of any kind the next turn changes code in 60% of the cases |
-| A hand-built concurrency protocol where a `delay` would do | a line of context — a skill in the narrowest sense, attached to the moment it applies | [H], roadmap item 5 |
-| "Done" with green visible tests and a stated requirement unmet | a completion check against the task text | [H], roadmap item 6 |
+| A hand-built concurrency protocol where a `delay` would do | a line of context — a skill in the narrowest sense, attached to the moment it applies | [H], roadmap item 6 |
+| "Done" with green visible tests and a stated requirement unmet | a completion check against the task text | [H], roadmap item 7 |
 | Two or more turns of looking before the first change | a context policy: a generated map of the project | measured (7.7): 4.4 instead of 6.1 turns before the first change (p = 0.006); no measurable effect on the whole run |
 | Runs that pass, end on their own and leave lint-clean code | training examples | selection pipeline built and verified on these runs (`training/build_dataset.clj`: 11 trajectories selected from 20 runs of one arm of an early experiment); no model trained |
 | Repair episodes (error, attempts, resolution) | a fine-tuning dataset for self-correction | extraction built (170 episodes from 80 development runs); not used |
