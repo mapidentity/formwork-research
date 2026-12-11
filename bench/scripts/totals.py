@@ -5,7 +5,9 @@
 
 Reads every results directory: agent runs (runs.jsonl; every record, including runs of stopped
 experiments), single-shot items (items.jsonl) and edit trials (trials.jsonl). Model requests of
-agent runs are their turns.
+agent runs are their turns; a single-shot item counts two requests when its variant made a second
+one. Not counted: the requests Pi makes to compact a conversation (two in one run of E13), and
+runs that were discarded before a record was written.
 
 Server time is what the single model slot was busy for: for agent runs with a trace, the server's
 own timings (generation + prompt evaluation) summed over the requests; for everything else it is
@@ -71,7 +73,8 @@ for d in sorted(glob.glob(f"{TL.ROOT}/*/")):
             if not line.strip():
                 continue
             r = json.loads(line); u = r.get("usage") or {}
-            add(acc, exp, "single-shot items", 1, r.get("requests") or 1, u.get("prompt") or 0, u.get("completion") or 0,
+            # a two-request variant (lint feedback, review) made a second request when `revised` is set
+            add(acc, exp, "single-shot items", 1, r.get("requests") or (2 if r.get("revised") else 1), u.get("prompt") or 0, u.get("completion") or 0,
                 u.get("reasoning") or 0, None, u.get("cached") or 0)
     f = d + "trials.jsonl"
     if os.path.exists(f):

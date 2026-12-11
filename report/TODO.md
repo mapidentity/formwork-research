@@ -16,7 +16,10 @@ Done since the state of 18:46:
 - Appendix C and the status table; `bb test` in `formwork/` (20 tests, 187 assertions, 0 failures, 19:51).
 - Proxy (8089), Pi stub (8097) and the helper loops stopped.
 
-Not independently checked: Sections 5, 6, 10, the appendices and the two embedding rows of 7.9. A sixth check,
-of the E13, E14 and E20 text, was started at 19:50; see the last journal entry for what it found.
+- Sixth independent number check (E13, E14 and E20 text, the new limitation, the totals) applied: no factual
+  error in the readings, the request total corrected (13,002), ten wordings made exact (journal, last entry).
+
+Not independently checked: Sections 5, 6, 10, the appendices, the two embedding rows of 7.9, and the corrections
+of the sixth check themselves.
 
 To reproduce a table: `cd bench && sh scripts/analyze_all.sh /workspace/results/tables`, then `sh report/build.sh`.

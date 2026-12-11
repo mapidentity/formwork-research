@@ -89,9 +89,10 @@ decided when, including what was corrected after each of the independent number 
   evaluation. That evaluation found one of three development-task findings again (fewer turns
   on unreadable files) and two not (shorter runs, fewer output tokens); the report's summary
   is written around the narrower result.
-- Results of single requests made at different times of the day differed by up to ten points
-  for an identical request, for no cause that was found (report, Sections 7.5 and 12). The
-  agent experiments ran their arms interleaved; the single-request experiments did not.
+- Results of single requests made at different times of the day differed by up to fifteen
+  points for an identical request (59 to 71 of 81 problems), for no cause that was found
+  (report, Sections 7.5 and 12). Within each agent experiment the arms ran interleaved; the
+  single-request experiments ran their variants one after another.
 - The numbers in the report were recomputed by independent readers several times, and each
   time some statements were corrected (journal). Sections 5, 6 and 10 and the appendices
   were not checked that way.

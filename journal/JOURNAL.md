@@ -1294,3 +1294,35 @@ First two against last three: 70.5 against 61.7, within-problem permutation p = 
 | output tokens (default effort) | 226 | 216 | |
 
 By the rule of 14:22 ("no detectable effect" if within four items): not met at default effort (five fewer), met with thinking off. The six mismatches: two differ from the file only in indentation, four give text that is not in the file; none copied from another file. Given the batch difference found in E14 an hour earlier, five items between runs made six hours apart are not evidence of an effect; the mismatches, absent from E09's 80 trials, are the one specific signal.
+
+## 20:01 — Sixth independent number check (E13, E14, E20 text); end of the work
+
+**[M]** A sixth reader without the conclusions (Opus sub-agent, 74 tool calls, scratch `/tmp/verify-opus-6/`) recomputed from the raw files what the Pi reading (7.6), the idiom reading (7.5), the context reading (7.3), the new limitation (12.1) and the new summary sentences state. It reported no factual error in the three readings, one undercount in the totals and ten imprecise wordings; each was re-derived before the text changed. Everything else was reproduced, including all McNemar tests, the within-problem permutation (by exact enumeration: p = 0.0034), the note counts of the Pi runs and the check that no other failed run of any experiment (58) failed on its own added tests alone.
+
+| Statement | Finding | Re-derived | Change |
+|---|---|---|---|
+| Summary and A.6: 12,890 model requests | the second requests of E14's two-request variants (26 + 81) and of its smoke run (5) were counted as none | yes: `totals.py` counted one request per item | `totals.py` counts two for a revised item: 13,002; the script now also says what it does not count (Pi's two compaction requests, discarded runs) |
+| "9.1 hours of model time" | measured only for traced agent runs, derived from token counts for the rest | yes (the script's own description) | "about nine hours (the server's timings for the traced agent runs, derived from token counts for the rest)" |
+| "differ by up to ten points" (7.5, 7.3, 12.1, summary, README) | the five runs span 59 to 71 of 81, 15 points; 11 is the difference of the early and late means | yes | "eleven points between the early and the late runs, fifteen between the highest and the lowest single run" |
+| 7.5: "All 405 requests were made (19:08 to 19:32 …)" | 405 are answers; 512 requests; 56 answers date from 14:31–14:40 | yes | reworded |
+| 7.3: "E09 was run around 13:30" | 11:34 to 13:40, trials shuffled over the whole time | yes (file creation and last change) | "between 11:34 and 13:40" |
+| 12.1: sampling variants "spread over an hour" | 13:01 to 14:31 | yes | "an hour and a half" |
+| 12.1: "the single-edit experiments interleave interfaces and efforts within one run" | true of E09, E09b, E09c; E20's two efforts ran one after the other | yes | said so |
+| Summary, 12.1, README: "the agent experiments ran their arms interleaved" | one run of E13's design (`pi`, st-06) dates from 12:01, its pair from 18:55 | yes | 7.6 now says it; the sentence everywhere reads "within each agent experiment the arms ran interleaved", and 12.1 names the comparisons across experiments (E08b and E11 against E08's baseline, E16 against default effort), which were already marked where they are made |
+| 7.6, Pi st-08: the model "wrote `"]))))`" | at turn 13 it wrote `"])))))`, at turn 15 it removed one parenthesis | yes | reworded |
+| 7.6, failed Pi run: narrative | leaves out a request that exceeded the context window at turn 24 (116,386 tokens after a script printed an endless sequence) and two compactions | yes (trace, `metrics.edn`) | added |
+| Summary item 8: "each shift the code as intended (fewer loops, fewer lines, the findings gone)" | reads as if each did all three | yes | each named with what it changed |
+| 7.6: "Clojure scripts run through the shell" | the class also contains `clojure -e` and `java -cp` calls | yes | "other Clojure code run through the shell" |
+| 7.5: "failed by three different programs" | two of the three share the mistake | yes | said so |
+
+Already corrected before the report arrived: the split of the unclosed-string episode (eleven turns to find the quote, six to mend it — the reader saw "twelve and five"), and "midday" for the first 56 answers of E14's `low` (14:31–14:40).
+
+**Corrections to earlier entries:** 19:16 — the Pi run on st-08 wrote `"])))))` at turn 13, not `"]))))`; the failed Pi run on st-04 also had one request refused for length and two compactions. 19:50 — E09 ran 11:34–13:40 (the E20 table says "ended 13:40", the text "six hours apart": six to eight).
+
+**Two more things checked for the batch difference of E14, both without a finding:** the prompt of every problem has the same number of tokens in all five runs of the plain request; the answers' reasoning is as long in the late runs as in the early ones (medians 55–79 tokens on the first 56 problems, 114–146 on the last 25, in every run), and the pass rate does not depend on it (81%, 82%, 79% for answers with under 60, 60–199, 200 or more reasoning tokens). The server's settings as it reports them at 20:00 are stored in `results/logs/server-props-check.json` (the reading of 19:30 was only printed).
+
+**End state.** All experiments of the plan have ended (programme finished 19:41); the one addition was the control replicate of E14. `sh report/build.sh --strict` passes. `bb test` in `formwork/`: 20 tests, 187 assertions, no failure (19:51). The model proxy (8089), the Pi stub (8097) and the helper loops (`tmp_private.sh`, `after_tables.sh`) are stopped. Results are committed after a scan for the key (no file contains it). The report and the proposal were sent to the user at 19:58 and again after these corrections.
+
+**Not independently checked:** Sections 5, 6 and 10, the appendices, the two embedding rows of 7.9, and the corrections of this last check themselves.
+
+**What I would do next with more time [J]:** find the cause of the batch difference before any further single-request experiment (a plain replicate every hour for a day, with the server's timings and seed logged); the unclosed-string note; then roadmap items 1 and 2 of Section 11.2.
