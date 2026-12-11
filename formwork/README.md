@@ -70,26 +70,33 @@ loaded and only ever stops a test run that hangs.
 
 ## Use it from an agent harness
 
-**Pi** — one extension file, `adapters/pi/formwork.ts`:
+**Pi** — one extension file, `adapters/pi/formwork-next.ts`:
 
 ```sh
-pi --extension /path/to/formwork/adapters/pi/formwork.ts
+pi --extension /path/to/formwork/adapters/pi/formwork-next.ts
 ```
 
-It post-processes the results of Pi's own `edit`, `write` and `bash` and registers `clj_eval`
-and `clj_test`. Environment: `FORMWORK_BIN` (default `formwork`), `FORMWORK_TOOLS`
-(`eval,test` by default; add `outline,replace-form,insert-form`, or `none`),
-`FORMWORK_VERIFY=off`.
+It post-processes the results of Pi's own `edit`, `write` and `bash`, runs the tests after
+the last tool result of a turn when Clojure files changed, and registers `clj_eval` and
+`clj_test`. Environment: `FORMWORK_BIN` (default `formwork`), `FORMWORK_TOOLS` (`eval,test`
+by default; add `outline,replace-form,insert-form`, or `none`), `FORMWORK_VERIFY=off`.
+(`adapters/pi/formwork.ts` is the earlier version without the automatic test run.)
 
 **Claude Code, Qwen Code, Codex CLI** (command hooks) — `formwork hook` reads the hook event on
 stdin and answers in the hook protocol; see `adapters/` for settings files. In outline:
 
 ```json
-{"hooks": {"SessionStart":  [{"hooks": [{"type": "command", "command": "formwork hook"}]}],
-           "PostToolUse":   [{"matcher": "Edit|Write|MultiEdit|Bash", "hooks": [{"type": "command", "command": "formwork hook"}]}],
-           "PostToolBatch": [{"hooks": [{"type": "command", "command": "formwork hook"}]}],
-           "Stop":          [{"hooks": [{"type": "command", "command": "formwork hook"}]}]}}
+{"hooks": {"SessionStart":       [{"hooks": [{"type": "command", "command": "formwork hook"}]}],
+           "PostToolUse":        [{"matcher": "Edit|Write|MultiEdit|Bash", "hooks": [{"type": "command", "command": "formwork hook"}]}],
+           "PostToolUseFailure": [{"matcher": "Edit|Write|MultiEdit|Bash", "hooks": [{"type": "command", "command": "formwork hook"}]}],
+           "PostToolBatch":      [{"hooks": [{"type": "command", "command": "formwork hook"}]}],
+           "Stop":               [{"hooks": [{"type": "command", "command": "formwork hook"}]}]}}
 ```
+
+`--verify each` runs the tests after every tool call that changed files (for harnesses without
+a batch event), `--verify off` never; `--batch-budget SECONDS` is for harnesses that wait only
+a limited time for a hook between tool calls. Run inside Qwen Code (`adapters/qwen-code/`);
+the Claude Code settings are written from its documentation and have not been run there.
 
 **Any MCP client** — `formwork mcp` serves `clj_eval`, `clj_test`, `clj_outline`,
 `clj_replace_form`, `clj_insert_form`, `clj_check` over stdio:
@@ -112,7 +119,7 @@ they print to what the model reads. Exit status 1 means "the agent should look a
 formwork after-edit FILE         check one changed file (repair, new diagnostics)
 formwork snapshot                remember all Clojure files (session start)
 formwork after-command           the same check for everything changed since
-formwork verify                  run the tests if files changed since they last ran; report what is new
+formwork verify [--budget SEC]   run the tests if files changed since they last ran; report what is new
 formwork check FILE...           report only
 formwork fix FILE...             delimiter repair only
 formwork outline PATH            forms of a file / namespaces of a directory
@@ -122,7 +129,8 @@ formwork replace-sexp FILE --old-file F --new-file F [--all]
 formwork eval [CODE] [--ns NS]   persistent project REPL
 formwork test [all | NS | NS/VAR]
 formwork guard on | off | status
-formwork hook                    Claude-Code-style hook adapter
+formwork hook [--verify batch|each|off] [--batch-budget SEC]
+                                 Claude-Code-style hook adapter
 formwork mcp                     MCP server (stdio)
 ```
 
@@ -157,6 +165,10 @@ process; it also ends by itself after 30 minutes without a request.
 - Repair trusts indentation. Wrapping existing lines in a new form *without re-indenting them*
   reads as "the new form ends at once"; the note shows the line, and the diagnostics usually
   flag the result, but the repair itself is then wrong.
+- Repair only adds and removes closing delimiters. A missing *opening* delimiter looks like an
+  extra closing one: the closer is removed and the file reads, with a structure that was not
+  meant (measured on synthetic damage: 90% of dropped openers; closing-delimiter errors are
+  repaired exactly). The note names the line; lint and tests then usually name the real defect.
 - Automatic verification assumes a test suite that runs in well under a minute (it disables
   itself when a run takes longer than 45 s) and a `:test` alias. No test selection yet.
 - JVM Clojure with `deps.edn`. Leiningen projects get checks and form tools but no REPL, tests
@@ -176,6 +188,9 @@ process; it also ends by itself after 30 minutes without a request.
 ```sh
 bb test          # unit tests
 ```
+
+`test/scenarios/` holds scripted end-to-end scenarios (hook events, an MCP session) whose
+output is read by a person; see its README.
 
 Source layout: `src/formwork/` — `infer` (delimiter inference), `repair`, `lint`, `check`,
 `project` (snapshot, state), `testout` (test report condensing), `verify`, `forms`
