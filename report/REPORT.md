@@ -1291,11 +1291,11 @@ The brief asks whether installing the existing Clojure MCP tooling already solve
 
 **Set-up.** clojure-mcp 0.7.0 (tag commit `bbb0a9f`) runs as it ships: a JVM MCP server attached to an nREPL server that the harness starts with the project's `:test` alias. Its tool definitions and instructions are passed to the model verbatim, as an MCP host would. Two arms, matching the two ways its README offers:
 
-| arm | tools the model has | tool definitions per request |
-|---|---|---|
-| `cmcp-repl` (the README's current recommendation) | the four conventional tools + `clojure_eval`, `list_nrepl_ports`, `paren_repair` | 5.7k characters |
-| `cmcp-full` (the full tool set, without its four sub-agent tools, which need a model key of their own) | clojure-mcp's own 16 tools *instead of* the conventional ones: `read_file`, `grep`, `glob_files`, `clojure_inspect_project`, `clojure_eval`, `bash`, `clojure_edit`, `clojure_edit_replace_sexp`, `file_edit`, `file_write`, `paren_repair`, `scratch_pad`, … | 30.5k characters |
-| for comparison: `conv` / `auto-repl` | four tools / six tools | 1.9k / 3.5k characters |
+| arm | tools the model has | tool definitions per request | first request of a run (instructions, tool definitions, task) [M] |
+|---|---|---|---|
+| `cmcp-repl` (the README's current recommendation) | the four conventional tools + `clojure_eval`, `list_nrepl_ports`, `paren_repair` | 5.7k characters | 2,070 tokens |
+| `cmcp-full` (the full tool set, without its four sub-agent tools, which need a model key of their own) | clojure-mcp's own 16 tools *instead of* the conventional ones: `read_file`, `grep`, `glob_files`, `clojure_inspect_project`, `clojure_eval`, `bash`, `clojure_edit`, `clojure_edit_replace_sexp`, `file_edit`, `file_write`, `paren_repair`, `scratch_pad`, … | 30.5k characters | 8,580 tokens |
+| for comparison: `conv` / `auto-repl` | four tools / six tools | 1.9k / 3.5k characters | 980 / 1,490 tokens |
 
 Fairness: server start (4.5–5.9 s) is not charged to clojure-mcp; a dead server process is restarted by the harness; its tools were checked against the live server at every start (38 scripted checks in `bench/scripts/smoke_mcp.clj`).
 
@@ -2102,7 +2102,7 @@ It does not solve what the remaining failures are made of: semantics of laziness
 - test selection, so that automatic verification stays fast on large projects;
 - everything about other models, other quantizations, larger code bases and longer sessions.
 
-**5. What existing software should be reused?** Babashka as the runtime; edamame (reader with delimiter diagnostics), rewrite-clj (layout-preserving edits) and Cheshire, all bundled in it; clj-kondo for static analysis; the project's own test runner; the harness's own tools, prompts and extension or hook interface. clojure-mcp where a team already works against a live nREPL session — its evaluation tool does something this layer does not try to do. splint for measuring idiom. MultiPL-E's Clojure problems (after repair of the prompts) for single-request probes.
+**5. What existing software should be reused?** Babashka as the runtime; edamame (reader with delimiter diagnostics), rewrite-clj (layout-preserving edits) and Cheshire, all bundled in it; clj-kondo for static analysis; the project's own test runner; the harness's own tools, prompts and extension or hook interface. clojure-mcp's REPL profile where a team already works against a live nREPL session: it cost nothing here, the model used its evaluation tool, and it changed nothing measurable (Sections 7.6, 7.7). Its full tool set shows that the mechanism recommended here works in a second implementation — its editing tools check delimiters on every write, and the turns on unreadable files fell by 88% — and that the packaging matters: sixteen tool definitions and an unbounded REPL doubled the output tokens of this model (Section 7.6). splint for measuring idiom. MultiPL-E's Clojure problems (after repair of the prompts) for single-request probes.
 
 **6. What new software should be developed?** Only what did not exist (Section 6.6): a delimiter repair that is restricted to what indentation decides and reports every change; the check that follows files instead of one edit tool; the test-run delta; the guard that makes any test run short, bounded and explained; a small evaluation server with safe reload; one thin adapter per harness; and the benchmark with its analysis.
 
@@ -2111,6 +2111,7 @@ It does not solve what the remaining failures are made of: semantics of laziness
 - **An expression-level structural editor for this class of model.** In isolation it applied in 31 of 80 requests against 80 of 80 for exact-text edits, and more thinking made it worse (Section 7.4); offered next to text editing, form-level tools were used in 10 of 24 runs without measurable benefit (Section 7.1).
 - **Retrieval infrastructure** (embeddings, vector stores, indexes) for projects of this size: a generated one-page map names 79% of the definitions a task changes for 1,500 tokens, and the agent's own `grep` finds the rest (Section 7.9). Given to the agent, the map shortened the search before the first change by 1.7 turns and changed nothing measurable in the run as a whole (Section 7.7).
 - **Another harness.** The effect does not need one, and a harness is the expensive thing to maintain (Section 9).
+- **A large catalogue of Clojure tools.** The model adopts one tool by itself, evaluation; a catalogue of sixteen adds 7,600 tokens to every request and, with an unbounded REPL in it, came with twice the output (Section 7.6).
 - **Model calls inside tools**, sub-agents and LLM-written summaries: they compete for the same single slot.
 - **Constrained decoding** for syntax: it collides with thinking on this server, and repair leaves little for it to win.
 - **A general idiom engine or automatic style fixes**: the linter finds one nit in every third or fourth solution (Section 7.5).

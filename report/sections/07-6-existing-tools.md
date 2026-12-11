@@ -6,11 +6,11 @@ The brief asks whether installing the existing Clojure MCP tooling already solve
 
 **Set-up.** clojure-mcp 0.7.0 (tag commit `bbb0a9f`) runs as it ships: a JVM MCP server attached to an nREPL server that the harness starts with the project's `:test` alias. Its tool definitions and instructions are passed to the model verbatim, as an MCP host would. Two arms, matching the two ways its README offers:
 
-| arm | tools the model has | tool definitions per request |
-|---|---|---|
-| `cmcp-repl` (the README's current recommendation) | the four conventional tools + `clojure_eval`, `list_nrepl_ports`, `paren_repair` | 5.7k characters |
-| `cmcp-full` (the full tool set, without its four sub-agent tools, which need a model key of their own) | clojure-mcp's own 16 tools *instead of* the conventional ones: `read_file`, `grep`, `glob_files`, `clojure_inspect_project`, `clojure_eval`, `bash`, `clojure_edit`, `clojure_edit_replace_sexp`, `file_edit`, `file_write`, `paren_repair`, `scratch_pad`, … | 30.5k characters |
-| for comparison: `conv` / `auto-repl` | four tools / six tools | 1.9k / 3.5k characters |
+| arm | tools the model has | tool definitions per request | first request of a run (instructions, tool definitions, task) [M] |
+|---|---|---|---|
+| `cmcp-repl` (the README's current recommendation) | the four conventional tools + `clojure_eval`, `list_nrepl_ports`, `paren_repair` | 5.7k characters | 2,070 tokens |
+| `cmcp-full` (the full tool set, without its four sub-agent tools, which need a model key of their own) | clojure-mcp's own 16 tools *instead of* the conventional ones: `read_file`, `grep`, `glob_files`, `clojure_inspect_project`, `clojure_eval`, `bash`, `clojure_edit`, `clojure_edit_replace_sexp`, `file_edit`, `file_write`, `paren_repair`, `scratch_pad`, … | 30.5k characters | 8,580 tokens |
+| for comparison: `conv` / `auto-repl` | four tools / six tools | 1.9k / 3.5k characters | 980 / 1,490 tokens |
 
 Fairness: server start (4.5–5.9 s) is not charged to clojure-mcp; a dead server process is restarted by the harness; its tools were checked against the live server at every start (38 scripted checks in `bench/scripts/smoke_mcp.clj`).
 
