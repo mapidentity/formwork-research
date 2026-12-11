@@ -65,7 +65,15 @@ By task:
 
 {{table e17-failures-md.txt}}
 
-⟨E17 failures: the cause of each, from the traces.⟩
+What each failed run shows, from its trace (⟨E17 failures: list complete up to run 61 of 108; add later failures and the summary by cause⟩):
+
+| Run | What happened | Kind |
+|---|---|---|
+| sf-16, `auto-repl`, run 1 | The rewritten allocation drops the sign of negative amounts. The model did write a differential test against the original in the REPL, but the test could not fail: its comparison function compared one vector with nothing, its random sign was never negative, and the one negative example it printed (−100 split three ways as 34, 33, 33) went unremarked. The visible tests have no negative case. | semantic; a self-made check that checks nothing |
+| sf-04, `check`, run 2 | Twenty-six turns, 822 s of tool time: race-reproduction scripts written under `/tmp` hang (shell commands of 300 s and 240 s). When the compute budget ended, the first half of the fix was in place and the reservation over several items was untouched. | budget lost to hanging commands; the stall watchdog covers test runs only |
+| sf-06, `auto`, run 1 | The task specifies `(audited-store inner {:clock f})`; the model implemented `(audited-store inner clock)` and wrote its own tests to match. | a stated requirement missed; own tests confirm the misreading |
+| sf-06, `auto-repl`, run 1 | The task asks for a vector of pairs from `low-stock`; the model's docstring says "vector", its code returns the lazy sequence of `sort-by`, and its tests compare with `=`, which holds between a vector and a sequence with the same elements. | a stated requirement missed; Clojure's sequence equality hides it from the model's tests |
+| sf-10, `cmcp-repl`, run 2 | Thirty-four turns exploring the schema library in the REPL and in its unpacked jar under `/tmp`; the first edit came at turn 35 of 40, and the run ended with code that does not compile. | exploration without a budget |
 
 **Selection.** The rule as applied by `scripts/select_e18.py`:
 
