@@ -90,3 +90,22 @@ One kind of feedback made things worse before it was changed: a repair note that
 - **Trust in the visible tests.** The model stops one turn after the last green run in every arm. This is efficient when the visible tests are the specification and the source of most remaining failures when they are not.
 
 ⟨8.11 The larger project: what changes (E17, E18).⟩
+
+### 8.12 What each recurring pattern should become
+
+The brief asks whether recurring patterns should turn into workflows, composite tools, extensions, skills, retrieval policies or training data (§23). What the traces support:
+
+| Pattern in the traces | Should become | Status here |
+|---|---|---|
+| A reader error, then delimiter counting by hand | a deterministic step after every change: repair where indentation decides, report always | built and measured (7.1, 7.2) |
+| Edit, then a turn that only runs the tests | a deterministic workflow in a harness extension: the test run rides on the edit | built and measured; no net saving on small tasks (7.1) |
+| A blocking experiment typed into the shell | a composite tool: evaluation with reload, deadline and stall report; for scripts, a watchdog | the tool is built and measured (7.1); the watchdog covers test runs only (roadmap) |
+| Test output piped through `tail`, message lost | a compact formatter that applies to every test run of the user | built (the guard); with a test tool on offer the piping falls to 17–33% of test runs |
+| A changed signature, callers missed | a diagnostics delta on the edit | built and measured: 76 such findings, corrected in the next turn in 60% of cases |
+| A hand-built concurrency protocol where a `delay` would do | a line of context — a skill in the narrowest sense, attached to the moment it applies | [H], roadmap item 5 |
+| "Done" with green visible tests and a stated requirement unmet | a completion check against the task text | [H], roadmap item 6 |
+| Two or more turns of looking before the first change | a context policy: a generated map of the project | ⟨E17⟩ |
+| Runs that pass, end on their own and leave lint-clean code | training examples | selection pipeline built and verified on these runs (`training/build_dataset.clj`: 11 trajectories selected from 20 runs of one arm of an early experiment); no model trained |
+| Repair episodes (error, attempts, resolution) | a fine-tuning dataset for self-correction | extraction built (170 episodes from 80 development runs); not used |
+
+The traces themselves are kept in full (`results/`, one JSON line per model response and per tool call, with usage and timings) so that they can be re-read with other questions.
