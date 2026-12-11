@@ -40,7 +40,7 @@ It does not solve what the remaining failures are made of: semantics of laziness
 
 **7. What should explicitly not be developed?**
 
-- **An expression-level structural editor for this class of model.** In isolation it applied in 31 of 80 requests against 80 of 80 for exact-text edits, and more thinking made it worse (Section 7.4); offered next to text editing, form-level tools were used in a third of the runs without measurable benefit (Section 7.1).
+- **An expression-level structural editor for this class of model.** In isolation it applied in 31 of 80 requests against 80 of 80 for exact-text edits, and more thinking made it worse (Section 7.4); offered next to text editing, form-level tools were used in 10 of 24 runs without measurable benefit (Section 7.1).
 - **Retrieval infrastructure** (embeddings, vector stores, indexes) for projects of this size: a generated one-page map names 79% of the definitions a task changes for 1,500 tokens, and the agent's own `grep` finds the rest (Section 7.9; ⟨E17: the map arm⟩).
 - **Another harness.** The effect does not need one, and a harness is the expensive thing to maintain (Section 9).
 - **Model calls inside tools**, sub-agents and LLM-written summaries: they compete for the same single slot.
@@ -90,7 +90,7 @@ What this study believes without having shown it, each with the experiment that 
 | 4 | A completion check against the requirements stated in the task reduces "done, tests green, requirement unmet" | 5 of 20 failed runs on the standalone tasks; further cases on the larger project (7.7) | needs a design first (a deterministic check of signatures and names quoted in the task, or one extra model turn); then all tasks, three runs |
 | 5 | A watchdog for any process the agent starts removes the remaining runs lost to hangs | two runs lost to shell scripts that wait for ever (7.1, 7.7) | scripted scenarios, then the concurrency tasks |
 | 6 | Test selection and a warm JVM keep automatic verification under two seconds on projects ten times larger | 1.1 s on the small projects, 2.3 s for 76 tests here | open-source projects of 10k–100k lines: time per edit, and the same benchmark design |
-| 7 | Other names or descriptions change how often optional tools are chosen | form tools were chosen in a third of the runs that offered them | description variants of one tool, same tasks |
+| 7 | Other names or descriptions change how often optional tools are chosen | form tools were chosen in 10 of the 24 runs that offered them | description variants of one tool, same tasks |
 | 8 | A note for a *removed* closer that says a missing opener looks the same shortens the four-turn recoveries | 3 of 4 wrong repairs removed a closer (7.2) | replay of the four cases with the new wording; too rare for an agent experiment |
 | 9 | A style linter's findings attached to edits improve idiom at no cost in turns | 0.24 new style findings per passing run, concentrated in two rules (7.5) | ⟨E14⟩; then an agent arm |
 | 10 | Telling the model that a response is its only one makes single edits more complete | incomplete follow-up: 12 items gained, 2 lost (7.4) | finish E09b |

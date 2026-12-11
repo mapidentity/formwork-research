@@ -119,6 +119,8 @@ results (about half a minute; no model calls). The pieces:
 | `scripts/compare_md.py`, `task_matrix.py`, `failures_md.py`, `exp_status.py`, `status_table.py` | Markdown renderings that the report includes as they are (`report/build.sh`): a `bench.compare` output as a table, passes per task and configuration, the failed runs, how complete an experiment's data is |
 | `scripts/programme.sh`, `after_programme.sh`, `after_tables.sh` | the unattended chain of the last experiments with its fixed rules; regeneration of the tables and of the report when each ends |
 | `scripts/tmp_private.sh` | keeps sandbox users' files in the shared `/tmp` private to their owner (see Sandbox) |
+| `scripts/eval_usage.py` | what the model sent to the REPL, by textual rules: defining helpers, probing exceptions, concurrency experiments, lookups |
+| `scripts/verdict_e18.py` | applies the reading rule fixed in advance for the held-out evaluation to the two comparison tables |
 | `scripts/select_e18.py` | applies the selection rule for the held-out evaluation to the storefront development experiment |
 | `scripts/context_effect.py` | precision against prompt size: failed exact-text edits, output and thinking tokens per response, by size of the prompt answered (descriptive) |
 | `scripts/lint_findings.py` | linter findings attached by the checks, by type; names from Clojure itself against project names |

@@ -23,6 +23,9 @@ run baseline-behaviour  python3 scripts/behaviour.py "$BASE"
 run baseline-final-code python3 scripts/final_code.py "$BASE"
 run baseline-combined   python3 scripts/combined.py "conv=$BASE"
 
+# ---- Section 7.1: what the REPL was used for
+have e08-st && run e08-eval-usage python3 scripts/eval_usage.py e08-st:repl e08-st:full e08b-st-auto:auto-repl
+
 # ---- Section 7.3: precision against prompt size (descriptive)
 run reread-after-repair python3 scripts/reread_after_repair.py
 run context-effect-st   python3 scripts/context_effect.py e02-baseline e08-st e08b-st-auto

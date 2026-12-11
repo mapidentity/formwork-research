@@ -852,3 +852,23 @@ The error in 8.9 is the one that mattered: an inference of mine ("warnings are i
 *16:18 — how E18 will be read, written down before it starts.* The design has been fixed since 13:27; this adds the wording of the conclusion, so that it cannot be chosen after the fact. Four measures, each for the selected arm against `conv`, paired by task: turns spent repairing an unreadable file, turns per run, output tokens per run, pass rate. For each: **confirmed** if the direction is the one seen on the development tasks (E17) and the permutation p is below 0.05; **same direction, not established** if the direction agrees and p is 0.05 or more; **not confirmed** if the direction is the opposite. For the pass rate no improvement is claimed in advance; its interval is reported. Compute seconds are reported but not used for the verdict (they depend on single hanging commands). Runs that end at the 40-turn limit count with 40 turns, which understates the turn count of whichever arm hits the limit more often (so far in E17: `conv` 5 of 9 runs, `cmcp-repl` 7 of 12, the arms with checks 6 of 51); this is said where the turn counts are reported.
 
 *16:20 — the verdict on E18 is generated too.* `bench/scripts/verdict_e18.py` applies the rule of 16:18 to the two comparison tables (development and held-out) and prints the table that Section 7.8 includes; tested on stand-in data from E08 (it reports "same direction (lower/higher with X), not established" where p ≥ 0.05, names the direction, and makes no claim for the pass rate). A second independent number check (Sections 2, 4.1–4.2, 7.1, 7.3, 7.4 and the synthetic part of 7.2) was started at 16:16 on the same terms as the first.
+
+## 16:28 — result of the second independent number check (Sections 2, 4.1–4.2, 7.1, 7.3, 7.4, synthetic part of 7.2)
+
+About 465 numeric claims checked by the second sub-agent: 7.3 (70), 4.1–4.2 (60) and the synthetic part of 7.2 (60) without a discrepancy; six mismatches and four groups without a source elsewhere. Each re-derived by me before changing the text:
+
+| Where | The report said | The data say | Change |
+|---|---|---|---|
+| 7.4, table of the brief's list | tool definitions 2.0k / 3.6k / 5.7k / 5.9k characters | those were JSON with blanks; as sent (compact JSON, the measure of the correction of 13:31 used everywhere else): 1.9k / 3.5k / 5.5k / 5.7k / 30.5k (1,941; 3,484; 5,477; 5,742) | corrected |
+| 7.4, 7.1, 5, 11, Summary | form tools used "in a third of the runs" / "8 of 24" | `clj_replace_form` in 8 of 24 runs, `clj_insert_form` in 7, either in 10, any of the three with `clj_outline` in 11 | "10 of 24" where form editing as a whole is meant; 8 kept where the replace tool is named |
+| 7.1, failure list | 13 turns of shell experiments "that each ran into a timeout" | as in 8.3: five of the thirteen hit the 15-second limit | reworded |
+| 7.1, compute time | 13 long shell commands in `conv`, "six ended in a timeout or with the heap exhausted" | nine ended in a timeout, three were cut off after one endless line of output (exit 141), two returned something usable; no heap exhaustion among them; 1,301 s, not 1,302 | rewritten |
+| 2 | "≈205–265 output tokens/s" | probe 205–230; median 218 over all traced responses; the fastest single response 262 | corrected |
+| 2 | default over low effort "55–60%" more output | 61% (E01) and 55% (E03) | 55–61% |
+| 7.1, what the REPL was used for | 43% / 32% / 18% / 15%; lookups 7 | the numbers came from an ad-hoc classification that was not kept. Rewritten as `scripts/eval_usage.py` (textual rules, in the analysis script now): 43% / 32% / 19% / 14%; lookups 8; macro expansion 4, reload 5, tests 3; median code length 554 | numbers replaced by the script's |
+| 5 | "a third of the test runs still went through the shell" | 35% (`repl`), 22% (`full`), 36% (`auto-repl`) | "between a fifth and a third" (found while checking the row above) |
+| 7.1, tool time | "2.3 s on the larger project" | from E17 while incomplete, and a mean per automatic test run, not a median per edit | replaced by a marked place to fill from the final E17 table |
+
+Without a source for the checker but fine: the character counts of result formats in 7.4 (the output of `format_tokens.clj --dry`, which it was not allowed to run; the file arrives in `results/tables/` when the token counts are taken).
+
+Both checks together: about 800 numeric claims, 17 corrected, one of them a wrong conclusion (8.9). Not checked by an independent reader: Sections 5, 6, 7.6, 7.9, 9–12 and the appendices (few measured numbers, most of them repeated from the checked sections), and everything that depends on the experiments still running.

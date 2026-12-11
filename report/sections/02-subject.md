@@ -8,7 +8,7 @@ All facts in this section were measured through the provided endpoint with the p
 | Server | Unsloth Studio (API version 2026.12.4), a FastAPI proxy in front of llama.cpp |
 | Context | 109,824 tokens loaded (native 1,048,576); the supplied harness configuration declares 102,400 with at most 16,384 output tokens per response |
 | Concurrency | **one slot**: requests are served strictly one after another |
-| Speed | ≈205–265 output tokens/s; prompt evaluation ≈2,000–5,900 tokens/s; time to first token ≈120 ms |
+| Speed | ≈205–230 output tokens/s in the first probe (median 218 over all traced responses of the study); prompt evaluation ≈2,000–5,900 tokens/s; time to first token ≈120 ms |
 | Prefix cache | works, also across interleaved conversations; **disabled when a `seed` is sent** |
 | Sampling defaults | temperature 1.0, top-k 20, top-p 0.95, min-p 0.05 |
 | Reasoning | `reasoning_effort` none / low / high (default) / xhigh; reasoning text is returned separately and kept in context |
@@ -33,7 +33,7 @@ What the model knows about Clojure without tools was measured in two probes (jou
 | Predict what an expression evaluates to (130 expressions, 17 categories; ground truth from the REPL) | 43.8% | 70.8% | 77.7% |
 | … no answer: reasoning ran into the 8,192-token limit | 0 | 9 | 15 |
 
-- [M] Thinking is worth about 18 points when writing a function and 27–34 points when predicting evaluation; `high` over `low` buys little (not distinguishable at these sample sizes) for 55–60% more output tokens.
+- [M] Thinking is worth about 18 points when writing a function and 27–34 points when predicting evaluation; `high` over `low` buys little (not distinguishable at these sample sizes) for 55–61% more output tokens.
 - [M] Even with thinking the model mispredicts or stalls on more than a fifth of small Clojure expressions (laziness, nil-punning, `partition` and `group-by` results, metadata, numeric edge cases). An evaluator answers these exactly in milliseconds.
 - [M] **Runaway reasoning**: in 9–15 of 130 comprehension items the model reasoned until the token limit about facts as simple as `(conj nil 1)`; the same item re-asked succeeded in ≈150 tokens two times out of three. Those few items consumed 69–74% of all output tokens of the probe.
 - [M] A dataset defect worth knowing: 71 of the 161 MultiPL-E HumanEval-Clojure prompts are not valid Clojure (unescaped double quotes inside the docstring). Scores on the unrepaired dataset understate a model's ability.
