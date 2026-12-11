@@ -14,3 +14,4 @@
 - 05-design 5.3: blind-spot sentence in ⟨⟩ -> final count of repairs and dropped-opener cases from the full repair audit; 'wrap without re-indent' claim -> check nesting notes/repairs in the audit.
 - 07-2-repair: 'The model's own errors' paragraph -> from journal 'Repair audit on real runs' + final audit over all experiments; re-read rate after repair vs base rate.
 - 12-risks: 'silent when nothing is wrong: cost near zero (7.1)' -> note frequency and characters per run from events.py; E08 per-half check.
+- Section 8/11/12: verification self-disable after an idle deadline hit (journal 13:46; 1 of 35 E08b runs so far) — count over all experiments; roadmap item "keep verification on after an idle deadline hit"; also `tail`-piped shell test runs that time out without output (count).
