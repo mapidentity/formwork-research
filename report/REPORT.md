@@ -32,7 +32,8 @@ Deterministic computation done by tools (parsing, linting, running tests) is cou
 | Observed failure modes of the model | 4 (baseline and taxonomy), 8 (trajectories) |
 | Structural editing | 7.4 (edit interfaces compared), 5.3 and 7.2 (delimiter repair) |
 | Idiomatic Clojure | 7.5 |
-| Deterministic tooling | 5 (design), 7.1 (ablation), 7.2 |
+| Deterministic tooling | 5 (design; 5.7 which work belongs to the model), 7.1 (ablation), 7.2 |
+| Tool interface | 7.4 (edit interfaces; the brief's list of interface questions), 7.1 (tools the model must choose) |
 | Context engineering and retrieval | 7.7, 8 |
 | REPL-driven development | 7.1 (what the REPL tools add), 5.2 |
 | Inference optimization | 2, 7.3 |
@@ -103,6 +104,26 @@ A task is a directory with the prompt, the initial repository, hidden tests and 
 
 A run **passes** when the hidden tests are green on a fresh copy of the agent's final workspace in a fresh JVM.
 
+Coverage of the brief's list of baseline tasks (§7), development tasks only (the held-out tasks are listed in 7.8):
+
+| Kind of work | Where it is exercised |
+|---|---|
+| Understanding functions and data transformations | evaluation-prediction probe (130 expressions) |
+| Implementing pure functions | HumanEval-Clojure (161) |
+| Modifying existing functions, editing nested expressions | 40 edit items; st-08 (a feature inside deeply nested code) |
+| Correcting bugs, debugging failing tests | st-01, st-05, sf-01, sf-08 |
+| Namespace requirements, renaming | st-06 (a namespace and two functions across six files) |
+| Refactoring, simplifying, writing idiomatic code | st-07, sf-16 |
+| Writing tests | sf-12 (judged by the behaviour changes the suite catches) |
+| Several namespaces | every storefront task; sf-02 across five layers |
+| Macros | st-03 |
+| Protocols and multimethods | sf-06, sf-02 |
+| Lazy sequences | st-01, st-04 |
+| Application state, concurrency | st-02, sf-04 |
+| Schemas | sf-10 |
+
+Not covered: ClojureScript, `.cljc`, tasks taken from the history of real repositories.
+
 Task authorship: the standalone tasks and the storefront base were written by the supervisor; the storefront tasks and the edit items were written by sub-agents of the supervisor under these rules and validated mechanically (every reference solution passes, every initial state fails; for the edit items additionally 107 hand-written alternative edits: all 41 correct ones accepted, all 66 plausible mistakes rejected).
 
 ### 3.2 Harness and configurations
@@ -133,7 +154,7 @@ Three hygiene defects were found during the work and closed before the affected 
 
 Per run: at most 40 turns; 15 minutes of *compute time* (server-side prompt and generation time plus tool time, as measured during the run); 100,000 prompt tokens; a 60-minute wall-clock safety net. Compute time rather than wall-clock time, because all runs queue for one model slot and wall-clock time measures the queue. Per tool call: 180 s default for shell commands, 30 s for evaluations (both adjustable by the model up to a cap).
 
-Per experiment: fixed in advance as tasks × configurations × repetitions; an experiment was stopped early only for defects in the harness or tools (three times, all recorded), never for results.
+Per experiment: fixed in advance as tasks × configurations × repetitions. Experiments were stopped early for two reasons only, never for their results: defects in the harness or tools (three times, all recorded), and capacity — when the measurement of what the single slot can serve (Section 2) showed that the programme did not fit into the time left, the slot was given to the two experiments that decide the recommendation (7.7, 7.8), one side experiment was left incomplete and five were reduced in advance (Appendix C; journal, 15:05).
 
 ### 3.5 Metrics
 
@@ -333,9 +354,9 @@ Unbalanced delimiters were fixed automatically to match the indentation — line
 
 Accuracy is measured in Section 7.2, on synthetic damage with known ground truth and on the model's own errors: every repair made in a run is logged with the text the model produced, and all of them were read.
 
-One known ambiguity remains: when the model wraps existing lines in a new form and does not re-indent them, the indentation says the new form ends at once. The repair then closes the new form on its first line. The note shows that line, and clj-kondo usually adds "missing body" or an unresolved symbol; nothing stronger was built because the case did not cost runs in the experiments.
+One known ambiguity remains: when the model wraps existing lines in a new form and does not re-indent them, the indentation says the new form ends at once. The repair then closes the new form on its first line. The note shows that line, and clj-kondo usually adds "missing body" or an unresolved symbol; nothing stronger was built because none of the 67 repairs in the evaluation runs on the standalone tasks was of this kind (Section 7.2).
 
-And one blind spot: a missing *opening* delimiter cannot be told from an extra closing one. The repair removes the closer, and the code then reads with a structure the model did not mean. ⟨This happened once in the N repairs of the evaluation runs (Section 7.2): the diagnostics appended to the same tool result named the real defect, and the repair cost two turns.⟩
+And one blind spot: the repair trusts the indentation and only touches closers. A missing *opening* delimiter cannot be told from an extra closing one, a surplus opener is balanced instead of removed, and when a line of the text itself has gone missing the indentation of what is left is no longer the model's intention. The code then reads with a structure the model did not mean. This happened in 4 of those 67 repairs; in three of them the diagnostics appended to the same tool result named the real defect, the model noticed all four in its next turn, and none survived into a final file (Section 7.2).
 
 ### 5.4 What the model sees: examples from the runs
 
@@ -419,6 +440,37 @@ Threads inside project code:
 | Schemas and specs are data (malli, spec) | schema-aware checking and retrieval | not used [H] |
 | Macros, code as data | macro expansion as an explanation in the REPL | available through `clj_eval`; not measured |
 | Laziness | here a hazard: an infinite sequence in a failing assertion or a forgotten `doall` | handled by print limits and the watchdog (4.2) |
+
+### 5.7 Which work belongs to the model, which to deterministic software
+
+The brief asks for a rule and a classification (§13). The rule this study arrived at [J, from the measurements cited]:
+
+> Give to deterministic software every question whose answer does not depend on intent — *does it read, does it resolve, does it pass, why does it not return* — and deliver the answer without waiting to be asked. Leave to the model what depends on intent — *what* to change and *how* — and let it say so in the cheapest form it masters, which for this model is plain text. Do not ask the model for well-formed structure as an *argument*; check structure in the *result*.
+
+The operations the brief lists, classified by its five classes (1 fully deterministic; 2 deterministic with parameters from the model; 3 heuristic; 4 model-driven with deterministic validation; 5 fully model-driven):
+
+| Operation | Class here | In the prototype | Evidence |
+|---|---|---|---|
+| Repairing delimiters | 3, with deterministic refusal rules | automatic, after every change, reported | 7.2; reader-repair turns −81% (7.1) |
+| Detecting unresolved symbols, invalid arities, namespace mismatches | 1 | automatic: diagnostics delta | 124 wrong-arity and 66 unresolved-name findings in 120 runs; after such a note the next turn is a correction in 60% of cases (7.1) |
+| Detecting unused bindings | 1 | automatic, as a warning | 87 findings; mostly not acted on (8.8) |
+| Running tests | 1 | automatic after the last change of a turn (`auto`), or one call | the round trip to verify halves; total turns unchanged on small tasks (7.1) |
+| Validating transformations | 1 | read check, diagnostics delta, test delta on every change | 7.1 |
+| Inspecting runtime values, expanding macros | 2 (the model supplies the expression) | `clj_eval` with reload, deadline and stall report | used in 14 of 24 runs when offered; tool time −82 to −89% in the three arms that have it (7.1) |
+| Finding dependencies | 1 | reload order; project map | 7.7 |
+| Locating definitions, selecting context | 5 at this project size (the model's own `grep` and `read`), 3 as an aid (map) | optional outline and map | offline ranking 7.9; map arm 7.7 |
+| Replacing expressions | 4: the model writes text, the result is validated | the harness's own edit tool plus the checks | exact text applied in 80 of 80 isolated requests, an expression-level tool in 31 of 80 (7.4) |
+| Locating a form, replacing it, validating and linting in one call (the brief's combined operation) | 2 | `clj_replace_form`, optional | applied 36 of 36 times, used in a third of the runs, no measurable gain over separate calls (7.1, 7.4) |
+| Renaming symbols, moving definitions | 4 here (2 is possible with clojure-lsp) | not built | the rename task passed in all 21 runs, in every arm, with the conventional tools |
+| Adding and removing namespace requirements | 4 | validated by the diagnostics delta | 10 unused-namespace notes in 8 runs |
+| Extracting functions | 4–5 | not built | not examined |
+| Finding references and callers | 1 | not built as a tool; the arity findings at call sites cover the case that cost turns | 76 wrong-arity findings on the project's own functions (8.3) |
+| Selecting relevant tests | 3 | not built: the whole suite runs | roadmap; suites here take 1–3 s |
+| Formatting | 1 | deliberately not applied | it changes text the model holds in its context [J] |
+| Checking schemas | 1–2 | not built | [H] |
+| Managing revisions and rollbacks | 1 | a snapshot for deltas only; an unreadable edit is kept and reported, not reverted | SWE-agent's revert gate was considered and not adopted: with repair, 11 changes in 120 runs were left unreadable and reported [J] |
+
+Two answers to the brief's direct questions. *Can deterministic components eliminate whole inference cycles?* Yes where the cycle exists only to fetch a deterministic answer: the turns spent on unreadable files, and the turn that only runs the tests. The first is a net saving; the second was not, on small tasks, because the model spent the saved turns elsewhere (7.1). *Do combined operations beat separate low-level calls?* Not as tools the model must choose: the combined form edit was reliable and changed nothing measurable. Combination pays when it needs no choice — the check, the lint and the test run that ride on an ordinary edit.
 
 
 ## 6. Prior art and what it leaves open
@@ -655,6 +707,8 @@ The medians over all runs are the same in every arm (20–31 s). What the REPL a
 
 **Tools the model has to choose** [M]. In `repl` the model started tests through `clj_test` 1.8 times per run and still through the shell 1.0 times; it used `clj_eval` in 14 of 24 runs. In `full` it used `clj_replace_form` in 8 of 24 runs (1.2 calls per run, next to 4.9 exact-text edits), `clj_insert_form` in 7 and `clj_outline` in 3. The share of changes made through the shell falls from 18–20% (`conv`, `check`, `auto`) to 7–9% where a REPL is offered.
 
+**What the REPL was used for** [M]. 182 evaluations in the 72 runs of the three arms that offer `clj_eval`. They are small scripts, not single expressions (median 555 characters of code, 173 of result). By content, with overlaps: 43% define helpers or sample data in the REPL and use them; 32% only call project or core functions on sample values; 18% probe an exception; 15% are concurrency experiments with futures and promises. Looking things up is rare: documentation, metadata or source 7 calls, macro expansion 4, an explicit reload 5, tests run inside the REPL 3. The model uses the REPL the way it used `clojure -e` in the shell — to try code — and hardly as an instrument for inspecting the running system. What the tool adds is therefore mostly what it does unasked: 23 evaluations first reloaded a namespace that had changed on disk; 7 were stopped at their deadline, after which the REPL was restarted and said that its state was lost; 2 were stopped as stalled, with a report of what was waiting; 2 had their own delimiters repaired and 3 were refused as unreadable before anything ran. None of the 8 runs that ended green in the REPL and failed the hidden tests is a stale-state failure: each loads and fails the same way in a fresh JVM.
+
 **What the automatic notes did** [M] (120 runs: 67 automatic repairs, 144 lint notes, 11 changes reported as unreadable and not repaired). The table shows what the model did in its next turn.
 
 | After a turn with … | Turns | changed code | ran tests or code | looked (read, search) | answered |
@@ -669,6 +723,8 @@ The medians over all runs are the same in every arm (20–31 s). What the REPL a
 A lint note replaces the run-to-find-out turn by a fix. A repair note is followed by a look at the file in nearly half of the cases: the model checks what was done to its text, which costs a turn where the baseline's median repair episode costs four. After a green automatic test report the model still runs something itself in a third of the cases.
 
 **Automatic verification** [M]. In `auto` the tests ran by themselves 5.0 times per run (73 pass, 22 fail, 19 "does not load", 5 stopped) and added 1,300 characters of reports per run. The model's own test runs fall from 3.3 per run (`check`) to 1.4, and the edit-then-verify round trips from 2.7 to 1.3 per run. Turns, tokens and passes do not improve, and `auto` without a REPL has the worst tail: four runs ended by a limit (two of them passed). In one of them, on the concurrency task, the automatic run hit its one-minute deadline, reported the blocked threads correctly, and then — by its rule for slow test suites — switched itself off; the model went on with shell runs that hung without output and used up its compute budget (Section 8).
+
+**What the layer costs in tool time** [M]. A check adds about 50 ms to an edit (median 61 ms per `edit` or `write` call in `check` against 10 ms in `conv`). An edit that also triggers the automatic test run takes 1.1 s at the median on these projects, and 2.3 s on the larger project of Section 7.7 with its 76 tests.
 
 **Failures, all read** [M] — 18 of 144 runs:
 
@@ -719,13 +775,34 @@ A repair that produces readable code with a different structure is worse than no
 - The policy several recent tools retreated to — append or trim closers at the end of the file only — repairs 8% of closer errors and refuses the rest; where it does act on an inner error it is wrong (38 cases).
 - The two-line limit costs no exact repair (exact repairs change one line in 2,362 cases and two in 286) and stops five wrong ones. Repair time: median 5 ms, 95th percentile 17 ms per file.
 
-**The model's own errors.** ⟨to be completed from the logged repairs of E08, E08b, E17, E18: n repairs; each read against the text the model wrote; right / wrong / ambiguous; what followed.⟩ So far [M]:
+**The model's own errors** [M] (`results/repair-audit/`; `bench/scripts/repair_audit.py` lists every logged repair with the text the model wrote before it). In the 120 runs of the five configurations with repair on the standalone tasks (Section 7.1) the repair acted 67 times, in 37 runs: 43 times after `edit`, 9 after `write`, 7 on code passed to the form tool, 6 after a shell command that changed a file (`sed`, a Python one-liner) and 2 on code sent for evaluation. 58 of the 67 change a single closer on a single line (32 added, 26 removed); four change two lines, two change three. Every one was read against the model's text and its stated intention.
+
+| | repairs | structure the model meant | another structure |
+|---|---|---|---|
+| one closer added | 32 | 32 | 0 |
+| one closer removed | 26 | 23 | 3 |
+| several closers on one line; `)` for `]` | 3 | 3 | 0 |
+| two or three lines | 6 | 5 | 1 |
+| **all** | **67** | **63** | **4** |
+
+- **63 of 67 restore what the model meant.** In each, the next line decides the nesting without doubt: the next top-level form at column 0, a sibling at the same indentation, the body of a `let` after its binding vector. The typical case is a run of five to ten closing parentheses at the end of a `letfn`, `lazy-seq`, `let`, `if` chain, miscounted by one. The miscount is stable: in five places the model sent the same wrong count for the same line two or three times in a row.
+- **4 of 67 produce a structure the model did not mean, and none of the four is a miscounted closer:**
+  - a function spec in `letfn` written without its opening parenthesis — the blind spot the synthetic benchmark predicts;
+  - a surplus opening bracket, written three times in one file (`(letfn [[step (fn step …`), which the repair balanced instead of removing;
+  - an edit that replaced the header line of a test and did not write it back: the old body, still indented, was joined to the new test before it;
+  - a map literal closed twice, with entries between the two closers: text that contradicts itself.
+
+  In all 67 cases the repaired text is exactly what the indentation says; in these four the indentation was itself the product of a mistake elsewhere in the text.
+- **What the four cost.** In three, the same tool result carried the real defect (the linter: "Too many arguments to def", "Function arguments should be wrapped in vector"; the automatic test run: "Syntax error macroexpanding letfn"). In the fourth, the joined tests, the result was valid code and only the repair note pointed at the line. The model noticed every one in its next turn ("My edit was malformed", "I made it muddled", "The auto-fix mangled the parens") and needed two to four turns to reach the structure it wanted, twelve turns together; without the repair each text would have been unreadable and needed at least one correcting turn as well. None of the four structures is in a final file. Three of the four runs passed; the fourth failed a hidden concurrency test that has nothing to do with the repaired file.
+- **The direction matters.** Every added closer was right. Three of the four wrong repairs removed a closer, which is exactly where "one closer too many" and "one opener too few" look the same. [J] A note about a removed closer could say so; the wording was not changed while the evaluation ran.
+- **The price of being told.** After an edit that carried a repair note, the model's next action on that file is to read it in 28 of 52 cases (54%), against 59 of 699 (8%) after an edit without one. A repair therefore costs about half a turn of re-reading — about a quarter of a turn per run at the observed rate of repairs. The baseline spends 2.3 turns per run on files that do not read, the arms with repair 0.4 (Section 7.1).
+
+Earlier engines, for the record:
 
 - Single-shot generations (E01, thinking off): 8 unreadable generations repaired by the first engine — 3 then passed their tests, 4 were structurally right but failed for unrelated reasons, 1 was balanced but wrong: the model had written `'['` for a character literal, so the reader's error was far from the cause. This case led to the rule that refuses to repair text containing such foreign literals.
 - Development runs with the first engine (E04–E07): one wrong repair in a failing run — a closing bracket moved out of the *middle* of a line by the Indent Mode port in use, which re-parents on any deeper-indented continuation line. The model noticed at once (the note showed the lines) and needed four turns to undo it. This led to the engine described in Section 5.3, which never moves a mid-line closer.
-- Which kind of error does the model make? Among the real cases that could be classified so far, none was a dropped opener: the model keeps indentation and openers right and miscounts closers — the case the repair handles exactly.
 
-**Conclusion.** [M] Indentation-based repair restricted to line-end closers of unreadable forms is exact for closer errors and blind to opener errors; [J] with the model's actual error distribution that makes it safe enough to apply automatically *provided the change is shown*, and the refusal rules keep it from guessing.
+**Conclusion.** [M] Indentation-based repair restricted to line-end closers of unreadable forms is exact for closer errors and blind to errors that are not about closers; on the model's own errors it was right 63 times in 67, and the four other cases were visible at once and cost twelve turns in 120 runs. [J] That makes it safe enough to apply automatically *provided the change is shown*: an unannounced repair would have turned those four into the quiet errors this section started with.
 
 
 ## 7.3 Inference settings: thinking, sampling, context
@@ -841,7 +918,7 @@ By the rule fixed beforehand (highest single-shot pass count among the thinking-
 2. **Unified diffs fail the same way**: 35 of 80 patches are rejected by `patch` (17 "malformed patch", 18 without any hunk it recognizes).
 3. **More thinking makes both worse**: `sexp` 9/40 with thinking against 17/40 without (p = 0.04), `patch` 11/40 against 24/40 (p = 0.001). For `edit` it is the reverse (36 vs 28, p = 0.02).
 4. **Exact-text `edit` never failed to apply** — 80 of 80. With the file in view, copying text exactly is something this model does reliably. In the agent runs, where the model's picture of the file can be stale, 42 of 975 `edit` calls found no match (4.3%; in 29 of the 168 runs on the standalone tasks), and none matched more than once; each costs one turn (Section 4.3, row 13).
-5. **`edit`'s failures are incomplete changes, not wrong ones** [H]: without thinking the model made exactly one call in all 40 trials, and 10 of its 12 failures are on the three kinds whose changes usually span more than one place (several sites; a new form and its use; changed arguments and their callers). In 12 of all 16 `edit` failures the project's tests still pass and only the check of the requested behaviour fails. In an agent loop the model would continue in the next turn; this protocol does not let it. ⟨E09b: the same trials with the model told that it has one response.⟩
+5. **`edit`'s failures are incomplete changes, not wrong ones** [H]: without thinking the model made exactly one call in all 40 trials, and 10 of its 12 failures are on the three kinds whose changes usually span more than one place (several sites; a new form and its use; changed arguments and their callers). In 12 of all 16 `edit` failures the project's tests still pass and only the check of the requested behaviour fails. In an agent loop the model would continue in the next turn; this protocol does not let it. A follow-up that tells the model it has a single response (E09b) was stopped at 146 of 320 trials when the slot was needed for the experiments of 7.7 and 7.8, and not resumed. On the trials it has, compared with the same items here: the three interfaces that work pass 99 of 111 instead of 89 (12 items gained, 2 lost; exact McNemar p = 0.013 — an incomplete, non-random half of the design and a comparison chosen after seeing it); `edit` without thinking passes 16 of 21 instead of 13 and still makes exactly one call per trial; `sexp` is not rescued (7 of 35 against 12). The hypothesis stays open: the instruction seems to make the single response more complete, not longer.
 6. **Addressing a form by name (`form`) is no better than `edit`** and costs 67–80% more output, because the whole form is rewritten; 5 calls named a form that does not exist.
 7. **Line ranges (`lines`) need the repair step**: 12 of the 68 passes exist only because of it — a replaced range that drops or duplicates the closing delimiters of the form around it. With repair it is level with `edit`.
 8. **Whole-file `write` is the most reliable and the most expensive**: 78 of 80, at 5–12 times the output tokens of the others on files of this size (8 times `edit` with thinking, 12 times without), and the factor grows with the file.
@@ -853,6 +930,40 @@ Repair changed the result file in 28 of the 480 trials; 20 of those pass only be
 - Keep the harness's own text tools as the edit interface. For this model they are the interface with the best ratio of reliability to output, and they are what the harness's prompt, the model's training and its users already assume.
 - Put the Clojure knowledge on the *result* side: repair what indentation decides, report what was changed, show what the linter and the tests say. This removes the one advantage structural editing has (results that always read) without asking the model for well-formed structural arguments.
 - Do not build expression-level structural editing for this class of model. Offer form-level replacement at most as an optional tool. In the `full` configuration of E08, which offers form tools next to the text tools, the model replaced a form by name 29 times in 8 of 24 runs and inserted one 7 times; all 36 calls applied. It still made 117 exact-text edits (6 without a match), and the arm did not differ from `repl`, the same configuration without the form tools, in passes (20 against 21 of 24), turns or tokens (Section 7.1).
+
+**The hard cases of structural editing** (brief §11), as the prototype's optional form tools treat them [M: unit tests and `formwork/test/scenarios/hard_cases.clj`; no model involved]:
+
+| Case | Behaviour |
+|---|---|
+| Metadata, docstrings, multiple arities | a form is addressed by its name whatever precedes it (`(defn ^:private f …)` is `f`); the whole form is replaced, all arities at once |
+| Multimethods | `defmulti` is `area`, each method is `area :circle`: distinct addresses |
+| Protocols, records, custom defining forms | addressed by the name after the head (`defprotocol Store`, `defrecord Mem`, `defroute home`); `extend-protocol Store` shares its address with the protocol, and such an ambiguous address is refused with the candidates listed |
+| Reader conditionals, discarded forms (`#_`), `comment` blocks at top level | listed in the outline, no address: they can only be changed with the text tools |
+| Comments and whitespace | everything outside the replaced form is kept byte for byte, including the comment above it |
+| Strings, comments, quoted and syntax-quoted code | expression matching works on parsed forms: a match inside a string or a comment is not a match; code inside a syntax quote is matched like any other |
+| Ambiguous structural matches | an expression that occurs more than once is refused unless all occurrences are asked for |
+| Unbalanced new code | repaired by the same rule as file edits, and reported; code that cannot be read is refused and the file is untouched |
+| Stale revisions | none possible: every call reads the file as it is; there are no node identifiers to go stale |
+| Namespace changes, multi-file refactorings | no dedicated operation; done with the conventional tools and validated by the diagnostics delta |
+
+Not compared with the model: zipper paths, stable node identifiers, structural selectors, pattern-based rewriting, declarative edit programs and transactional multi-file edits. The one result that bears on them is finding 1: this model fails to deliver well-formed *expressions* as arguments in most attempts, and every one of those interfaces asks for at least that.
+
+**The tool interface as a whole: the brief's list** (§14). What was varied, what was only observed, and what was left alone:
+
+| Question | Evidence | Reading |
+|---|---|---|
+| Number of tools | 4 tools (2.0k characters of definitions), 6 (3.6k), 9 (5.7k), 7 with clojure-mcp's REPL profile (5.9k), 16 with all of clojure-mcp (30.5k); 7.1, 7.6, 7.7 [M] | the effect measured in 7.1 comes with **no** added tool; every added tool is used by some runs and ignored by others |
+| High-level or low-level tools; combined operations | whole file, exact text, line range, form, expression, diff (this section); the edit that also repairs, lints and tests (7.1) [M] | the lowest-level interface the model already knows, with the combination done behind it |
+| Tool names and descriptions | not varied. The names of the four conventional tools are those of Pi and Claude Code; the model called an optional form tool in 8 of 24 runs that offered it [M] | [H] untested: other names or descriptions change how often optional tools are chosen |
+| Schema complexity, parameter count, nesting, optional parameters | all tools flat, 1–4 parameters, code as raw text; 3,040 calls, none malformed (7.3) [M]. The interfaces that fail (expression, diff) fail on the *content* of an argument, not on the schema | nothing to gain from simpler schemas for this model; nesting and optional parameters were not varied |
+| Native function calling, structured output, grammar-constrained invocation | native calling works without exception; a grammar collides with thinking on this server (Section 2) [M] | native calling; no grammar |
+| Output format of results | ⟨format tokens: compact text against JSON and EDN for an outline, lint findings and a test report⟩ | ⟨⟩ |
+| Error format | the wording of the notes was revised once after reading the first traces: a repair note names the smallest change per line ("line 206: added `)`" instead of "removed `]`, added `)]`"), a nesting note names the line and the form it is indented under [one design iteration, not a controlled comparison] | a note names the file, the line, what was changed or found, and nothing else |
+| Discoverability, progressive disclosure, hierarchical discovery | not tested: with four to nine tools there is nothing to discover. clojure-mcp's sixteen definitions cost 30.5k characters in every request; 7.6 | [J] disclose by event (a note appears when it applies) rather than by catalogue |
+| Batched operations | the model batches by itself: 9–16% of turns with calls carry more than one call, and 22–40% of edit calls share a turn with another edit to the same file (Section 8) [M] | no batch tool needed; the checks run once per call and report per file |
+| Automatic validation, context enrichment, error recovery | 7.1, 7.2 [M] | the core of the design |
+| Many specialised tools or few powerful ones; clojure-mcp's tools unchanged, wrapped or selected | 7.6, 7.7 [M] | ⟨E11, E17⟩ |
+| Declarative edit programs, direct access to Clojure data structures | not tested beyond the expression interface | finding 1 argues against: they require well-formed expressions as arguments |
 
 **Limits.** One response per trial (finding 5); small files with the current text in the prompt, which favours exact matching and whole-file rewriting; one model; items from one code base written for this purpose; one trial per cell and item.
 
@@ -891,7 +1002,25 @@ Three rules account for most findings: `(apply str …)` where `clojure.string/j
 
 New splint findings: 0.24 per passing run, in 24 of 148 runs; the reference solutions introduce 0.09. The rules: catching `Throwable` (12; the reference for the cache task does it too), `let` followed by `if` or `when` on the bound name where `if-let`/`when-let` would do (12), and a handful of single cases. The rate is the same with and without tooling (0.24 in the 42 passing baseline runs, 0.24 in the 106 passing runs of the tooling arms).
 
-Where the model's code is larger than the reference, it is on two tasks, and for a reason that is not style: on the concurrency task all 13 passing solutions are more than twice the size of the reference, because 20 of 21 runs built a single-flight protocol by hand where the reference stores a `delay` in the atom (Section 8.3); on the lazy-sequence task the model hand-rolls every function as a `lazy-seq` step function, including the moving average, which the reference writes in one line with `partition` and `map` (2 of 21 runs used `partition`). These are also the two tasks that carry 14 of the 20 failures. So the idiom problem that the measurements show is not "Java in parentheses" — it is **not knowing the small library construct that makes the problem disappear**, and it costs correctness as well as lines.
+Where the model's code is larger than the reference, it is on two tasks, and for a reason that is not style: on the concurrency task all 13 passing solutions are more than twice the size of the reference, because 20 of 21 runs built a single-flight protocol by hand where the reference stores a `delay` in the atom (Section 8.3); on the lazy-sequence task the model hand-rolls every function as a `lazy-seq` step function, including the moving average, which the reference writes in one line with `partition` and `map` (2 of 21 runs used `partition`). These are also the two tasks that carry 14 of the 20 failures. What that looks like, from a passing baseline run of the lazy-sequence task (left) and the reference (right) — the same function, both correct and lazy:
+
+```clojure
+;; the model                                             ;; the reference
+(defn moving-average [n coll]                            (defn moving-average [n coll]
+  {:pre [(pos? n)]}                                        (map #(/ (reduce + %) n)
+  ((fn step [buf sum xs]                                        (partition n 1 coll)))
+     (lazy-seq
+       (when (seq xs)
+         (let [x     (first xs)
+               buf'  (if (= n (count buf)) (conj (vec (rest buf)) x) (conj buf x))
+               sum'  (if (= n (count buf)) (- (+ sum x) (first buf)) (+ sum x))]
+           (if (= n (count buf'))
+             (cons (/ sum' n) (step buf' sum' (rest xs)))
+             (step buf' sum' (rest xs)))))))
+   [] 0 coll))
+```
+
+So the idiom problem that the measurements show is not "Java in parentheses" — it is **not knowing the small library construct that makes the problem disappear**, and it costs correctness as well as lines.
 
 #### Which intervention changes the code? (E14)
 
@@ -1133,6 +1262,25 @@ One kind of feedback made things worse before it was changed: a repair note that
 
 ⟨8.11 The larger project: what changes (E17, E18).⟩
 
+### 8.12 What each recurring pattern should become
+
+The brief asks whether recurring patterns should turn into workflows, composite tools, extensions, skills, retrieval policies or training data (§23). What the traces support:
+
+| Pattern in the traces | Should become | Status here |
+|---|---|---|
+| A reader error, then delimiter counting by hand | a deterministic step after every change: repair where indentation decides, report always | built and measured (7.1, 7.2) |
+| Edit, then a turn that only runs the tests | a deterministic workflow in a harness extension: the test run rides on the edit | built and measured; no net saving on small tasks (7.1) |
+| A blocking experiment typed into the shell | a composite tool: evaluation with reload, deadline and stall report; for scripts, a watchdog | the tool is built and measured (7.1); the watchdog covers test runs only (roadmap) |
+| Test output piped through `tail`, message lost | a compact formatter that applies to every test run of the user | built (the guard); with a test tool on offer the piping falls to 17–33% of test runs |
+| A changed signature, callers missed | a diagnostics delta on the edit | built and measured: 76 such findings, corrected in the next turn in 60% of cases |
+| A hand-built concurrency protocol where a `delay` would do | a line of context — a skill in the narrowest sense, attached to the moment it applies | [H], roadmap item 5 |
+| "Done" with green visible tests and a stated requirement unmet | a completion check against the task text | [H], roadmap item 6 |
+| Two or more turns of looking before the first change | a context policy: a generated map of the project | ⟨E17⟩ |
+| Runs that pass, end on their own and leave lint-clean code | training examples | selection pipeline built and verified on these runs (`training/build_dataset.clj`: 11 trajectories selected from 20 runs of one arm of an early experiment); no model trained |
+| Repair episodes (error, attempts, resolution) | a fine-tuning dataset for self-correction | extraction built (170 episodes from 80 development runs); not used |
+
+The traces themselves are kept in full (`results/`, one JSON line per model response and per tool call, with usage and timings) so that they can be re-read with other questions.
+
 
 ## 9. Alternative architectures
 
@@ -1165,7 +1313,23 @@ Four architectures were considered. Three were built and run with the model at l
 | **Extensibility** | add tools (each one more choice for the model) | add checks (each one more deterministic note); the two tool layers remain optional | unconstrained | — |
 | **Community value** | exists | new: measured, harness-neutral; plus the benchmark, which lets anyone re-measure with their own model | fragmenting: another harness | low until the tooling is stable |
 
-### 9.2 Conclusion
+### 9.2 Where each responsibility belongs
+
+The brief names nine places where a responsibility can live (§19). The allocation this study supports [J, from the measurements cited]:
+
+| Place | Belongs there | Does not belong there | Evidence |
+|---|---|---|---|
+| The model | deciding what to change and writing it as text; choosing what to try | counting delimiters; remembering to verify; building well-formed structural arguments | 7.1, 7.4 |
+| The inference server | the reasoning-effort setting; a prefix cache that survives a few interleaved conversations | syntax by grammar (it collides with thinking here) | 2, 7.3 |
+| The general-purpose harness | the loop, the four tools, permissions, context management, and a way for others to post-process tool results | Clojure knowledge | 6.5 |
+| A harness extension | calling one command after a tool result and appending what it prints; registering two tools | logic of its own (the adapters here are 100–260 lines) | 7.6 |
+| An MCP server | the optional tools, for clients without hooks | the core benefit: a server cannot see the harness's own edits, and its tools must be chosen | 6.5, 7.6 |
+| A reusable Clojure library | repair, check, test-run delta, condensed reports, form addressing | anything that needs a model | 5 |
+| A persistent workspace service | only the project REPL, started on demand and ending by itself, and a state directory outside the project for deltas | a daemon the user has to manage | 5.2 |
+| Deterministic development tools | reading (edamame), rewriting (rewrite-clj), static analysis (clj-kondo), the project's test runner | — | 5.6 |
+| An external retrieval component | nothing at this project size | an embedding index and a second model | 7.9, 7.7 |
+
+### 9.3 Conclusion
 
 ⟨to be written from the results: which architecture; why not the others; what of A and C is kept as an optional layer.⟩
 
@@ -1185,6 +1349,19 @@ Specialization can only pay where the model, inside the tooling, still spends ef
 - **Language knowledge in the narrow sense** — unknown functions, wrong arities, invented namespaces — is rare (Section 4.3, rows 1, 5, 8, 9: no invented library function in 48 baseline runs) and is caught by the lint delta at the edit that introduces it.
 - **What remains** after tooling, from the 14 failed runs of the arms with checks on the standalone tasks (Section 7.1): five concurrency failures, five from lazy sequences and their edge cases, four requirements the code does not implement although the task states them. The first two groups *are* Clojure knowledge, of a deeper kind than syntax or names: how reference types and laziness behave, and which idiom makes a problem small (a `delay` in an atom instead of a hand-built protocol; no `recur` across `lazy-seq`). This is the one place where the measurements point at what the model knows about the language. The third group is general attention, not Clojure skill.
 - **Turns** spent on verification that the harness now does anyway are *harness-specific behaviour* — the one thing fine-tuning inside a fixed harness is reported to improve.
+
+The six training objectives the brief names (§18), against these measurements:
+
+| Objective | What the measurements say | Worth training for? |
+|---|---|---|
+| A. Language competence | syntax is handled deterministically; no invented library function in 48 baseline runs; the remaining failures sit in the semantics of laziness and concurrency (10 of 14 in the arms with checks) | the only objective with a measured need, and a narrow one; context first |
+| B. Idiomatic competence | asked to simplify, every passing run removed all state and loops as the reference does; the style linter finds 0.24 new findings per run (7.5) | no measured need beyond two constructs |
+| C. Structural editing competence | an expression-level interface fails on its arguments (31 of 80 applied), text edits with repair do not (7.4) | no: the need disappears with the tooling |
+| D. Tool-use competence | no malformed call in 3,040; offered tools are used inconsistently, but the main effect needs no tool selection (7.1) | no |
+| E. Efficient trajectories | the model spends turns on verification the harness can do; published adapters gained exactly this, inside one harness | the objective with published evidence; needs a frozen harness |
+| F. Self-correction | 114 of 170 repair episodes in early runs were resolved within two turns; the long ones are delimiter spirals, which repair removes | little left to gain |
+
+The data sources, the hazards the brief lists (licensing, contamination, repository-level separation, overfitting, forgetting, adapter portability, inference overhead) and the infrastructure are treated in `training/README.md`; the essentials are in 10.3.
 
 Published evidence, none of it on Clojure (research notes 04 §7):
 
@@ -1239,7 +1416,7 @@ It does not solve what the remaining failures are made of: semantics of laziness
 - Turns spent repairing unreadable files: −81% (2.3 → 0.4 per run; 48 baseline runs against 120 runs with checks; p < 0.001), and no run lost to a delimiter spiral in 120 (3 of 48 without). Section 7.1.
 - Compute time per run in the three arms with bounded evaluation: −50%, −61% and −64% (p = 0.04, 0.002, 0.003), all of it from hangs that no longer happen. Section 7.1.
 - Total turns per run: −13% pooled over the tooling arms (17.8 → 15.4, p = 0.051). Section 7.1.
-- Repair accuracy: ⟨synthetic benchmark numbers; n real repairs read, n wrong⟩. Section 7.2.
+- Repair accuracy: on synthetic damage with known ground truth, 2,648 of 2,649 errors in closing delimiters restored exactly and none wrongly; in the agent runs, 63 of 67 repairs gave the structure the model meant, and the four others (opener errors, a deleted line, a map closed twice) were noticed by the model in its next turn. Section 7.2.
 - No final code with linter errors in 120 runs with checks (2 of 48 without).
 - ⟨E17: the same on the larger project.⟩ ⟨E18: on held-out tasks.⟩
 - **Not demonstrated:** a higher pass rate. On the standalone tasks all arms lie between 20 and 23 of 24; ⟨E17, E18⟩. Output tokens per run did not change measurably either.
@@ -1531,10 +1708,10 @@ Runners skip what a results file already contains, so every command can be inter
 | E19 | `bb -m bench.oneshot --exp e19-sampling --dataset humaneval-clj-fixed --variants none,none+t07,none+nt,low+t06` |
 | E14 | `bb -m bench.oneshot --exp e14-idiom --dataset humaneval-clj-fixed --variants low,low+skill,low+examples,low+lint,low+review` |
 | E17 | `bb -m bench.run run --exp e17-sf-dev --configs conv,check,auto,auto-repl,auto-repl+map,cmcp-repl --tasks 'sf-*' --split dev --reps 2 --workers 4` |
-| E18 | ⟨E18 command⟩ |
-| E16 | ⟨E16 command⟩ |
-| E11 | ⟨E11 command⟩ |
-| E13 | ⟨E13 commands⟩ |
+| E18 | `python3 scripts/select_e18.py` prints the arm selected on the development tasks (⟨S⟩); then `bb -m bench.run run --exp e18-sf-heldout --configs conv,⟨S⟩ --tasks 'sf-03*,sf-05*,sf-09*,sf-14*,sf-07*,sf-11*,sf-15*,sf-17*' --reps 3 --workers 4` |
+| E16 | `bb -m bench.run run --exp e16-effort --configs 'conv@low,check@low,conv@none_t07,check@none_t07' --tasks 'st-*' --reps 2 --workers 2` |
+| E11 | `bb -m bench.run run --exp e11-cmcp-st --configs cmcp-repl,cmcp-full --tasks 'st-*' --reps 2 --workers 2` (needs the clojure-mcp server jar; `bench/README.md`) |
+| E13 | `bb -m bench.pi run --exp e13-pi-st --tasks 'st-*' --reps 1 --workers 2` and the same with `--extension /workspace/formwork/adapters/pi/formwork-next.ts --jvm-guard true` (needs Pi and the key-injecting proxy, `scripts/model_proxy.sh start`) |
 
 The experiments stopped early (E04–E07, Appendix C) used the same runner with earlier versions of the tools; their data are kept under `results/` and are not reproducible from the final code.
 
@@ -1570,6 +1747,29 @@ Each run directory `results/EXP/CONFIG/TASK/rN/` holds the full record: `trace.j
 ### A.6 What the programme cost
 
 ⟨totals table: python3 scripts/totals.py --md, at the end⟩
+
+### A.7 The brief's metrics and where they are reported
+
+| Metric (brief, §22) | How it is recorded | Where |
+|---|---|---|
+| Task success rate; semantic correctness | hidden tests on a fresh copy of the final workspace in a fresh JVM; runs whose visible tests were green and hidden tests red are counted separately | every results table; 7.1, 8.3 |
+| Syntax correctness | reader errors as events, the turns until each was cleared, final files that do not read | 4.2, 4.3, 7.1 |
+| Idiomatic quality | style-linter findings introduced and fixed, state and loop forms, lines, each against the reference solution | 7.5 |
+| Input, cached and output tokens | per response from the server's usage record; thinking tokens separately | results tables; A.6 |
+| Inference cycles | turns | results tables |
+| Tool calls, failed tool calls, failed edits, file reads | per run by tool and by kind of failure | 4.2, 4.3, 7.4 |
+| Bytes returned by tools; context growth | characters of tool results by kind; first and largest prompt of a run | 4.2, 8.4, 7.3 |
+| Correction cycles | every turn attributed to building or to repairing a reader, compile, runtime or test failure; episodes with their length | 4.2, 7.1 |
+| Repeated actions | identical calls without a change in between | 8.2 |
+| Retrieval precision | offline: rank of the definitions a task changes, recall at a token budget | 7.9 |
+| Time to first valid edit | turns before the first change | 4.2 |
+| Time to successful completion; model and tool time | compute seconds per run and per passed run: generation time as the server reports it, tool time, and prompt time at the measured rate (Section 3.5); wall-clock time is not used because it measures the queue for the single slot | results tables |
+| Unnecessary modifications; diff size | lines against the reference; text changed by whole-file rewrites outside the requested change; comment lines lost | 7.5, 7.3, 4.3 |
+| Human intervention | none in any run | — |
+| Regression rate | not separate: the hidden suites contain the visible tests, so a regression fails the run | — |
+| GPU resources | not measurable with the access given | 12.2 |
+| Successful tasks per million tokens, per unit of compute; tokens and cycles per successful task | `scripts/combined.py`: passes per million output tokens and per compute hour, output tokens and turns per passed run, failed runs included in the cost | 7.1, 7.7, 7.8 |
+| Correct edits per model invocation | not computed; the nearest figures are changes per run and failed edits per run | 4.2, 7.4 |
 
 
 ## Appendix B. Defects and hazards found in existing software and data
@@ -1607,7 +1807,7 @@ Every experiment that produced data, including those stopped early and those sup
 | E08 | the ablation, final tools | `conv`, `check`, `repl`, `full` × 8 × 3, interleaved | done (96 runs; paused and resumed once: the first 50 runs and the last 46 ran on two code versions) | 7.1 |
 | E08b | does automatic verification add to it | `auto`, `auto-repl` × 8 × 3 | done (48 runs) | 7.1 |
 | E09 | edit interfaces in isolation | 40 edit items × 6 interfaces × none / high; one request each | done (480 trials) | 7.4 |
-| E09b | is E09 biased against interfaces that need several calls | 40 items × `edit`, `sexp`, `lines`, `form` × none / high, the model told that it has one response | ⟨status⟩ | 7.4 |
+| E09b | is E09 biased against interfaces that need several calls | 40 items × `edit`, `sexp`, `lines`, `form` × none / high, the model told that it has one response | **incomplete: 146 of 320 trials**; stopped when the slot was given to E17 and E18, not resumed; reported as partial | 7.4 |
 | E09c | do the non-thinking sampling settings hurt exact-text edits | 40 items × `edit`, `write` × two sampling variants, thinking off | done (160 trials; one further trial, on a smoke item that a first start without item filter included, is in the file and not used) | 7.3 |
 | E10 | does the Pi arm work | 2 smoke runs, stub scenarios | done (not evidence) | 7.6 |
 | E11 | does clojure-mcp already solve it | `cmcp-repl`, `cmcp-full` × 8 × ⟨reps⟩ | ⟨status⟩ (paused once for server load) | 7.6 |
@@ -1624,5 +1824,22 @@ Every experiment that produced data, including those stopped early and those sup
 | Qwen Code | does the hook adapter work in a real harness | stub scenarios + 1 real-model session | done (verification, not a comparison) | 7.6 |
 
 Not run, and why: fine-tuning (no training access, Section 10); grammar-constrained decoding in the agentic loop (collides with thinking on this server, Section 2); embedding retrieval *inside the agent* (the server's embeddings endpoint does not answer; offline, with a local embedding model, it is compared in Section 7.9, and the largest project fits a one-page map); OpenCode, ECA, Aider and Psi as harness arms (time; studied from source, Section 6).
+
+**The brief's illustrative matrix (§20) and what stands for each row here.**
+
+| Brief | Intervention | Here |
+|---|---|---|
+| A | conventional coding tools | `conv` (E02, E08, E17, E18) |
+| B | A + idiomatic instructions | single requests only: the skill-text and examples variants of E14 |
+| C | A + Clojure MCP REPL tools | `cmcp-repl` (E17, E11) |
+| D | A + Clojure MCP structural editing | `cmcp-full` (E11) |
+| E | + optimized tool interfaces | the edit-interface benchmark (E09) and `full` (E08) |
+| F | + semantic code retrieval | offline comparison of eight methods (7.9); the project-map arm (E17) |
+| G | + automatic validation | `check`, `auto` (E08, E08b, E17) |
+| H | + optimized REPL workflows | `repl`, `auto-repl` (E08, E08b, E17) |
+| I | best combination | the arm selected by the rule fixed in advance (E17 → E18) |
+| J | I + optimized inference configuration | reasoning effort and sampling: E01, E19, E09c, E16 |
+| K | I + LoRA adapter | not possible with the access given (Section 10) |
+| L | best overall | Section 11 |
 
 

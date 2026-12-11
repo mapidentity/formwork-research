@@ -1,25 +1,34 @@
-# Report: statements that depend on pending results (check before finalising)
+# Report: open items before the final build (state of 15:40)
 
-- 02-subject: "the whole programme used about N million output tokens (Appendix A)" -> fill in.
-- 03-method: configurations table lists auto/auto-repl/cmcp/pi/+map/@effort -> keep only what was run; held-out statement must be true (val/test never run before final evaluation).
-- 05-design 5.1(1): "help the model has to decide to call is called inconsistently" -> cite tool-usage numbers from E08 (clj_test vs bash test runs; clj_replace_form usage share).
-- 05-design 5.3: "the case did not cost runs" (wrap-without-reindent) -> verify in E08+ traces (:check-detail).
-- 05-design 5.5: "exact-text edit lands most of the time (7.4)" -> E09 numbers; "one-page map (7.7)" -> only if the +map experiment is run; "after repair the reader-error rate left nothing for a grammar to win" -> E08 reader-repair turns.
-- 05-design 5.4 examples: taken from real runs/scripts? stall example text is from scripted scenario (names from st-02 run) -> label as illustrative or replace by a real trace excerpt.
-- Section 4 (baseline) to be written with pooled conv data (E02 + E08 conv).
-- Section numbering: 7.2 repair accuracy, 7.4 edit interfaces, 7.6 Pi, 7.7 context/map, 8.2 wrong repair -> keep consistent.
-- 10-specialization 10.2: "rare in the traces (Section 8)" (unknown functions, arities, namespaces) -> confirm with taxonomy.py numbers; "What remains after tooling is (a) requirement misses, (b) exploration/verification turns" -> confirm from E08/E17/E18 failures and phase shares; 10.4 "reasoning-effort setting is a larger lever than any adapter reported" -> only if E16 supports it, else delete; section refs 4.3 (semantics probe), 7.2, 7.3, 8.
-- PROPOSAL: §8 table Qwen Code row -> fill from sub-agent report; §9 "Measured comparison" section name; §12 roadmap items marked [H] must match the report's hypotheses.
-- 06-prior-art: cross-references "Section 7", "Sections 5.3 and 7" -> make precise once numbering is final.
-- 05-design 5.3: blind-spot sentence in ⟨⟩ -> final count of repairs and dropped-opener cases from the full repair audit; 'wrap without re-indent' claim -> check nesting notes/repairs in the audit.
-- 07-2-repair: 'The model's own errors' paragraph -> from journal 'Repair audit on real runs' + final audit over all experiments; re-read rate after repair vs base rate.
-- 12-risks: 'silent when nothing is wrong: cost near zero (7.1)' -> note frequency and characters per run from events.py; E08 per-half check.
-- Section 8/11/12: verification self-disable after an idle deadline hit (journal 13:43; 1 of 35 E08b runs so far) — count over all experiments; roadmap item "keep verification on after an idle deadline hit"; also `tail`-piped shell test runs that time out without output (count).
-- 05-design 5.2: Pi extension row names `adapters/pi/formwork.ts` (214 lines); the extension with verification used in E13 is `formwork-next.ts` (259 lines) -> name the right file, say which was measured.
-- 05-design 5.5 "No retrieval system": reword with 7.9 (offline evaluation) and E17 (+map) once E17 is final.
-- README (top level): "Keep the number of simultaneous agent conversations at or below about eight" contradicts the later measurement (two to four) -> fix.
-- 07-1: selection paragraph cites 7.3 (E16) and 7.7 (E17) -> check wording when both are final.
-- 04-baseline 4.3 row 5 and 7.1: counts of hallucinated names come from e08-lint-findings (re-read at the end).
-- 07-4: (table written 15:25; still open: the format-token row and the last-but-one row after E11/E17) add "Tool interface: the brief's list (§14)" table at the end — names/descriptions (not varied), number of tools (4/6/9/7/16; E08, E11, E17), schema (flat, raw-text code parameters), output formats (scripts/format_tokens.clj: run when the slot is idle), error formats (repair-note wording E04 -> v3), discoverability (6.5), batching (11% of turns), high vs low level (E09, full), native calling (0 of 3,040 malformed), grammar (Section 2), automatic validation/enrichment/recovery (7.1), clojure-mcp tools unchanged vs selectively (7.6, 7.7).
-- 11.3 open hypotheses table: write after E16/E17/E18.
-- 5.7: check the storefront numbers once E17 is final (map arm, clj_eval usage).
+Waiting for results:
+
+- 7.7 (E17): results, map, clojure-mcp, failures, selection, reading. Then: 7.9 largest prompt; 5.5 wording on
+  retrieval; 5.7 storefront numbers (map arm, `clj_eval` usage); 8.4, 8.9, 8.11, 8.12 (map row); 7.4 last-but-one
+  table row; 9.1 cells; 11 (questions 1, 3, 7, 8, 10).
+- 7.8 (E18): tasks table (task texts may be read only after the runs), results, failures, reading. Then 9.3, 11, 00.
+- 7.3 (E16, E20) + context-effect paragraph (`results/tables/context-effect-*.txt`); 10.4 sentence on E16;
+  11 question 8.
+- 7.6 (E11, E13); 9.1 cells A; 11 question 5.
+- 7.5 (E14).
+- 7.4 format-token row: `bb scripts/format_tokens.clj` when the slot is idle.
+
+Independent of results:
+
+- 00 executive summary and title (last).
+- 02: "about N million" output tokens -> `python3 scripts/totals.py --md`; appendix A totals table.
+- 11.3 open-hypotheses table; remove the draft marker in 11.
+- Appendix C: statuses of E11, E13, E14, E16, E17, E18, E20.
+- PROPOSAL: roadmap identical to 11.2; §9 section references (7.6, 7.7); §6 defaults follow the E17 selection;
+  item "wrapped but not re-indented" replaced by what the repair audit found (opener errors, removed closers).
+- 04-baseline 4.3 row 5 and 7.1: counts of invented names (`results/tables/e08-lint-findings.txt`) — re-read.
+- 10.2: "rare in the traces" (unknown functions, arities, namespaces) — confirm with `taxonomy` tables.
+- 07-1: selection paragraph cites 7.3 (E16) and 7.7 (E17) — check wording when both are final.
+- Section 8/11/12: automatic verification that switched itself off after a slow run — count over all experiments.
+- Journal entries owed: E17, E18, E16, E11, E13, E14, E20, format tokens.
+- Final: `sh report/build.sh --strict`; `bb test` in formwork; results committed after a key check; proxy (8089)
+  and Pi stub (8097) stopped; report sent to the user.
+
+Done since the last list: Pi extension naming (5.2); README worker advice; 7.2 and 5.3 from the repair audit;
+E09b closed as incomplete (7.4, appendix C); §14 tool-interface table (7.4); hard cases of structural editing
+(7.4); task coverage (3.1); stopping rules as applied (3.4); training objectives (10.2); patterns table (8.12);
+appendix A commands.
