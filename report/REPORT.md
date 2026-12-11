@@ -15,7 +15,7 @@
 1. *Baseline* (Section 4). With the four conventional tools the model passes 42 of 48 runs on eight small projects. 13% of all turns go into making a file readable again after an edit — unbalanced delimiters in four cases of five — and another 8% into compile errors; twenty shell commands that hang hold 78% of all tool time; three of the six failed runs are delimiter spirals.
 2. *Deterministic feedback* (Sections 5, 7.1). A check after every change — delimiter repair that is reported, only the new linter findings, bounded and condensed test runs — cut the turns spent on unreadable files by 81% (2.3 to 0.4 per run, p < 0.001) and total turns by 13% (p = 0.05) — 120 runs with the check pooled against the 48 baseline runs; with a watched REPL, compute time per run fell by 50–64% because hangs disappeared. The pass rate did not change measurably (20 to 23 of 24 in every configuration), nor did output tokens.
 3. *Repair is safe when it is shown* (7.2). On 2,649 synthetic errors in closing delimiters the repair restored the original 2,648 times and was never wrong. In the agent runs 63 of 67 repairs gave the structure the model meant; the other four were not closer errors, and the model noticed each in its next turn because the repair is always reported.
-4. *Structural editing as a model interface fails* (7.4). An expression-level replace applied in 31 of 80 requests, against 80 of 80 for the exact-text edit the model already knows; more thinking made it worse. Form-level tools offered next to text editing were used in a third of the runs, with no measurable benefit.
+4. *Structural editing as a model interface fails* (7.4). An expression-level replace applied in 31 of 80 requests, against 80 of 80 for the exact-text edit the model already knows; more thinking made it worse. Form-level tools offered next to text editing were used in 10 of 24 runs, with no measurable benefit.
 5. *Help the model must choose is chosen inconsistently* (7.1, 7.6, 7.7). The effect above comes with no added tool. ⟨SUMMARY-EXISTING: clojure-mcp and Pi.⟩
 6. *Inference settings* (7.3). Thinking is worth 18 points on single functions; the default effort costs 61% more output than low effort for a gain that cannot be told from noise; four sampling variants moved nothing measurable. ⟨SUMMARY-E16.⟩
 7. *Context* (7.7, 7.9). ⟨SUMMARY-MAP.⟩ Offline, a generated one-page map names 79% of the definitions a task changes for 1,500 tokens; no retrieval method tried put all of them within 4,000 tokens for more than six of eight symptom-style tasks.
@@ -90,7 +90,7 @@ All facts in this section were measured through the provided endpoint with the p
 | Server | Unsloth Studio (API version 2026.12.4), a FastAPI proxy in front of llama.cpp |
 | Context | 109,824 tokens loaded (native 1,048,576); the supplied harness configuration declares 102,400 with at most 16,384 output tokens per response |
 | Concurrency | **one slot**: requests are served strictly one after another |
-| Speed | ≈205–265 output tokens/s; prompt evaluation ≈2,000–5,900 tokens/s; time to first token ≈120 ms |
+| Speed | ≈205–230 output tokens/s in the first probe (median 218 over all traced responses of the study); prompt evaluation ≈2,000–5,900 tokens/s; time to first token ≈120 ms |
 | Prefix cache | works, also across interleaved conversations; **disabled when a `seed` is sent** |
 | Sampling defaults | temperature 1.0, top-k 20, top-p 0.95, min-p 0.05 |
 | Reasoning | `reasoning_effort` none / low / high (default) / xhigh; reasoning text is returned separately and kept in context |
@@ -115,7 +115,7 @@ What the model knows about Clojure without tools was measured in two probes (jou
 | Predict what an expression evaluates to (130 expressions, 17 categories; ground truth from the REPL) | 43.8% | 70.8% | 77.7% |
 | … no answer: reasoning ran into the 8,192-token limit | 0 | 9 | 15 |
 
-- [M] Thinking is worth about 18 points when writing a function and 27–34 points when predicting evaluation; `high` over `low` buys little (not distinguishable at these sample sizes) for 55–60% more output tokens.
+- [M] Thinking is worth about 18 points when writing a function and 27–34 points when predicting evaluation; `high` over `low` buys little (not distinguishable at these sample sizes) for 55–61% more output tokens.
 - [M] Even with thinking the model mispredicts or stalls on more than a fifth of small Clojure expressions (laziness, nil-punning, `partition` and `group-by` results, metadata, numeric edge cases). An evaluator answers these exactly in milliseconds.
 - [M] **Runaway reasoning**: in 9–15 of 130 comprehension items the model reasoned until the token limit about facts as simple as `(conj nil 1)`; the same item re-asked succeeded in ≈150 tokens two times out of three. Those few items consumed 69–74% of all output tokens of the probe.
 - [M] A dataset defect worth knowing: 71 of the 161 MultiPL-E HumanEval-Clojure prompts are not valid Clojure (unescaped double quotes inside the docstring). Scores on the unrepaired dataset understate a model's ability.
@@ -344,7 +344,7 @@ The prototype is called **formwork** (working name; `formwork/` in the repositor
 
 Each principle below is the residue of a measurement or of a defect found in a trace; the evidence is in Sections 4, 7 and 8.
 
-1. **Answers before questions.** After a change, the model's next questions are predictable: does it still read, does it still compile, do the tests still pass, what did I break. Whatever can answer them deterministically is run at once and its answer is appended to the result of the tool the model just used. Help that the model has to decide to call is called inconsistently — with a test tool on offer a third of the test runs still went through the shell, and the form-editing tools were used in a third of the runs (Section 7.1) — whereas help that rides on tool results always arrives, needs no tool schema and no prompt text, and works in any harness that lets a third party post-process tool results.
+1. **Answers before questions.** After a change, the model's next questions are predictable: does it still read, does it still compile, do the tests still pass, what did I break. Whatever can answer them deterministically is run at once and its answer is appended to the result of the tool the model just used. Help that the model has to decide to call is called inconsistently — with a test tool on offer, between a fifth and a third of the test runs still went through the shell, and the form-editing tools were used in 10 of 24 runs (Section 7.1) — whereas help that rides on tool results always arrives, needs no tool schema and no prompt text, and works in any harness that lets a third party post-process tool results.
 2. **Never silent.** Every automatic change to a file is reported with the changed lines *as they are now*. The model checks what was done to its text — even with the lines shown, its next action on a repaired file is a read in half of the cases — and in the four repairs that were not what it meant, the note is what let it notice in the next turn (Section 7.2).
 3. **Indentation is the witness of intent; delimiters are the thing to fix.** The model keeps indentation right far more reliably than it counts closing delimiters. Repairs change closers only, only where the reader fails, only at line ends, and refuse when the evidence is ambiguous.
 4. **Deltas, not states.** Report what *this change* introduced: new diagnostics, newly failing tests, tests that now pass. Pre-existing problems and unchanged failures are mentioned in one line or not at all.
@@ -495,7 +495,7 @@ The operations the brief lists, classified by its five classes (1 fully determin
 | Finding dependencies | 1 | reload order; project map | 7.7 |
 | Locating definitions, selecting context | 5 at this project size (the model's own `grep` and `read`), 3 as an aid (map) | optional outline and map | offline ranking 7.9; map arm 7.7 |
 | Replacing expressions | 4: the model writes text, the result is validated | the harness's own edit tool plus the checks | exact text applied in 80 of 80 isolated requests, an expression-level tool in 31 of 80 (7.4) |
-| Locating a form, replacing it, validating and linting in one call (the brief's combined operation) | 2 | `clj_replace_form`, optional | applied 36 of 36 times, used in a third of the runs, no measurable gain over separate calls (7.1, 7.4) |
+| Locating a form, replacing it, validating and linting in one call (the brief's combined operation) | 2 | `clj_replace_form`, optional | applied 36 of 36 times (replace 29, insert 7), used in 10 of 24 runs, no measurable gain over separate calls (7.1, 7.4) |
 | Renaming symbols, moving definitions | 4 here (2 is possible with clojure-lsp) | not built | the rename task passed in all 21 runs, in every arm, with the conventional tools |
 | Adding and removing namespace requirements | 4 | validated by the diagnostics delta | 10 unused-namespace notes in 8 runs |
 | Extracting functions | 4–5 | not built | not examined |
@@ -517,10 +517,10 @@ The brief lists prototypes worth trying and asks that those without sufficient v
 | Compact tool-response formatter | condensed test reports; the test-run delta | unit tests; agent runs | core |
 | Bounded execution | the guard for any test run of the user; deadline and stall report for evaluations | scripted scenarios (deadlock, spin, sleep); agent runs | core |
 | REPL-aware debugging tool | `clj_eval`: a project REPL started on demand, changed namespaces reloaded first | scripted scenarios; agent runs (7.1) | optional tool |
-| Automatic verification | the project's tests after the last change of a turn, reported as a delta | unit tests; agent runs (7.1, 7.7) | ⟨E17: default or optional⟩ |
+| Automatic verification | the project's tests after the last change of a turn, reported as a delta | unit tests; agent runs (7.1, 7.7) | optional, off in the recommended default: on neither task set does it add a measurable benefit to the checks alone, and the selection rule picked the arm without it both times (7.1, 7.7). It costs 2.3 s per run of 76 tests and never had to switch itself off |
 | First repair engine (Indent Mode over the whole file, library port) | used in the first four experiments | repair benchmark: 39 wrong repairs in 2,649, and healthy files changed | **discarded**; kept in the benchmark as a comparison |
-| Simplified structural editing interface; rewrite-clj-based transformation | outline, replace and insert by form name, expression replacement | unit tests; hard cases (7.4); agent runs (`full`, 7.1); edit benchmark (7.4) | form tools kept behind a switch, off by default: used in a third of runs, no measurable benefit. Expression replacement **discarded** as an agent interface |
-| Context provider | a generated project map (one line per file: namespace, size, names), from the prototype's own outline | agent runs (7.7) | ⟨E17⟩ |
+| Simplified structural editing interface; rewrite-clj-based transformation | outline, replace and insert by form name, expression replacement | unit tests; hard cases (7.4); agent runs (`full`, 7.1); edit benchmark (7.4) | form tools kept behind a switch, off by default: used in 10 of 24 runs, no measurable benefit. Expression replacement **discarded** as an agent interface |
+| Context provider | a generated project map (one line per file: namespace, size, names), from the prototype's own outline | agent runs (7.7) | optional: 4.4 instead of 6.1 turns before the first change (p = 0.006); no measurable effect on the turns or tokens of a whole run at 15 namespaces |
 | Retrieval | none built; five methods evaluated offline against the definitions that tasks change (7.9) | offline evaluation, no model | not built |
 | Semantic symbol inspection; clojure-lsp adapter | not built | — | not built: names and `grep` sufficed at this size (7.9), and a language server adds a daemon to manage |
 | Pi extension | two versions: checks only (214 lines); checks, verification and the two tools (259 lines) | scripted stub server; runs with the model (7.6) | ⟨E13⟩ |
@@ -763,11 +763,11 @@ All five arms with tooling share the checks. Pooled against the 48 baseline runs
 | `auto` | 746 | 323 | 12–60 |
 | `repl` | 54 | 90 | 14–44 |
 
-The medians over all runs are the same in every arm (20–31 s). What the REPL arms remove is the tail. In `conv`, 13 shell commands ran longer than 30 seconds — nine experiments typed as `clojure -e '…'`, four test runs — and hold 1,302 of the arm's 1,581 seconds of tool time; six of them ended in a timeout or with the heap exhausted and returned nothing useful. In `repl` the whole arm used 169 seconds of tool time and the longest call of any kind took 32 seconds: experiments go through an evaluation that has a deadline and is stopped with a report when it stalls.
+The medians over all runs are the same in every arm (20–31 s). What the REPL arms remove is the tail. In `conv`, 13 shell commands ran longer than 30 seconds — nine experiments typed as `clojure -e '…'`, four test runs — and hold 1,301 of the arm's 1,581 seconds of tool time; nine of them ended in a timeout, three were cut off after printing a single endless line, and two of the thirteen returned something the model could use. In `repl` the whole arm used 169 seconds of tool time and the longest call of any kind took 32 seconds: experiments go through an evaluation that has a deadline and is stopped with a report when it stalls.
 
 **Tools the model has to choose** [M]. In `repl` the model started tests through `clj_test` 1.8 times per run and still through the shell 1.0 times; it used `clj_eval` in 14 of 24 runs. In `full` it used `clj_replace_form` in 8 of 24 runs (1.2 calls per run, next to 4.9 exact-text edits), `clj_insert_form` in 7 and `clj_outline` in 3. The share of changes made through the shell falls from 18–20% (`conv`, `check`, `auto`) to 7–9% where a REPL is offered.
 
-**What the REPL was used for** [M]. 182 evaluations in the 72 runs of the three arms that offer `clj_eval`. They are small scripts, not single expressions (median 555 characters of code, 173 of result). By content, with overlaps: 43% define helpers or sample data in the REPL and use them; 32% only call project or core functions on sample values; 18% probe an exception; 15% are concurrency experiments with futures and promises. Looking things up is rare: documentation, metadata or source 7 calls, macro expansion 4, an explicit reload 5, tests run inside the REPL 3. The model uses the REPL the way it used `clojure -e` in the shell — to try code — and hardly as an instrument for inspecting the running system. What the tool adds is therefore mostly what it does unasked: 23 evaluations first reloaded a namespace that had changed on disk; 7 were stopped at their deadline, after which the REPL was restarted and said that its state was lost; 2 were stopped as stalled, with a report of what was waiting; 2 had their own delimiters repaired and 3 were refused as unreadable before anything ran. None of the 8 runs that ended green in the REPL and failed the hidden tests is a stale-state failure: each loads and fails the same way in a fresh JVM.
+**What the REPL was used for** [M]. 182 evaluations in the 72 runs of the three arms that offer `clj_eval`. They are small scripts, not single expressions (median 554 characters of code, 173 of result). By content (textual rules in `scripts/eval_usage.py`; the categories overlap): 43% define helpers or sample data in the REPL and use them; 32% only call project or core functions on sample values; 19% probe an exception; 14% are concurrency experiments with futures and promises. Looking things up is rare: documentation, metadata or source 8 calls, macro expansion 4, an explicit reload 5, tests run inside the REPL 3. The model uses the REPL the way it used `clojure -e` in the shell — to try code — and hardly as an instrument for inspecting the running system. What the tool adds is therefore mostly what it does unasked: 23 evaluations first reloaded a namespace that had changed on disk; 7 were stopped at their deadline, after which the REPL was restarted and said that its state was lost; 2 were stopped as stalled, with a report of what was waiting; 2 had their own delimiters repaired and 3 were refused as unreadable before anything ran. None of the 8 runs that ended green in the REPL and failed the hidden tests is a stale-state failure: each loads and fails the same way in a fresh JVM.
 
 **What the automatic notes did** [M] (120 runs: 67 automatic repairs, 144 lint notes, 11 changes reported as unreadable and not repaired). The table shows what the model did in its next turn.
 
@@ -784,7 +784,7 @@ A lint note replaces the run-to-find-out turn by a fix. A repair note is followe
 
 **Automatic verification** [M]. In `auto` the tests ran by themselves 5.0 times per run (73 pass, 22 fail, 19 "does not load", 5 stopped) and added 1,300 characters of reports per run. The model's own test runs fall from 3.3 per run (`check`) to 1.4, and the edit-then-verify round trips from 2.7 to 1.3 per run. Turns, tokens and passes do not improve, and `auto` without a REPL has the worst tail: four runs ended by a limit (two of them passed). In one of them, on the concurrency task, the automatic run hit its one-minute deadline, reported the blocked threads correctly, and then — by its rule for slow test suites — switched itself off; the model went on with shell runs that hung without output and used up its compute budget (Section 8).
 
-**What the layer costs in tool time** [M]. A check adds about 50 ms to an edit (median 61 ms per `edit` or `write` call in `check` against 10 ms in `conv`). An edit that also triggers the automatic test run takes 1.1 s at the median on these projects, and 2.3 s on the larger project of Section 7.7 with its 76 tests.
+**What the layer costs in tool time** [M]. A check adds about 50 ms to an edit (median 61 ms per `edit` or `write` call in `check` against 10 ms in `conv`). An edit that also triggers the automatic test run takes 1.1 s at the median on these projects; on the larger project of Section 7.7, with its 76 tests, an automatic test run takes 2.3 s on average (433 of them in the 54 runs of the three arms that have it), and the automatic runs never switched themselves off for slowness there.
 
 **Failures, all read** [M] — 18 of 144 runs:
 
@@ -792,7 +792,7 @@ A lint note replaces the run-to-find-out turn by a fix. A repair note is followe
 |---|---|
 | Delimiter spiral | `conv` st-08 (21 of 40 turns, file unreadable at the end). None in the arms with checks. |
 | Concurrency (7) | `conv` 2, `repl` 2, `auto` 1, `auto-repl` 2 — hand-written single-flight schemes with promises and compare-and-set loops that block, run the loader twice or lose an exception under contention; the reference solution is a `delay` in the atom. |
-| Lazy sequences, edge cases (5) | `check` 1 (`(when s …)` on a `rest` that is never nil: an endless tail of nils, and 13 turns of shell experiments that each ran into a timeout), `full` 2 (nil keys), `repl` 1 (an invented precondition), `auto` 1 (realizes too much; turn limit). |
+| Lazy sequences, edge cases (5) | `check` 1 (`(when s …)` on a `rest` that is never nil: an endless tail of nils, and 13 turns of shell experiments under a 15-second limit, five of which ran into it), `full` 2 (nil keys), `repl` 1 (an invented precondition), `auto` 1 (realizes too much; turn limit). |
 | Requirement missed (5) | `conv` 1 (rewrote the bundled fixture), `full` 2, `auto` 1, `auto-repl` 1 — duplicates within one input file, an empty trace for a new operator, a comparison of strings with `<`. |
 
 Ten of the fourteen failures of the arms with checks ended on their own with the visible tests green. All eight runs whose last REPL test run was green and whose hidden tests failed load in a fresh JVM: none is a stale-state failure.
@@ -804,7 +804,7 @@ Ten of the fourteen failures of the arms with checks ended on their own with the
 - [M] The REPL arms remove the hang: 85–89% of tool time, all of it on two tasks. The saving comes from bounded, watched execution; `auto`, which bounds only its own test runs, does not get it.
 - [M] What remains is semantic — concurrency, laziness, requirements — and mostly invisible to the visible tests. Nothing in these arms addresses it.
 - [J] Starting the tests automatically works mechanically and buys nothing here: on tasks this small the model's own verification is already reliable (it never finished without a green run in the baseline). Whether a larger project changes that is the question of Section 7.7.
-- [J] Editing by form was used in a third of the runs and shows no advantage over exact-text edits with repair. With Section 7.4 this is the second measurement that does not support a structural editor for this model.
+- [J] Editing by form was used in 10 of the 24 runs that offered it and shows no advantage over exact-text edits with repair. With Section 7.4 this is the second measurement that does not support a structural editor for this model.
 
 **Which arm goes on.** The rule fixed before the analysis: `auto-repl`, the most complete configuration, unless another arm has both more passes and fewer output tokens per run; among several such arms the one with the most passes. `check` has both (23 against 21; 7,749 against 7,909) and the most passes of all. The margins are inside the noise; the rule was written to prefer the simpler arm when nothing more complete does better, and that is what it did. `check` is therefore the tooling arm of the effort experiment (7.3) and a candidate, next to the automatic arms, on the larger project (7.7).
 
@@ -933,7 +933,7 @@ By the rule fixed beforehand (highest single-shot pass count among the thinking-
 
 **Design.** The baseline and the arm with checks (`check`), each at low effort and with thinking switched off (sampling as chosen above), on the eight standalone tasks, two runs each: 64 runs, interleaved. The default-effort rows are the 24 runs per arm of 7.1, made earlier the same day; they are a reference, not part of the interleaving.
 
-*INCOMPLETE DATA: 6 of the 64 runs of the design were recorded when these tables were generated (16:15); the numbers below describe those runs only and are not the result of the experiment.*
+*INCOMPLETE DATA: 6 of the 64 runs of the design were recorded when these tables were generated (17:06); the numbers below describe those runs only and are not the result of the experiment.*
 
 | Configuration | Runs | Passed | 95% interval | Turns per run | Output tokens per run: mean (median) | per passed run | Compute s per run: mean (median) | of which tools | Passes per million output tokens | Passes per compute hour | Runs ended by a limit |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -1011,6 +1011,23 @@ By task:
 | st-04-lazy-streams | `conv@none_t07` | 1 | finished | 18 | 4,203 | 1 failures, 0 errors in 39 assertions | `dedupe-by-test` |
 
 ⟨E16: reading — does the arm with checks lose less than the baseline when thinking is reduced; what low effort saves in agent runs; failures read.⟩
+
+### Does precision fall as the conversation grows? (from the agent runs)
+
+[M] Every response of the agent runs, put in a class by the size of the prompt it answered; per class, the exact-text edits it contains and how many of them found no match because the model's copy of the file text was not exact (`scripts/context_effect.py`):
+
+| Prompt answered | Standalone tasks, 168 runs: edits without a match | Storefront development tasks, 108 runs |
+|---|---|---|
+| under 8k tokens | 27 of 641 (4.2%) | 6 of 51 (11.8%) |
+| 8k–16k | 10 of 208 (4.8%) | 17 of 299 (5.7%) |
+| 16k–24k | 5 of 96 (5.2%) | 16 of 327 (4.9%) |
+| 24k–32k | 0 of 27 | 7 of 206 (3.4%) |
+| 32k–48k | 0 of 3 | 4 of 131 (3.1%) |
+| 48k and more | — | 0 of 5 |
+
+On the storefront the output per response falls from 560 tokens in the first class to 405 in the fifth, and the thinking in it from 379 to 159.
+
+[J] Up to 48k tokens — the range these runs reach, less than half the window — the model's copying does not get less exact as the prompt grows; if anything the reverse. This is a description, not an experiment: late responses belong to the longer and harder runs and do different work from early ones. The controlled version of the question follows.
 
 ### How much context can be added before a simple edit suffers? (E20)
 
@@ -1095,12 +1112,12 @@ Not compared with the model: zipper paths, stable node identifiers, structural s
 
 | Question | Evidence | Reading |
 |---|---|---|
-| Number of tools | 4 tools (2.0k characters of definitions), 6 (3.6k), 9 (5.7k), 7 with clojure-mcp's REPL profile (5.9k), 16 with all of clojure-mcp (30.5k); 7.1, 7.6, 7.7 [M] | the effect measured in 7.1 comes with **no** added tool; every added tool is used by some runs and ignored by others |
+| Number of tools | 4 tools (1.9k characters of definitions, as the compact JSON that is sent), 6 (3.5k), 9 (5.5k), 7 with clojure-mcp's REPL profile (5.7k), 16 with all of clojure-mcp (30.5k); 7.1, 7.6, 7.7 [M] | the effect measured in 7.1 comes with **no** added tool; every added tool is used by some runs and ignored by others |
 | High-level or low-level tools; combined operations | whole file, exact text, line range, form, expression, diff (this section); the edit that also repairs, lints and tests (7.1) [M] | the lowest-level interface the model already knows, with the combination done behind it |
-| Tool names and descriptions | not varied. The names of the four conventional tools are those of Pi and Claude Code; the model called an optional form tool in 8 of 24 runs that offered it [M] | [H] untested: other names or descriptions change how often optional tools are chosen |
+| Tool names and descriptions | not varied. The names of the four conventional tools are those of Pi and Claude Code; the model called the form-replacement tool in 8, and either form-editing tool in 10, of the 24 runs that offered them [M] | [H] untested: other names or descriptions change how often optional tools are chosen |
 | Schema complexity, parameter count, nesting, optional parameters | all tools flat, 1–4 parameters, code as raw text; 3,040 calls, none malformed (7.3) [M]. The interfaces that fail (expression, diff) fail on the *content* of an argument, not on the schema | nothing to gain from simpler schemas for this model; nesting and optional parameters were not varied |
 | Native function calling, structured output, grammar-constrained invocation | native calling works without exception; a grammar collides with thinking on this server (Section 2) [M] | native calling; no grammar |
-| Output format of results | [M] The same content as compact text, JSON and EDN, in characters: the outline of a 33-form source file 2,797 / 3,496 / 3,463 (pretty-printed 4,478 / 3,750); six linter findings 281 / 629 / 623; a failing test run 7,867 as the runner prints it, 2,874 condensed. Token counts by the server's own counter are below the table. The effect of the format on what the model does next was not measured | compact text, one item per line; nothing in the measurements argues for structured output towards the model |
+| Output format of results | [M] The same content as compact text, compact JSON and one-line EDN, counted by the server's tokenizer: the outline of a 33-form source file 968 / 1,170 / 1,301 tokens (pretty-printed JSON 2,063, EDN 1,588); six linter findings 97 / 176 / 205; a failing test run 3,021 tokens as the runner prints it, 1,064 condensed. The full counts are below the table. The effect of the format on what the model does next was not measured | compact text, one item per line: a fifth to a half fewer tokens than the cheapest structured form, and nothing in the measurements argues for structured output towards the model; never pretty-print |
 | Error format | the wording of the notes was revised once after reading the first traces: a repair note names the smallest change per line ("line 206: added `)`" instead of "removed `]`, added `)]`"), a nesting note names the line and the form it is indented under [one design iteration, not a controlled comparison] | a note names the file, the line, what was changed or found, and nothing else |
 | Discoverability, progressive disclosure, hierarchical discovery | not tested: with four to nine tools there is nothing to discover. clojure-mcp's sixteen definitions cost 30.5k characters in every request; 7.6 | [J] disclose by event (a note appears when it applies) rather than by catalogue |
 | Batched operations | the model batches by itself: 9–16% of turns with calls carry more than one call, and 27–42% of edit calls, by arm, share a turn with another edit to the same file (38% in the baseline; Section 8) [M] | no batch tool needed; the checks run once per call and report per file |
@@ -1108,9 +1125,28 @@ Not compared with the model: zipper paths, stable node identifiers, structural s
 | Many specialised tools or few powerful ones; clojure-mcp's tools unchanged, wrapped or selected | 7.6, 7.7 [M] | ⟨E11, E17⟩ |
 | Declarative edit programs, direct access to Clojure data structures | not tested beyond the expression interface | finding 1 argues against: they require well-formed expressions as arguments |
 
-Token counts of those payloads (`bb scripts/format_tokens.clj`; counted by the server, no generation):
+Characters and tokens of those payloads (`bb scripts/format_tokens.clj`; counted by the server, no generation; the last column is relative to the first row of each block):
 
-⟨table not yet generated: format-tokens.txt⟩
+```text
+
+1. Outline of tasks/_bases/storefront/src/shop/http.clj (33 top-level forms)
+  compact text (one line per form)               2797 chars    968 tokens  2.89 chars/token  100%
+  JSON, compact                                  3496 chars   1170 tokens  2.99 chars/token  121%
+  JSON, pretty-printed                           4478 chars   2063 tokens  2.17 chars/token  213%
+  EDN, one line                                  3463 chars   1301 tokens  2.66 chars/token  134%
+  EDN, pretty-printed                            3750 chars   1588 tokens  2.36 chars/token  164%
+
+2. Linter findings (6)
+  compact text (row:col level: message)           281 chars     97 tokens  2.90 chars/token  100%
+  JSON, compact                                   629 chars    176 tokens  3.57 chars/token  181%
+  JSON, pretty-printed                            792 chars    343 tokens  2.31 chars/token  354%
+  EDN, one line                                   623 chars    205 tokens  3.04 chars/token  211%
+  EDN, pretty-printed                             677 chars    259 tokens  2.61 chars/token  267%
+
+3. A failing test run from the baseline traces (11 unpiped failing runs; the one nearest 6,000 characters)
+  raw output of the test runner                  7867 chars   3021 tokens  2.60 chars/token  100%
+  condensed report                               2874 chars   1064 tokens  2.70 chars/token   35%
+```
 
 **Limits.** One response per trial (finding 5); small files with the current text in the prompt, which favours exact matching and whole-file rewriting; one model; items from one code base written for this purpose; one trial per cell and item.
 
@@ -1200,7 +1236,7 @@ Fairness: server start (4.5–5.9 s) is not charged to clojure-mcp; a dead serve
 
 **Results.** Two runs per task and arm (reduced from three, journal 15:05); the rows for `conv`, `repl` and `auto-repl` are the runs of 7.1 on the same tasks, made earlier the same day.
 
-*INCOMPLETE DATA: 3 of the 32 runs of the design were recorded when these tables were generated (16:15); the numbers below describe those runs only and are not the result of the experiment.*
+*INCOMPLETE DATA: 3 of the 32 runs of the design were recorded when these tables were generated (17:06); the numbers below describe those runs only and are not the result of the experiment.*
 
 | Configuration | Runs | Passed | 95% interval | Turns per run | Output tokens per run: mean (median) | per passed run | Compute s per run: mean (median) | of which tools | Passes per million output tokens | Passes per compute hour | Runs ended by a limit |
 |---|---|---|---|---|---|---|---|---|---|---|---|
@@ -1248,7 +1284,7 @@ An earlier arm with the first extension (checks only, no verification) was super
 
 **Results.** One run per task and arm (reduced from two, journal 15:05). Seconds are not reported: Pi's event stream carries no generation time per request.
 
-*INCOMPLETE DATA: 3 of the 16 runs of the design were recorded when these tables were generated (16:15); the numbers below describe those runs only and are not the result of the experiment.*
+*INCOMPLETE DATA: 3 of the 16 runs of the design were recorded when these tables were generated (17:06); the numbers below describe those runs only and are not the result of the experiment.*
 
 *0 shared tasks; e13-pi-st:pi n=0, e13-pi-st:pi+formwork-next n=0*
 
@@ -1312,119 +1348,135 @@ Rules fixed before the experiment (journal 13:27 and 14:22): candidates for the 
 
 **Results.**
 
-*INCOMPLETE DATA: 72 of the 108 runs of the design were recorded when these tables were generated (16:15); the numbers below describe those runs only and are not the result of the experiment.*
+*All 108 runs of the design are recorded (tables generated at 17:07 from `results/e17-sf-dev/`).*
 
 | Configuration | Runs | Passed | 95% interval | Turns per run | Output tokens per run: mean (median) | per passed run | Compute s per run: mean (median) | of which tools | Passes per million output tokens | Passes per compute hour | Runs ended by a limit |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| `conv` | 9 | 9 (100%) | 70–100 | 31.4 | 17,040 (18,994) | 17,040 | 99 (113) | 16% | 59 | 36 | 5 |
-| `check` | 13 | 12 (92%) | 67–99 | 28.5 | 12,589 (13,085) | 13,638 | 170 (82) | 64% | 73 | 20 | 3 |
-| `auto` | 12 | 11 (92%) | 65–99 | 24.7 | 12,715 (11,654) | 13,871 | 96 (82) | 36% | 72 | 34 | 2 |
-| `auto-repl` | 13 | 11 (85%) | 58–96 | 25.2 | 11,705 (12,766) | 13,833 | 80 (78) | 29% | 72 | 38 | 1 |
-| `auto-repl+map` | 13 | 13 (100%) | 77–100 | 24.0 | 12,255 (10,782) | 12,255 | 102 (81) | 41% | 82 | 35 | 1 |
-| `cmcp-repl` | 11 | 9 (82%) | 52–95 | 31.2 | 12,151 (12,415) | 14,851 | 73 (73) | 18% | 67 | 40 | 6 |
+| `conv` | 18 | 18 (100%) | 82–100 | 33.1 | 16,740 (16,233) | 16,740 | 131 (116) | 38% | 60 | 27 | 8 |
+| `check` | 18 | 17 (94%) | 74–99 | 28.3 | 12,659 (12,126) | 13,403 | 145 (80) | 57% | 75 | 23 | 5 |
+| `auto` | 18 | 17 (94%) | 74–99 | 26.6 | 13,054 (11,654) | 13,822 | 100 (92) | 36% | 72 | 34 | 4 |
+| `auto-repl` | 18 | 16 (89%) | 67–97 | 27.5 | 12,593 (13,109) | 14,167 | 85 (87) | 27% | 71 | 38 | 3 |
+| `auto-repl+map` | 18 | 18 (100%) | 82–100 | 25.1 | 12,398 (10,986) | 12,398 | 98 (80) | 38% | 81 | 37 | 1 |
+| `cmcp-repl` | 18 | 15 (83%) | 61–94 | 33.4 | 13,718 (13,814) | 16,461 | 81 (81) | 17% | 61 | 37 | 11 |
 
 Differences from the baseline, paired by task. Percentages are relative to the baseline's mean; p is from the permutation test within tasks (Section 3.6); bold marks p < 0.05:
 
-*4 shared tasks; e17-sf-dev:conv n=6, e17-sf-dev:check n=7, e17-sf-dev:auto n=6, e17-sf-dev:auto-repl n=5, e17-sf-dev:auto-repl+map n=7, e17-sf-dev:cmcp-repl n=5*
+*9 shared tasks; e17-sf-dev:conv n=18, e17-sf-dev:check n=18, e17-sf-dev:auto n=18, e17-sf-dev:auto-repl n=18, e17-sf-dev:auto-repl+map n=18, e17-sf-dev:cmcp-repl n=18*
 
 | Difference from `conv` | `check` | `auto` | `auto-repl` | `auto-repl+map` | `cmcp-repl` |
 |---|---|---|---|---|---|
-| Passed | +0.0 points, p = 1.0 | −12.5 points, p = 1.0 | −25.0 points, p = 1.0 | +0.0 points, p = 1.0 | −37.5 points, p = 0.50 |
-| Turns per run | −2%, p = 0.90 | −20%, p = 0.26 | −22%, p = 0.21 | **−44%, p = 0.013** | +1%, p = 1.0 |
-| Output tokens per run | −29%, p = 0.067 | −37%, p = 0.087 | −41%, p = 0.058 | **−48%, p = 0.026** | −28%, p = 0.36 |
-| Compute seconds per run | −23%, p = 0.11 | −18%, p = 0.43 | −27%, p = 0.26 | −34%, p = 0.075 | −26%, p = 0.37 |
-| of which in tools | +14%, p = 0.51 | **+96%, p = 0.021** | +59%, p = 0.13 | +45%, p = 0.21 | −25%, p = 0.58 |
-| Turns repairing an unreadable file | **−94%, p = 0.019** | **−100%, p = 0.027** | **−97%, p = 0.028** | **−100%, p = 0.019** | −61%, p = 0.23 |
-| Turns on compile errors | −53% | +41% | +35% | +6% | +206% |
-| Largest prompt, tokens | **−24%** | −29% | **−30%** | **−36%** | −17% |
-| Prompt tokens per run, summed over requests | −30% | −43% | −46% | −63% | −22% |
+| Passed | −5.6 points, p = 1.0 | −5.6 points, p = 1.0 | −11.1 points, p = 0.50 | +0.0 points, p = 1.0 | −16.7 points, p = 0.17 |
+| Turns per run | −14%, p = 0.088 | **−19%, p = 0.040** | −17%, p = 0.082 | **−24%, p = 0.008** | +1%, p = 0.92 |
+| Output tokens per run | **−24%, p = 0.019** | −22%, p = 0.071 | **−25%, p = 0.014** | **−26%, p = 0.026** | −18%, p = 0.079 |
+| Compute seconds per run | +10%, p = 0.76 | −24%, p = 0.47 | −35%, p = 0.067 | −25%, p = 0.33 | **−38%, p = 0.025** |
+| of which in tools | +66%, p = 0.53 | −28%, p = 1.0 | −53%, p = 0.87 | −25%, p = 0.99 | **−73%, p = 0.011** |
+| Turns repairing an unreadable file | **−73%, p = 0.021** | **−83%, p = 0.014** | **−93%, p = 0.001** | **−98%, p = 0.001** | −47%, p = 0.26 |
+| Turns on compile errors | −27% | −17% | −10% | −29% | +35% |
+| Largest prompt, tokens | **−21%** | **−18%** | **−22%** | −18% | −11% |
+| Prompt tokens per run, summed over requests | **−33%** | **−32%** | **−36%** | −34% | −12% |
 
 | Mean over tasks | `conv` | `check` | `auto` | `auto-repl` | `auto-repl+map` | `cmcp-repl` |
 |---|---|---|---|---|---|---|
-| Passed | 100.0% | 100.0% | 87.5% | 75.0% | 100.0% | 62.5% |
-| Turns per run | 29.0 | 28.5 | 23.1 | 22.8 | 16.1 | 29.2 |
-| Output tokens per run | 18,072 | 12,817 | 11,318 | 10,634 | 9,377 | 13,008 |
-| Compute seconds per run | 104 | 79.4 | 84.9 | 75.4 | 68.4 | 76.5 |
-| of which in tools | 15.3 | 17.5 | 30.1 | 24.3 | 22.2 | 11.5 |
-| Turns repairing an unreadable file | 4.50 | 0.25 | 0.00 | 0.13 | 0.00 | 1.75 |
-| Turns on compile errors | 2.13 | 1.00 | 3.00 | 2.88 | 2.25 | 6.50 |
-| Largest prompt, tokens | 32,412 | 24,502 | 22,983 | 22,675 | 20,602 | 26,958 |
-| Prompt tokens per run, summed over requests | 689,432 | 484,889 | 389,953 | 369,156 | 256,111 | 537,512 |
+| Passed | 100.0% | 94.4% | 94.4% | 88.9% | 100.0% | 83.3% |
+| Turns per run | 33.1 | 28.3 | 26.6 | 27.5 | 25.1 | 33.4 |
+| Output tokens per run | 16,741 | 12,659 | 13,054 | 12,593 | 12,398 | 13,718 |
+| Compute seconds per run | 131 | 145 | 99.6 | 84.7 | 98.3 | 80.8 |
+| of which in tools | 49.9 | 83.1 | 36.0 | 23.2 | 37.3 | 13.6 |
+| Turns repairing an unreadable file | 4.61 | 1.22 | 0.78 | 0.33 | 0.11 | 2.44 |
+| Turns on compile errors | 2.67 | 1.94 | 2.22 | 2.39 | 1.89 | 3.61 |
+| Largest prompt, tokens | 31,854 | 25,258 | 26,006 | 24,953 | 26,016 | 28,495 |
+| Prompt tokens per run, summed over requests | 719,203 | 485,175 | 492,412 | 461,319 | 476,769 | 633,494 |
 
 The four arms with checks pooled against the baseline. This comparison was added to the analysis plan when a third of the runs had been seen (journal 15:37) and is therefore secondary:
 
-*6 shared tasks; e17-sf-dev:conv n=9, tooling n=35*
+*9 shared tasks; e17-sf-dev:conv n=18, tooling n=72*
 
 | Measure | `conv` | `tooling` | Paired difference (95% interval over tasks) | p (permutation) |
 |---|---|---|---|---|
-| Passed | 100.0% | 95.2% | −4.8 points [−17.0, +7.5] | 1.0 |
-| Turns per run | 30.9 | 26.0 | −4.96 (−16%) [−12.2, +2.30] | 0.11 |
-| **Output tokens per run** | **16,243** | **11,750** | **−4,493 (−28%) [−10,344, +1,357]** | **0.009** |
-| Compute seconds per run | 95.6 | 82.8 | −12.8 (−13%) [−47.1, +21.6] | 0.21 |
-| **of which in tools** | **16.6** | **25.6** | **+8.99 (+54%) [−0.44, +18.4]** | **0.036** |
-| **Turns repairing an unreadable file** | **3.00** | **0.40** | **−2.60 (−87%) [−6.42, +1.22]** | **0.014** |
-| Turns on compile errors | 2.25 | 2.26 | +0.01 (+0%) [−1.89, +1.90] |  |
-| Largest prompt, tokens | 30,676 | 24,572 | −6,104 (−20%) [−14,502, +2,294] |  |
-| Prompt tokens per run, summed over requests | 661,005 | 440,412 | −220,593 (−33%) [−476,351, +35,164] |  |
+| Passed | 100.0% | 94.4% | −5.6 points [−12.5, +1.4] | 0.56 |
+| **Turns per run** | **33.1** | **26.9** | **−6.18 (−19%) [−9.40, −2.96]** | **0.004** |
+| **Output tokens per run** | **16,741** | **12,676** | **−4,064 (−24%) [−7,571, −558]** | **0.002** |
+| Compute seconds per run | 131 | 107 | −24.5 (−19%) [−58.8, +9.90] | 0.42 |
+| of which in tools | 49.9 | 44.9 | −5.02 (−10%) [−33.7, +23.6] | 0.88 |
+| **Turns repairing an unreadable file** | **4.61** | **0.61** | **−4.00 (−87%) [−6.83, −1.17]** | **< 0.001** |
+| Turns on compile errors | 2.67 | 2.11 | −0.56 (−21%) [−1.66, +0.55] |  |
+| **Largest prompt, tokens** | **31,854** | **25,558** | **−6,295 (−20%) [−11,016, −1,575]** |  |
+| **Prompt tokens per run, summed over requests** | **719,203** | **478,919** | **−240,284 (−33%) [−382,640, −97,927]** |  |
 
 By task:
 
 | Task | `conv` | `check` | `auto` | `auto-repl` | `auto-repl+map` | `cmcp-repl` |
 |---|---|---|---|---|---|---|
-| sf-01-money-allocation | 1/1 (31) | 2/2 (32) | 1/1 (22) | 1/1 (21) | 2/2 (17) | 1/1 (22) |
-| sf-02-discount-type | 2/2 (30) | 1/1 (28) | 2/2 (34) | 2/2 (40) |  |  |
-| sf-04-reserve-race |  | **1/2 (33)** | 1/1 (18) | 1/1 (30) | 2/2 (38) |  |
-| sf-06-audited-store | 1/1 (17) | 2/2 (19) | **1/2 (20)** | **0/1 (21)** | 2/2 (15) | **0/2 (40)** |
-| sf-08-tags-500 |  | 1/1 (33) | 1/1 (40) | 1/1 (16) | 2/2 (38) | 2/2 (33) |
-| sf-10-schema-region | 2/2 (40) | 1/1 (40) | 1/1 (38) | 1/1 (31) | 1/1 (21) | **1/2 (40)** |
-| sf-12-shipping-tests | 2/2 (28) | 2/2 (22) | 2/2 (12) | 2/2 (18) | 2/2 (12) | 1/1 (15) |
-| sf-13-search-all-tags | 1/1 (40) | 2/2 (28) |  | 2/2 (28) | 1/1 (38) | 2/2 (40) |
-| sf-16-simplify-allocate |  |  | 2/2 (22) | **1/2 (18)** | 1/1 (12) | 2/2 (20) |
-| **all** | **9/9** | **12/13** | **11/12** | **11/13** | **13/13** | **9/12** |
+| sf-01-money-allocation | 2/2 (32) | 2/2 (32) | 2/2 (27) | 2/2 (27) | 2/2 (17) | 2/2 (31) |
+| sf-02-discount-type | 2/2 (30) | 2/2 (34) | 2/2 (34) | 2/2 (40) | 2/2 (24) | 2/2 (40) |
+| sf-04-reserve-race | 2/2 (38) | **1/2 (33)** | 2/2 (16) | 2/2 (35) | 2/2 (38) | 2/2 (36) |
+| sf-06-audited-store | 2/2 (26) | 2/2 (19) | **1/2 (20)** | **1/2 (28)** | 2/2 (15) | **0/2 (40)** |
+| sf-08-tags-500 | 2/2 (38) | 2/2 (30) | 2/2 (36) | 2/2 (28) | 2/2 (38) | 2/2 (33) |
+| sf-10-schema-region | 2/2 (40) | 2/2 (40) | 2/2 (39) | 2/2 (26) | 2/2 (22) | **1/2 (40)** |
+| sf-12-shipping-tests | 2/2 (28) | 2/2 (22) | 2/2 (12) | 2/2 (18) | 2/2 (12) | 2/2 (20) |
+| sf-13-search-all-tags | 2/2 (38) | 2/2 (28) | 2/2 (32) | 2/2 (28) | 2/2 (38) | 2/2 (40) |
+| sf-16-simplify-allocate | 2/2 (28) | 2/2 (16) | 2/2 (22) | **1/2 (18)** | 2/2 (22) | 2/2 (20) |
+| **all** | **18/18** | **17/18** | **17/18** | **16/18** | **18/18** | **15/18** |
 
 *Cells: runs passed / runs, and in parentheses the mean number of turns; bold where a run failed.*
 
-⟨E17 results: reading of the tables above.⟩
+[M] What the tables say:
+
+- **Pass rate: no detectable difference, and no gain.** The baseline passed all 18 runs; the four arms with checks 68 of 72; `cmcp-repl` 15 of 18. The point estimate is against the arms with checks (−5.6 points, interval −12.5 to +1.4, p = 0.56). All seven failures are described below; none of the four in the arms with checks is syntactic.
+- **Cost falls, and here it is what the model writes, not only what it does.** Output tokens per run are 22–26% lower in each arm with checks (p between 0.014 and 0.071) and 24% lower in the four pooled (p = 0.002; interval −7,571 to −558 tokens); turns are 14–24% lower by arm and 19% pooled (p = 0.004). On the standalone tasks turns fell by 13% and output tokens did not move (7.1): the effect is larger on the larger project.
+- **Where it comes from.** The baseline spends 4.6 turns per run making a file readable again — 83 of its 595 turns, in 11 of 18 runs, twice the figure of the standalone tasks (2.3). The arms with checks spend 1.2, 0.8, 0.3 and 0.1 (−73% to −98%; p from 0.021 to 0.001). Shorter conversations follow from that: the prompt tokens summed over a run fall by a third (719k to 461–492k) and the largest prompt by a fifth (31.9k to 25–26k tokens).
+- **Compute seconds: not established.** The means are dominated by a few runs of the concurrency task in which shell commands hang until their time limit: the four runs with the most tool time are all on that task (822 s and 391 s in `check`, 569 s in the baseline, 232 s in `auto-repl+map`). `check` therefore comes out 10% above the baseline; the three arms with automatic test runs are 24–35% below (p = 0.067 for `auto-repl`, the lowest). Medians are 80–92 s in the arms with checks against 116 s.
+- **The turn limit binds.** Eight of the 18 baseline runs ended at 40 turns (all of them passed), against 4, 4, 3 and 1 in the arms with checks and 11 in `cmcp-repl`. A run that would have gone on counts as 40, so the difference in turns is understated, and the baseline's pass rate depends on the hidden tests being satisfied by whatever state the limit found.
+- **Among the arms with checks nothing can be told apart** in passes, turns or tokens. The turns spent on unreadable files fall in the order in which features are added (1.2, 0.8, 0.3, 0.1); no pairwise test was planned for that and none is reported.
+- **Repairs.** The checks repaired delimiters 80 times in 46 of the 72 runs: 49 in test files, 16 in source files, 15 in code sent to the REPL. ⟨E17 repairs: verdicts of the independent reading.⟩ Automatic verification never switched itself off for slowness (its test runs take 2.3 s on average here), and ran 7.5–8.4 times per run.
 
 **The map.** `auto-repl+map` against `auto-repl`, which differ only in the map:
 
-*8 shared tasks; e17-sf-dev:auto-repl n=11, e17-sf-dev:auto-repl+map n=13*
+*9 shared tasks; e17-sf-dev:auto-repl n=18, e17-sf-dev:auto-repl+map n=18*
 
 | Measure | `auto-repl` | `auto-repl+map` | Paired difference (95% interval over tasks) | p (permutation) |
 |---|---|---|---|---|
-| Passed | 81.3% | 100.0% | +18.8 points [−12.4, +49.9] | 0.44 |
-| Turns per run | 22.9 | 23.9 | +1.00 (+4%) [−8.43, +10.4] | 0.77 |
-| Output tokens per run | 10,912 | 12,343 | +1,431 (+13%) [−2,118, +4,980] | 0.35 |
-| Compute seconds per run | 75.3 | 99.1 | +23.8 (+32%) [−22.8, +70.4] | 0.36 |
-| of which in tools | 22.1 | 38.3 | +16.2 (+74%) [−19.3, +51.8] | 0.45 |
-| Turns repairing an unreadable file | 0.31 | 0.13 | −0.19 (−60%) [−0.50, +0.12] | 0.51 |
-| Turns on compile errors | 2.38 | 2.31 | −0.06 (−3%) [−1.45, +1.32] |  |
-| Largest prompt, tokens | 21,569 | 25,503 | +3,934 (+18%) [−3,156, +11,024] |  |
-| Prompt tokens per run, summed over requests | 346,477 | 459,236 | +112,760 (+33%) [−168,231, +393,750] |  |
+| Passed | 88.9% | 100.0% | +11.1 points [−5.8, +28.1] | 0.50 |
+| Turns per run | 27.5 | 25.1 | −2.39 (−9%) [−9.65, +4.87] | 0.40 |
+| Output tokens per run | 12,593 | 12,398 | −195 (−2%) [−3,360, +2,970] | 0.87 |
+| Compute seconds per run | 84.7 | 98.3 | +13.7 (+16%) [−25.1, +52.4] | 0.46 |
+| of which in tools | 23.2 | 37.3 | +14.1 (+60%) [−16.8, +44.9] | 0.20 |
+| Turns repairing an unreadable file | 0.33 | 0.11 | −0.22 (−67%) [−0.42, −0.02] | 0.25 |
+| Turns on compile errors | 2.39 | 1.89 | −0.50 (−21%) [−1.77, +0.77] |  |
+| Largest prompt, tokens | 24,953 | 26,016 | +1,064 (+4%) [−4,747, +6,875] |  |
+| Prompt tokens per run, summed over requests | 461,319 | 476,769 | +15,450 (+3%) [−181,051, +211,952] |  |
 
-⟨E17 map: turns before the first change, calls that look, reading.⟩
+[M] The map shortens the search and changes how it is done: 4.4 turns before the first change instead of 6.1 (paired by task −1.7, p = 0.006; `scripts/explore_compare.py`), 6.9 calls instead of 8.5 (p = 0.074), and of those calls 4.6 are reads of a file with the read tool and 0.7 are looks through the shell (`ls`, `find`, `grep`, `cat`), against 2.3 and 3.2 without the map. Over the whole run the difference is inside the noise: turns −9% (p = 0.40), output tokens −2% (p = 0.87), all 18 runs passed against 16 (p = 0.50). It costs 1,500 tokens at the start of every prompt, which the prefix cache absorbs; the largest prompt grows by 4%.
+
+[J] The map does what it is for, and on a project of 15 namespaces that is not much: the search phase is a fifth of a run. It is kept as an option. That its value grows with the size of the project is plausible and untested (Section 11.3).
 
 **clojure-mcp's REPL profile.** `cmcp-repl` against `auto-repl` (the comparison with the baseline is in the table of differences above):
 
-*7 shared tasks; e17-sf-dev:auto-repl n=10, e17-sf-dev:cmcp-repl n=12*
+*9 shared tasks; e17-sf-dev:auto-repl n=18, e17-sf-dev:cmcp-repl n=18*
 
 | Measure | `auto-repl` | `cmcp-repl` | Paired difference (95% interval over tasks) | p (permutation) |
 |---|---|---|---|---|
-| Passed | 78.6% | 78.6% | +0.0 points [−26.7, +26.7] | 1.0 |
-| **Turns per run** | **21.9** | **30.0** | **+8.07 (+37%) [+0.32, +15.8]** | **0.008** |
-| Output tokens per run | 10,648 | 12,274 | +1,626 (+15%) [−1,617, +4,869] | 0.16 |
-| Compute seconds per run | 74.9 | 73.5 | −1.31 (−2%) [−18.7, +16.1] | 0.85 |
-| **of which in tools** | **23.1** | **12.8** | **−10.3 (−45%) [−19.1, −1.45]** | **0.011** |
-| Turns repairing an unreadable file | 0.21 | 1.00 | +0.79 (+367%) [−0.62, +2.19] | 0.27 |
-| Turns on compile errors | 2.14 | 3.93 | +1.79 (+83%) [−1.31, +4.89] |  |
-| Largest prompt, tokens | 21,670 | 25,631 | +3,960 (+18%) [−2,652, +10,573] |  |
-| Prompt tokens per run, summed over requests | 336,516 | 525,145 | +188,629 (+56%) [−21,978, +399,236] |  |
+| Passed | 88.9% | 83.3% | −5.6 points [−28.6, +17.5] | 1.0 |
+| **Turns per run** | **27.5** | **33.4** | **+5.89 (+21%) [+1.80, +9.97]** | **0.022** |
+| Output tokens per run | 12,593 | 13,718 | +1,125 (+9%) [−1,053, +3,303] | 0.30 |
+| Compute seconds per run | 84.7 | 80.8 | −3.89 (−5%) [−15.4, +7.59] | 0.54 |
+| **of which in tools** | **23.2** | **13.6** | **−9.68 (−42%) [−15.8, −3.56]** | **< 0.001** |
+| **Turns repairing an unreadable file** | **0.33** | **2.44** | **+2.11 (+633%) [−0.54, +4.77]** | **0.023** |
+| Turns on compile errors | 2.39 | 3.61 | +1.22 (+51%) [−1.03, +3.47] |  |
+| **Largest prompt, tokens** | **24,953** | **28,495** | **+3,542 (+14%) [+226, +6,858]** |  |
+| **Prompt tokens per run, summed over requests** | **461,319** | **633,494** | **+172,175 (+37%) [+62,088, +282,262]** |  |
 
-⟨E17 clojure-mcp: how often its three tools were called and in how many runs; where tests were run; delimiter-repair turns; reading.⟩
+*One slip, three runs.* On the audit-trail task (sf-06) the model tends to write the new namespace's `ns` form with a docstring and nothing else, and to add the requires afterwards. In three runs the requires ended up behind the parenthesis that already closed the form. In the `auto` arm (run 2, turn 5) the result of that edit read: "Unbalanced delimiters were fixed automatically to match the indentation — line 4: removed `)`. That line now reads: `without a trace."`", followed by the report that all tests pass; the model read the file once and went on to finish. In both `cmcp-repl` runs the change was accepted in silence (in one of them it was made by a `perl` substitution that repaired a missing quote); when the tests were next run, at turn 14 in both, the loader answered `ClassNotFoundException: shop.inventory` — the `(:require …)` line had become a form of its own, and a vector containing the symbol `shop.inventory` was being evaluated — and neither run found the cause in the 26 turns it had left. The repair tool that this arm offers was not called in either run: the model did not suspect a delimiter. In four further runs of the arms with checks the first version of the file lacked the require altogether, and the linter's "Unresolved namespace inventory. Are you missing a require?" arrived in the result of the write that created it.
+
+[M] *The REPL is adopted, the repair tool is not.* `clojure_eval` was called 7.3 times per run, in 16 of 18 runs — as often as `clj_eval` in `auto-repl` (8.6, in 16 of 18). `paren_repair` was called three times, in 3 runs; 7 runs had a project file that did not read when it was loaded (12 events). Tests went through the shell (4.9 test runs per run, 91% of them piped through `head` or `tail`), since this profile has no test tool.
+
+[M] *Against the baseline*: tool time is 73% lower (p = 0.011) and compute time 38% lower (p = 0.025) — code is evaluated in the running REPL, and the shell starts a JVM for something other than the tests 1.9 times per run instead of 4.3; output tokens are 18% lower (p = 0.079). Turns are the same (33.4 against 33.1), 11 of 18 runs end at the turn limit, and the turns spent on unreadable files are halved rather than removed (2.4 against 4.6, p = 0.26). Three runs failed (p = 0.17 against the baseline's none). *Against `auto-repl`*, which has the same kind of REPL plus the checks: 21% more turns (p = 0.022), 2.1 more turns per run on unreadable files (p = 0.023), 37% more prompt tokens; passes and output tokens do not differ.
+
+[J] On this evidence clojure-mcp's REPL profile gives a model of this class a faster way to run code and leaves the delimiter problem half solved, because its solution is a tool the model must think of.
 
 **Failures.** Every failed run was read. The facts:
 
-*7 of 72 runs failed the hidden tests.*
+*7 of 108 runs failed the hidden tests.*
 
 | Task | Configuration | Run | Ended | Turns | Output tokens | Hidden tests | Failing tests |
 |---|---|---|---|---|---|---|---|
@@ -1436,7 +1488,7 @@ By task:
 | sf-10-schema-region | `cmcp-repl` | 2 | max-turns | 40 | 13,198 | did not run to a summary | last line: /tmp/clojure-17361434235102017099.edn |
 | sf-16-simplify-allocate | `auto-repl` | 1 | finished | 16 | 14,866 | 45 failures, 0 errors in 516 assertions |  |
 
-What each failed run shows, from its trace (⟨E17 failures: list complete up to run 66 of 108; add later failures and the summary by cause⟩):
+What each failed run shows, from its trace:
 
 | Run | What happened | Kind |
 |---|---|---|
@@ -1445,24 +1497,32 @@ What each failed run shows, from its trace (⟨E17 failures: list complete up to
 | sf-06, `auto`, run 1 | The task specifies `(audited-store inner {:clock f})`; the model implemented `(audited-store inner clock)` and wrote its own tests to match. | a stated requirement missed; own tests confirm the misreading |
 | sf-06, `auto-repl`, run 1 | The task asks for a vector of pairs from `low-stock`; the model's docstring says "vector", its code returns the lazy sequence of `sort-by`, and its tests compare with `=`, which holds between a vector and a sequence with the same elements. | a stated requirement missed; Clojure's sequence equality hides it from the model's tests |
 | sf-06, `cmcp-repl`, run 1 | The new namespace's docstring was written without its closing quote and with a closing parenthesis after it. The model repaired the quote with a `perl` substitution, which left the parenthesis: the `ns` form now ended after the docstring, and the loader reported `ClassNotFoundException: shop.inventory` at the `(:require …)` line, which had become a form of its own. Twenty-seven turns of experiments under `/tmp` followed, ending at the turn limit with a wrong theory; `paren_repair` was never called, and nothing else in this arm checks a file after a change. | one stray delimiter, not reported where it was made |
+| sf-06, `cmcp-repl`, run 2 | The same end by another route: the `ns` form was first written with a docstring only, and the requires were then added *after* its closing parenthesis by an exact-text edit. Same loader message at turn 14, same 26 turns of bisection, same turn limit; `paren_repair` not called. | one stray delimiter, not reported where it was made |
 | sf-10, `cmcp-repl`, run 2 | Thirty-four turns exploring the schema library in the REPL and in its unpacked jar under `/tmp`; the first edit came at turn 35 of 40, and the run ended with code that does not compile. | exploration without a budget |
+
+By cause: two stray delimiters that nothing reported (both `cmcp-repl`); two stated requirements missed, with the model's own tests agreeing with its misreading (`auto`, `auto-repl`); one semantic change that the visible tests do not cover and a self-made check that could not fail (`auto-repl`); one budget lost to hanging shell commands (`check`); one exploration that left no turns for the work (`cmcp-repl`). None is a defect of the harness or of a tool. In the three failures of the arms with automatic test runs the last message to the model was that all tests pass: the note is true and says nothing about what the tests do not check (Section 12.3).
 
 **Selection.** The rule as applied by `scripts/select_e18.py`:
 
 ```text
-check           runs 13  passes 12  output tokens per run    12589
-auto            runs 12  passes 11  output tokens per run    12715
-auto-repl       runs 13  passes 11  output tokens per run    11705
-auto-repl+map   runs 13  passes 13  output tokens per run    12255
-NOT FINAL: arms without 18 runs: check, auto, auto-repl, auto-repl+map
-highest pass count 13; within one pass: check, auto-repl+map
-fewest output tokens per run among those 12255; within 5%: check, auto-repl+map
+check           runs 18  passes 17  output tokens per run    12659
+auto            runs 18  passes 17  output tokens per run    13054
+auto-repl       runs 18  passes 16  output tokens per run    12593
+auto-repl+map   runs 18  passes 18  output tokens per run    12398
+highest pass count 18; within one pass: check, auto, auto-repl+map
+fewest output tokens per run among those 12398; within 5%: check, auto-repl+map
 selected: check
 ```
 
-⟨E17 selection: one sentence.⟩
+The rule selects `check`: `auto-repl+map` has one pass more and 2% fewer tokens, which is inside what the rule treats as a tie, and `check` is the simpler of the two. It is the arm the same rule selected on the standalone tasks.
 
-**Reading.** ⟨E17 reading.⟩
+**Reading.**
+
+- [M] The effect measured on the standalone tasks carries over to a project in which the agent has to find its way, and grows: a fifth fewer turns and a quarter fewer output tokens, with the baseline's turn count cut off at the limit in eight runs of eighteen.
+- [M] It is again a cost effect. With these tasks and this model the checks do not make more runs pass; the baseline passed all of them.
+- [J] What decides it is the same thing as before: the baseline loses a seventh of its turns to files that do not read, and that loss doubles when files get longer and test files get edited repeatedly. Nothing else that was added on top — automatic test runs, a REPL, a project map — shows a further reduction that these 18 runs per arm can establish.
+- [J] The failures that remain are of a different kind: requirements read wrongly and confirmed by the model's own tests, a behaviour the visible tests do not pin down, time lost to experiments that hang. The first two are untouched by any tool measured here; the third is what the watched REPL is for, and the selected arm does not have it.
+- [J] The one comparison in which the same slip can be followed under different tools (the `ns` form above) shows the difference between help that arrives and help that is on offer more clearly than the averages do.
 
 
 ### 7.8 Confirmation on held-out tasks (E18)
@@ -1470,6 +1530,8 @@ selected: check
 **Why.** Everything up to here was measured on tasks that were also used to build and tune the tools. Eight storefront tasks (four labelled validation, four test) were set aside when the tasks were written; until this experiment no model run used them and the supervisor did not read them. They were validated mechanically by the same script as all tasks (hidden tests fail on the starting state and pass on the reference solution). Because no design decision was taken between validation and test tasks, the two groups are evaluated together.
 
 **Design, fixed in advance** (journal 12:50, 13:21, 13:27, 14:22): two arms — the baseline `conv` and the configuration selected by E17 — × 8 tasks × 3 runs = 48 runs, interleaved, four workers, default reasoning effort, the budgets of Section 3.4. Run once; not repeated, not extended, no arm added, whatever the result. Analysis as for E08: paired by task, t-intervals over tasks and a permutation test within tasks; every failed run read.
+
+**How it is read**, written down before the first run (journal 16:18). Four measures, each for the selected configuration against the baseline, paired by task: turns spent repairing an unreadable file, turns per run, output tokens per run, pass rate. A measure is *confirmed* if its direction is the one seen on the development tasks and the permutation p is below 0.05; *same direction, not established* if the direction agrees and p is 0.05 or more; *not confirmed* if the direction is the opposite. No improvement of the pass rate is claimed in advance. Compute seconds are reported but not used for the verdict, because single hanging commands dominate them. Runs that end at the 40-turn limit count as 40 turns, which understates the turns of whichever arm hits the limit more often.
 
 **What can be concluded from it.** With eight tasks and three runs, a difference in pass rate below roughly 20 points cannot be established (Section 3.6); differences in cost of a quarter or more can. The tasks are new, the application is not: this measures generalization to new tasks in a known code base.
 
@@ -1484,6 +1546,10 @@ selected: check
 The selected configuration against the baseline, paired by task:
 
 ⟨table not yet generated: e18-compare-md.txt⟩
+
+The reading rule applied (`scripts/verdict_e18.py`; every number is taken from the two comparison tables):
+
+⟨table not yet generated: e18-verdict.txt⟩
 
 By task:
 
@@ -1507,7 +1573,7 @@ By task:
 **Set-up** (`bench/scripts/retrieval_eval.py`). The unit is a top-level definition of the storefront project, in `src/` or `test/` (251 definitions; about 27,300 tokens in all, 13,100 of them sources). The gold set of a task is the existing definitions that its reference solution modifies or removes. This is evaluator-side use of the references; nothing of it reaches the agent. Two sets of queries:
 
 - the prompts of the 9 storefront **development tasks**, which describe symptoms the way a bug report does (8 of them change an existing definition; 24 gold definitions). The held-out tasks were not read;
-- the 40 **edit-benchmark instructions**, one sentence each, most of which name the function to change (36 usable; 45 gold definitions).
+- the 40 **edit-benchmark instructions**, one sentence each, most of which name the function to change (39 concern Clojure source files, and 36 of those change an existing definition; 45 gold definitions).
 
 Each method produces a ranked list of definitions. Recall is read off at a context budget, because a method that returns whole files or adds neighbours must pay for them.
 
@@ -1535,12 +1601,12 @@ Each method produces a ranked list of definitions. Recall is read off at a conte
 
 **What this does not show.** Recall of definitions is not task success: the brief asks for the downstream effect, and that is measured by the `+map` arm of the storefront experiment (7.7) and by the context-dilution probe (7.3). The sample is one project and eight symptom-style tasks; reference solutions are one of several valid sets of changes; nothing here says how retrieval behaves in a project ten or a hundred times larger, where neither the map nor the whole tree fits. For that case the table suggests the order in which to try things: a map, then keyword ranking over definitions, then fusion with embeddings — and it suggests measuring against symptom-style prompts, since instruction-style prompts make every method look good.
 
-**Not compared.** Of the brief's list: static namespace dependency graphs and call graphs appear as the expansion step; symbol lookup as name matching; keyword search, embeddings and hybrid retrieval as shown; full-file context as the file-level row. Semantic code search by a hosted service, long-term project memory, summaries and conversation compaction were not evaluated — the agent runs of this study never came near the context limit on the tasks used (largest prompt on the storefront: ⟨E17 max prompt tokens⟩ tokens of 109,824), so there was nothing for compaction to do.
+**Not compared.** Of the brief's list: static namespace dependency graphs and call graphs appear as the expansion step; symbol lookup as name matching; keyword search, embeddings and hybrid retrieval as shown; full-file context as the file-level row. Semantic code search by a hosted service, long-term project memory, summaries and conversation compaction were not evaluated — the agent runs of this study stayed within about half of the context window on the tasks used (largest prompt of any storefront development run: 56,490 tokens of 109,824; mean of the largest prompts 25–32k by arm), so there was nothing for compaction to do.
 
 
 ## 8. Trajectory analysis
 
-The traces of every run are kept in full: each request with its token counts and timings, each tool call with its result. This section reads them for the eight things the brief asks about and for the patterns that recur. Material: the 168 runs on the standalone tasks (E02, E08, E08b; 2,703 turns) ⟨and the N runs on the storefront (E17, E18)⟩, classified by the scripts of Appendix A.4; every failed run was read to its end, and the runs quoted were read in full.
+The traces of every run are kept in full: each request with its token counts and timings, each tool call with its result. This section reads them for the eight things the brief asks about and for the patterns that recur. Material: the 168 runs on the standalone tasks (E02, E08, E08b; 2,703 turns) and the 108 runs on the storefront development tasks (E17; 3,131 turns) ⟨and E18⟩, classified by the scripts of Appendix A.4; every failed run was read to its end, and the runs quoted were read in full.
 
 ### 8.1 The shape of a run
 
@@ -1574,7 +1640,9 @@ Length predicts failure: of the 168 runs, 95% of those with at most 10 turns pas
 
 ### 8.4 Irrelevant context
 
-[M] On the standalone tasks context is never scarce: the largest prompt of a run is 12,100 tokens on average over all 168 runs (12,800 in the baseline) and 43,200 at most, of 109,000. Tool results add 13,600 characters per baseline run — 35% test output, 31% file reads, 30% other shell output. With `clj_test` the test output falls to 17–21% of a smaller total (8,600–9,300 characters). Automatic test reports add 1,300–1,400 characters per run. ⟨Storefront: E17.⟩
+[M] On the standalone tasks context is never scarce: the largest prompt of a run is 12,100 tokens on average over all 168 runs (12,800 in the baseline) and 43,200 at most, of 109,000. Tool results add 13,600 characters per baseline run — 35% test output, 31% file reads, 30% other shell output. With `clj_test` the test output falls to 17–21% of a smaller total (8,600–9,300 characters). Automatic test reports add 1,300–1,400 characters per run.
+
+[M] On the storefront the prompts are two and a half times as large and still far from the limit: the largest prompt of a baseline run is 31,900 tokens on average and 49,000 at most; with checks 25,000–26,000 on average (56,500 at most, in one run). Tool results add 44,000 characters per baseline run, and what they consist of changes: 44% file reads, 27% other shell output, 18% looking around through the shell (`ls`, `grep`, `cat`), 10% test output. With the project map and the REPL the total is 33,900 characters, 65% of it file reads and 4% looking around. The precision of the model's exact-text edits does not fall with the size of the prompt in the range reached (Section 7.3).
 
 ### 8.5 Decisions that caused errors
 
@@ -1629,7 +1697,29 @@ One kind of feedback made things worse before it was changed: a repair note that
 - **Tests first for behaviour that is hard to see.** The model writes tests for its changes (+17 lines per baseline run) and, for laziness and concurrency, its own probes (counters in `map` functions, promises as gates). These probes are where its shell experiments hang; in a REPL the same probes are bounded.
 - **Trust in the visible tests.** The model stops one turn after the last green run in every arm. This is efficient when the visible tests are the specification and the source of most remaining failures when they are not.
 
-⟨8.11 The larger project: what changes (E17, E18).⟩
+### 8.11 The larger project: what changes
+
+[M] The same model with the same four tools on the storefront development tasks (E17; baseline, 18 runs), against the standalone tasks (baseline, 48 runs):
+
+| Per baseline run | Standalone tasks | Storefront |
+|---|---|---|
+| Turns | 17.8 | 33.1 |
+| Runs ended by the turn limit | 5 of 48 (3 of them failed) | 8 of 18 (all passed) |
+| Output tokens | 7,700 | 16,700 |
+| Turns before the first change | 2.1 (12% of all turns) | 4.8 (15%) |
+| Changes to files | 7.9 | 14.5 |
+| of which through the shell (redirection, `sed -i`, scripts) | 15%, in 19 of 48 runs | 22%, in 11 of 18 runs |
+| Test runs | 4.2, 74% of them piped through `head` or `tail` | 6.9, 91% piped |
+| Turns making a file readable again | 2.3 (13.0% of all turns), in 16 of 48 runs | 4.6 (13.9%), in 11 of 18 runs |
+| Largest prompt, tokens | 12,800 | 31,900 |
+
+- **Everything doubles except the share lost to syntax, which stays at a seventh** — but it now reaches most runs (11 of 18 against a third), because every task touches several files and edits a test file more than once. Of the 80 delimiter repairs made in the arms with checks, 49 are in test files: long `deftest` forms with nested `testing`, `is` and literal data are where closers go wrong.
+- **The turn limit becomes the main way a baseline run ends** (8 of 18). A budget of 40 turns that the standalone tasks hardly touch is tight here; the arms with checks reach it in 12 of 72 runs.
+- **Searching becomes visible but stays small**: 4.8 turns before the first change, 15% of the run. The map removes 1.7 of them (7.7).
+- **More changes go around the edit tool** (22% through the shell), which is why a check bound to the edit tool alone would miss a fifth of the changes on this project; the checks here follow the files.
+- **The failures change kind.** On the standalone tasks failed runs are about laziness, concurrency and requirements the visible tests do not check (8.6). On the storefront, with checks, they are requirements read wrongly and confirmed by the model's own tests (two runs), a behaviour the visible tests do not pin down (one) and a budget lost to hanging experiments (one); without checks but with tools on offer (`cmcp-repl`), two runs were lost to a single stray delimiter in an `ns` form that the loader reported as a missing class (7.7).
+
+⟨8.11: held-out tasks (E18).⟩
 
 ### 8.12 What each recurring pattern should become
 
@@ -1644,7 +1734,7 @@ The brief asks whether recurring patterns should turn into workflows, composite 
 | A changed signature, callers missed | a diagnostics delta on the edit | built and measured: 76 such findings; after a lint note with an error of any kind the next turn changes code in 60% of the cases |
 | A hand-built concurrency protocol where a `delay` would do | a line of context — a skill in the narrowest sense, attached to the moment it applies | [H], roadmap item 5 |
 | "Done" with green visible tests and a stated requirement unmet | a completion check against the task text | [H], roadmap item 6 |
-| Two or more turns of looking before the first change | a context policy: a generated map of the project | ⟨E17⟩ |
+| Two or more turns of looking before the first change | a context policy: a generated map of the project | measured (7.7): 4.4 instead of 6.1 turns before the first change (p = 0.006); no measurable effect on the whole run |
 | Runs that pass, end on their own and leave lint-clean code | training examples | selection pipeline built and verified on these runs (`training/build_dataset.clj`: 11 trajectories selected from 20 runs of one arm of an early experiment); no model trained |
 | Repair episodes (error, attempts, resolution) | a fine-tuning dataset for self-correction | extraction built (170 episodes from 80 development runs); not used |
 
@@ -1667,8 +1757,8 @@ Four architectures were considered. Three were built and run with the model at l
 
 | criterion | A. tools the model calls | B. feedback layer | C. Clojure-native harness | D. B + adapter |
 |---|---|---|---|---|
-| **Measured effectiveness** (pass rate) | ⟨E11, E17⟩ | ⟨E08, E08b, E17, E18⟩ | form tools next to text edit: ⟨E08 `full`⟩; edit interfaces in isolation: ⟨E09⟩; project map: ⟨E17⟩ | not measured |
-| **Efficiency** (turns, output tokens per solved task) | ⟨E11⟩; tool definitions cost context on every request: 5.7k characters (REPL profile) to 30.5k (full tool set) against 1.9k for the baseline [M] | ⟨E08, E17, E18⟩; no tool definitions for the checks; the notes add 330 characters per run (`check`: 23% of the edits carry one) to 1,400–1,600 (with automatic test reports), of about 12,000 characters of tool results per run | ⟨E09: argument size and failure rate per interface⟩ | published: fewer turns in the training harness; not measured here |
+| **Measured effectiveness** (pass rate) | clojure-mcp's REPL profile on the storefront: 15 of 18 against 18 of 18 for the baseline (p = 0.17); ⟨E11: standalone tasks⟩ | no detectable difference from the baseline: standalone tasks 88.3% of 120 runs against 87.5% of 48 (7.1); storefront 68 of 72 against 18 of 18 (p = 0.56); ⟨E18: held-out⟩ | form tools next to text edit: 20 of 24, as the baseline (7.1). Edit interfaces in isolation, at high effort: whole file 100%, exact-text and line-range edits 90%, form by name 80%, patch 28%, expression replacement 23% (7.4). Project map: 18 of 18 against 16 of 18 without it (p = 0.50) | not measured |
+| **Efficiency** (turns, output tokens per solved task) | storefront: turns as the baseline (+1%), output tokens −18% (p = 0.079), compute time −38% (p = 0.025), 11 of 18 runs at the turn limit; ⟨E11⟩; tool definitions cost context on every request: 5.7k characters (REPL profile) to 30.5k (full tool set) against 1.9k for the baseline [M] | standalone tasks: turns −13% (p = 0.051), output tokens −6% (p = 0.49); storefront: turns −19% (p = 0.004), output tokens −24% (p = 0.002); ⟨E18⟩; no tool definitions for the checks; the notes add 330 characters per run (`check`: 23% of the edits carry one) to 1,400–1,600 (with automatic test reports), of about 12,000 characters of tool results per run | per single edit at high effort (7.4): exact-text edit 226 output tokens, none failing to apply; form by name 377, 4 of 40 failing to apply; expression replacement 225, 30 of 40; patch 311, 25 of 40; whole file 1,862, none | published: fewer turns in the training harness; not measured here |
 | **Technical feasibility** | available today | built and run here; needs a harness that lets an extension or hook add to tool results — Pi, Claude Code, Qwen Code, Codex, OpenCode, ECA do (Section 6.5) | feasible (several exist); the work is the harness, not the Clojure part | training route unverified for this model family; needs GPU and hundreds of tasks |
 | **Implementation complexity** | none for users of an existing server; a server of one's own is small once the functions exist (160 lines here) | ≈3,000 lines for the core, 100–250 per adapter | a whole agent: loop, context management, provider quirks, UI, permissions, sessions | B + data generation + training + adapter distribution per model and quantization |
 | **Maintenance burden** | tracks MCP revisions and each client's tool-exposure defaults (deferred tools, code mode) | tracks each harness's extension API — one small file each; clj-kondo's finding types | tracks every model provider and every expectation users have of a harness | retrain for every base model, every harness change, every quantization |
@@ -1787,8 +1877,9 @@ It does not solve what the remaining failures are made of: semantics of laziness
 - Total turns per run: −13% pooled over the tooling arms (17.8 → 15.4, p = 0.051). Section 7.1.
 - Repair accuracy: on synthetic damage with known ground truth, 2,648 of 2,649 errors in closing delimiters restored exactly and none wrongly; in the agent runs, 63 of 67 repairs gave the structure the model meant, and the four others (opener errors, a deleted line, a map closed twice) were noticed by the model in its next turn. Section 7.2.
 - No final code with linter errors in 120 runs with checks (2 of 48 without).
-- ⟨E17: the same on the larger project.⟩ ⟨E18: on held-out tasks.⟩
-- **Not demonstrated:** a higher pass rate. On the standalone tasks all arms lie between 20 and 23 of 24; ⟨E17, E18⟩. Output tokens per run did not change measurably either.
+- On the larger project (nine tasks; 18 baseline runs against 72 with checks): turns repairing unreadable files −87% (4.6 → 0.6 per run, p < 0.001), turns per run −19% (33.1 → 26.9, p = 0.004), output tokens per run −24% (16.7k → 12.7k, p = 0.002), prompt tokens per run −33%. Section 7.7.
+- ⟨E18: on held-out tasks.⟩
+- **Not demonstrated:** a higher pass rate. On the standalone tasks all arms lie between 20 and 23 of 24; on the storefront the baseline passed 18 of 18 and the arms with checks 68 of 72 (p = 0.56); ⟨E18⟩. On the standalone tasks output tokens per run did not change measurably either.
 
 **4. Which improvements remain hypothetical?** [H] In order of expected value:
 
@@ -1805,8 +1896,8 @@ It does not solve what the remaining failures are made of: semantics of laziness
 
 **7. What should explicitly not be developed?**
 
-- **An expression-level structural editor for this class of model.** In isolation it applied in 31 of 80 requests against 80 of 80 for exact-text edits, and more thinking made it worse (Section 7.4); offered next to text editing, form-level tools were used in a third of the runs without measurable benefit (Section 7.1).
-- **Retrieval infrastructure** (embeddings, vector stores, indexes) for projects of this size: a generated one-page map names 79% of the definitions a task changes for 1,500 tokens, and the agent's own `grep` finds the rest (Section 7.9; ⟨E17: the map arm⟩).
+- **An expression-level structural editor for this class of model.** In isolation it applied in 31 of 80 requests against 80 of 80 for exact-text edits, and more thinking made it worse (Section 7.4); offered next to text editing, form-level tools were used in 10 of 24 runs without measurable benefit (Section 7.1).
+- **Retrieval infrastructure** (embeddings, vector stores, indexes) for projects of this size: a generated one-page map names 79% of the definitions a task changes for 1,500 tokens, and the agent's own `grep` finds the rest (Section 7.9). Given to the agent, the map shortened the search before the first change by 1.7 turns and changed nothing measurable in the run as a whole (Section 7.7).
 - **Another harness.** The effect does not need one, and a harness is the expensive thing to maintain (Section 9).
 - **Model calls inside tools**, sub-agents and LLM-written summaries: they compete for the same single slot.
 - **Constrained decoding** for syntax: it collides with thinking on this server, and repair leaves little for it to win.
@@ -1855,7 +1946,7 @@ What this study believes without having shown it, each with the experiment that 
 | 4 | A completion check against the requirements stated in the task reduces "done, tests green, requirement unmet" | 5 of 20 failed runs on the standalone tasks; further cases on the larger project (7.7) | needs a design first (a deterministic check of signatures and names quoted in the task, or one extra model turn); then all tasks, three runs |
 | 5 | A watchdog for any process the agent starts removes the remaining runs lost to hangs | two runs lost to shell scripts that wait for ever (7.1, 7.7) | scripted scenarios, then the concurrency tasks |
 | 6 | Test selection and a warm JVM keep automatic verification under two seconds on projects ten times larger | 1.1 s on the small projects, 2.3 s for 76 tests here | open-source projects of 10k–100k lines: time per edit, and the same benchmark design |
-| 7 | Other names or descriptions change how often optional tools are chosen | form tools were chosen in a third of the runs that offered them | description variants of one tool, same tasks |
+| 7 | Other names or descriptions change how often optional tools are chosen | form tools were chosen in 10 of the 24 runs that offered them | description variants of one tool, same tasks |
 | 8 | A note for a *removed* closer that says a missing opener looks the same shortens the four-turn recoveries | 3 of 4 wrong repairs removed a closer (7.2) | replay of the four cases with the new wording; too rare for an agent experiment |
 | 9 | A style linter's findings attached to edits improve idiom at no cost in turns | 0.24 new style findings per passing run, concentrated in two rules (7.5) | ⟨E14⟩; then an agent arm |
 | 10 | Telling the model that a response is its only one makes single edits more complete | incomplete follow-up: 12 items gained, 2 lost (7.4) | finish E09b |
@@ -1885,7 +1976,7 @@ What this study believes without having shown it, each with the experiment that 
 
 **Timing.** All runs queue for one model slot, so wall-clock time measures the queue. The report uses compute seconds (server-side model time plus tool time). Even those depend on load, because prefix-cache hits fell when many conversations were interleaved (Section 3 and journal); token and turn counts do not.
 
-**The sandbox was not tight.** Workers ran as separate users with private home directories, but shared `/tmp`, and until 16:12 on the day of the experiments a scratch file there was readable by the others. Ten of 330 agent runs hit a name collision (`/tmp/check.clj`, `/tmp/dbg.clj`): their own script could not be written and the next command ran another run's file, which failed on a namespace of a different task in eight cases and on an unknown symbol in two; one run copied a stale file into its project and lost three turns to it. No run is known to have seen another run's work on the same task, the affected runs are spread over the arms, and a turn or three in ten runs explains none of the differences reported — but the channel existed. It was closed for the last third of E17 and for E18 by a loop that makes such files private within a second (journal 16:13). Process listings of other users were also visible to a run (the harness's command line shows the names of the experiment's arms, nothing about tasks or tests). A benchmark of this kind needs a private file-system and process view per run.
+**The sandbox was not tight.** Workers ran as separate users with private home directories, but shared `/tmp`, and until 16:12 on the day of the experiments a scratch file there was readable by the others. Ten of 330 agent runs hit a name collision (`/tmp/check.clj`, `/tmp/dbg.clj`): their own script could not be written and the next command ran another run's file, which failed on a namespace of a different task in eight cases and on an unknown symbol in two; one run copied a stale file into its project and lost three turns to it. No run is known to have seen another run's work on the same task, the affected runs are spread over the arms, and a turn or three in ten runs explains none of the differences reported — but the channel existed. It was closed for the last third of E17 and for E18 by a loop that makes such files private within a second (journal 16:13). Process listings of other users were also visible to a run (the harness's command line shows the names of the experiment's arms, nothing about tasks or tests), and loopback ports are shared: the prototype's REPL asks for a token that only its user can read, clojure-mcp's nREPL server does not; no run was seen to connect to another worker's port. A benchmark of this kind needs a private file-system, process and network view per run.
 
 **The supervisor is an AI model.** The harness, tools, tasks, analysis scripts and this text were produced by an AI model under time pressure, with no human review. Mechanical validation, tests and re-derivation of reported numbers from raw data reduce the risk of error but do not remove it; three hygiene defects and several analysis errors were found and corrected during the work (all recorded in the journal), and there is no reason to believe those were the last.
 
@@ -2161,11 +2252,11 @@ Generated by `python3 scripts/totals.py --md` from the recorded runs:
 | `e14-smoke` | single-shot items | 9 | 9 | 4,866 | 9,807 | 7,130 | 0.01 |
 | `e15-sf-pilot` | agent runs | 1 | 19 | 326,773 | 9,838 | 5,274 | 0.02 |
 | `e16-effort` | agent runs | 6 | 122 | 1,082,365 | 38,807 | 15,790 | 0.06 |
-| `e17-sf-dev` | agent runs | 72 | 1,971 | 35,773,012 | 929,268 | 427,638 | 1.39 |
+| `e17-sf-dev` | agent runs | 108 | 3,131 | 58,830,676 | 1,460,922 | 694,340 | 2.16 |
 | `e19-sampling` | single-shot items | 644 | 644 | 138,107 | 217,138 | 62,723 | 0.28 |
-| **all** | | 2,715 | 8,425 | 78,055,028 | 4,044,246 | 1,925,720 | 6.1 |
+| **all** | | 2,751 | 9,585 | 101,112,692 | 4,575,900 | 2,192,422 | 6.8 |
 
-median generation speed over 5,466 traced responses: 218 tokens/s
+median generation speed over 6,589 traced responses: 218 tokens/s
 
 ### A.7 The brief's metrics and where they are reported
 
@@ -2244,11 +2335,11 @@ Every experiment that produced data, including those stopped early and those sup
 
 **Runs recorded for the last experiments**, counted from the data when the tables were generated. Five of them were reduced in advance when the model server's single slot turned out to be the limit (journal 15:05); none was extended:
 
-*Counted from the records on disk at 16:15.*
+*Counted from the records on disk at 17:07.*
 
 | Experiment | Design | Runs recorded | By arm | State |
 |---|---|---|---|---|
-| E17 | 9 development tasks × 6 arms × 2 | 72 of 108 | `conv` 9, `check` 13, `auto` 12, `auto-repl` 13, `auto-repl+map` 13, `cmcp-repl` 12 | **incomplete** |
+| E17 | 9 development tasks × 6 arms × 2 | 108 of 108 | `conv` 18, `check` 18, `auto` 18, `auto-repl` 18, `auto-repl+map` 18, `cmcp-repl` 18 | complete |
 | E18 | 8 held-out tasks × 2 arms × 3 | 0 of 48 | none | not started |
 | E16 | 8 standalone tasks × 4 arms × 2 | 6 of 64 | `conv@low` 1, `check@low` 3, `conv@none_t07` 2, `check@none_t07` 0 | **incomplete** |
 | E11 | 8 standalone tasks × 2 arms × 2 (reduced from 3) | 3 of 32 | `cmcp-repl` 1, `cmcp-full` 2 | **incomplete** |

@@ -1,6 +1,6 @@
 ## 8. Trajectory analysis
 
-The traces of every run are kept in full: each request with its token counts and timings, each tool call with its result. This section reads them for the eight things the brief asks about and for the patterns that recur. Material: the 168 runs on the standalone tasks (E02, E08, E08b; 2,703 turns) ⟨and the N runs on the storefront (E17, E18)⟩, classified by the scripts of Appendix A.4; every failed run was read to its end, and the runs quoted were read in full.
+The traces of every run are kept in full: each request with its token counts and timings, each tool call with its result. This section reads them for the eight things the brief asks about and for the patterns that recur. Material: the 168 runs on the standalone tasks (E02, E08, E08b; 2,703 turns) and the 108 runs on the storefront development tasks (E17; 3,131 turns) ⟨and E18⟩, classified by the scripts of Appendix A.4; every failed run was read to its end, and the runs quoted were read in full.
 
 ### 8.1 The shape of a run
 
@@ -34,7 +34,9 @@ Length predicts failure: of the 168 runs, 95% of those with at most 10 turns pas
 
 ### 8.4 Irrelevant context
 
-[M] On the standalone tasks context is never scarce: the largest prompt of a run is 12,100 tokens on average over all 168 runs (12,800 in the baseline) and 43,200 at most, of 109,000. Tool results add 13,600 characters per baseline run — 35% test output, 31% file reads, 30% other shell output. With `clj_test` the test output falls to 17–21% of a smaller total (8,600–9,300 characters). Automatic test reports add 1,300–1,400 characters per run. ⟨Storefront: E17.⟩
+[M] On the standalone tasks context is never scarce: the largest prompt of a run is 12,100 tokens on average over all 168 runs (12,800 in the baseline) and 43,200 at most, of 109,000. Tool results add 13,600 characters per baseline run — 35% test output, 31% file reads, 30% other shell output. With `clj_test` the test output falls to 17–21% of a smaller total (8,600–9,300 characters). Automatic test reports add 1,300–1,400 characters per run.
+
+[M] On the storefront the prompts are two and a half times as large and still far from the limit: the largest prompt of a baseline run is 31,900 tokens on average and 49,000 at most; with checks 25,000–26,000 on average (56,500 at most, in one run). Tool results add 44,000 characters per baseline run, and what they consist of changes: 44% file reads, 27% other shell output, 18% looking around through the shell (`ls`, `grep`, `cat`), 10% test output. With the project map and the REPL the total is 33,900 characters, 65% of it file reads and 4% looking around. The precision of the model's exact-text edits does not fall with the size of the prompt in the range reached (Section 7.3).
 
 ### 8.5 Decisions that caused errors
 
@@ -89,7 +91,29 @@ One kind of feedback made things worse before it was changed: a repair note that
 - **Tests first for behaviour that is hard to see.** The model writes tests for its changes (+17 lines per baseline run) and, for laziness and concurrency, its own probes (counters in `map` functions, promises as gates). These probes are where its shell experiments hang; in a REPL the same probes are bounded.
 - **Trust in the visible tests.** The model stops one turn after the last green run in every arm. This is efficient when the visible tests are the specification and the source of most remaining failures when they are not.
 
-⟨8.11 The larger project: what changes (E17, E18).⟩
+### 8.11 The larger project: what changes
+
+[M] The same model with the same four tools on the storefront development tasks (E17; baseline, 18 runs), against the standalone tasks (baseline, 48 runs):
+
+| Per baseline run | Standalone tasks | Storefront |
+|---|---|---|
+| Turns | 17.8 | 33.1 |
+| Runs ended by the turn limit | 5 of 48 (3 of them failed) | 8 of 18 (all passed) |
+| Output tokens | 7,700 | 16,700 |
+| Turns before the first change | 2.1 (12% of all turns) | 4.8 (15%) |
+| Changes to files | 7.9 | 14.5 |
+| of which through the shell (redirection, `sed -i`, scripts) | 15%, in 19 of 48 runs | 22%, in 11 of 18 runs |
+| Test runs | 4.2, 74% of them piped through `head` or `tail` | 6.9, 91% piped |
+| Turns making a file readable again | 2.3 (13.0% of all turns), in 16 of 48 runs | 4.6 (13.9%), in 11 of 18 runs |
+| Largest prompt, tokens | 12,800 | 31,900 |
+
+- **Everything doubles except the share lost to syntax, which stays at a seventh** — but it now reaches most runs (11 of 18 against a third), because every task touches several files and edits a test file more than once. Of the 80 delimiter repairs made in the arms with checks, 49 are in test files: long `deftest` forms with nested `testing`, `is` and literal data are where closers go wrong.
+- **The turn limit becomes the main way a baseline run ends** (8 of 18). A budget of 40 turns that the standalone tasks hardly touch is tight here; the arms with checks reach it in 12 of 72 runs.
+- **Searching becomes visible but stays small**: 4.8 turns before the first change, 15% of the run. The map removes 1.7 of them (7.7).
+- **More changes go around the edit tool** (22% through the shell), which is why a check bound to the edit tool alone would miss a fifth of the changes on this project; the checks here follow the files.
+- **The failures change kind.** On the standalone tasks failed runs are about laziness, concurrency and requirements the visible tests do not check (8.6). On the storefront, with checks, they are requirements read wrongly and confirmed by the model's own tests (two runs), a behaviour the visible tests do not pin down (one) and a budget lost to hanging experiments (one); without checks but with tools on offer (`cmcp-repl`), two runs were lost to a single stray delimiter in an `ns` form that the loader reported as a missing class (7.7).
+
+⟨8.11: held-out tasks (E18).⟩
 
 ### 8.12 What each recurring pattern should become
 
@@ -104,7 +128,7 @@ The brief asks whether recurring patterns should turn into workflows, composite 
 | A changed signature, callers missed | a diagnostics delta on the edit | built and measured: 76 such findings; after a lint note with an error of any kind the next turn changes code in 60% of the cases |
 | A hand-built concurrency protocol where a `delay` would do | a line of context — a skill in the narrowest sense, attached to the moment it applies | [H], roadmap item 5 |
 | "Done" with green visible tests and a stated requirement unmet | a completion check against the task text | [H], roadmap item 6 |
-| Two or more turns of looking before the first change | a context policy: a generated map of the project | ⟨E17⟩ |
+| Two or more turns of looking before the first change | a context policy: a generated map of the project | measured (7.7): 4.4 instead of 6.1 turns before the first change (p = 0.006); no measurable effect on the whole run |
 | Runs that pass, end on their own and leave lint-clean code | training examples | selection pipeline built and verified on these runs (`training/build_dataset.clj`: 11 trajectories selected from 20 runs of one arm of an early experiment); no model trained |
 | Repair episodes (error, attempts, resolution) | a fine-tuning dataset for self-correction | extraction built (170 episodes from 80 development runs); not used |
 

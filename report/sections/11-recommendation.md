@@ -22,8 +22,9 @@ It does not solve what the remaining failures are made of: semantics of laziness
 - Total turns per run: −13% pooled over the tooling arms (17.8 → 15.4, p = 0.051). Section 7.1.
 - Repair accuracy: on synthetic damage with known ground truth, 2,648 of 2,649 errors in closing delimiters restored exactly and none wrongly; in the agent runs, 63 of 67 repairs gave the structure the model meant, and the four others (opener errors, a deleted line, a map closed twice) were noticed by the model in its next turn. Section 7.2.
 - No final code with linter errors in 120 runs with checks (2 of 48 without).
-- ⟨E17: the same on the larger project.⟩ ⟨E18: on held-out tasks.⟩
-- **Not demonstrated:** a higher pass rate. On the standalone tasks all arms lie between 20 and 23 of 24; ⟨E17, E18⟩. Output tokens per run did not change measurably either.
+- On the larger project (nine tasks; 18 baseline runs against 72 with checks): turns repairing unreadable files −87% (4.6 → 0.6 per run, p < 0.001), turns per run −19% (33.1 → 26.9, p = 0.004), output tokens per run −24% (16.7k → 12.7k, p = 0.002), prompt tokens per run −33%. Section 7.7.
+- ⟨E18: on held-out tasks.⟩
+- **Not demonstrated:** a higher pass rate. On the standalone tasks all arms lie between 20 and 23 of 24; on the storefront the baseline passed 18 of 18 and the arms with checks 68 of 72 (p = 0.56); ⟨E18⟩. On the standalone tasks output tokens per run did not change measurably either.
 
 **4. Which improvements remain hypothetical?** [H] In order of expected value:
 
@@ -41,7 +42,7 @@ It does not solve what the remaining failures are made of: semantics of laziness
 **7. What should explicitly not be developed?**
 
 - **An expression-level structural editor for this class of model.** In isolation it applied in 31 of 80 requests against 80 of 80 for exact-text edits, and more thinking made it worse (Section 7.4); offered next to text editing, form-level tools were used in 10 of 24 runs without measurable benefit (Section 7.1).
-- **Retrieval infrastructure** (embeddings, vector stores, indexes) for projects of this size: a generated one-page map names 79% of the definitions a task changes for 1,500 tokens, and the agent's own `grep` finds the rest (Section 7.9; ⟨E17: the map arm⟩).
+- **Retrieval infrastructure** (embeddings, vector stores, indexes) for projects of this size: a generated one-page map names 79% of the definitions a task changes for 1,500 tokens, and the agent's own `grep` finds the rest (Section 7.9). Given to the agent, the map shortened the search before the first change by 1.7 turns and changed nothing measurable in the run as a whole (Section 7.7).
 - **Another harness.** The effect does not need one, and a harness is the expensive thing to maintain (Section 9).
 - **Model calls inside tools**, sub-agents and LLM-written summaries: they compete for the same single slot.
 - **Constrained decoding** for syntax: it collides with thinking on this server, and repair leaves little for it to win.

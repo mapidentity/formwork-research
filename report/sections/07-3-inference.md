@@ -90,6 +90,23 @@ By task:
 
 ⟨E16: reading — does the arm with checks lose less than the baseline when thinking is reduced; what low effort saves in agent runs; failures read.⟩
 
+### Does precision fall as the conversation grows? (from the agent runs)
+
+[M] Every response of the agent runs, put in a class by the size of the prompt it answered; per class, the exact-text edits it contains and how many of them found no match because the model's copy of the file text was not exact (`scripts/context_effect.py`):
+
+| Prompt answered | Standalone tasks, 168 runs: edits without a match | Storefront development tasks, 108 runs |
+|---|---|---|
+| under 8k tokens | 27 of 641 (4.2%) | 6 of 51 (11.8%) |
+| 8k–16k | 10 of 208 (4.8%) | 17 of 299 (5.7%) |
+| 16k–24k | 5 of 96 (5.2%) | 16 of 327 (4.9%) |
+| 24k–32k | 0 of 27 | 7 of 206 (3.4%) |
+| 32k–48k | 0 of 3 | 4 of 131 (3.1%) |
+| 48k and more | — | 0 of 5 |
+
+On the storefront the output per response falls from 560 tokens in the first class to 405 in the fifth, and the thinking in it from 379 to 159.
+
+[J] Up to 48k tokens — the range these runs reach, less than half the window — the model's copying does not get less exact as the prompt grows; if anything the reverse. This is a description, not an experiment: late responses belong to the longer and harder runs and do different work from early ones. The controlled version of the question follows.
+
 ### How much context can be added before a simple edit suffers? (E20)
 
 **Design, reduced in advance** (journal 15:05): the 40 edit items with the exact-text interface and the whole project (about 33k tokens) placed in the prompt before the file to change, at default effort and, if time allowed, with thinking off; against E09's arm without added context (36 of 40 at default effort, 28 of 40 with thinking off). Reading rule fixed in advance: "no detectable effect up to about 33k tokens" if the result is within four items of E09's.
