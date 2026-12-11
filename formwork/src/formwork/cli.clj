@@ -32,6 +32,10 @@ Checking changes
   formwork verify --seen [--command CMD]        the agent has just seen a whole test run (its output on stdin):
                                                 remember that instead of running the tests again; with
                                                 --command, only if CMD ran the whole suite
+  formwork hook [--verify batch|each|off]       adapter for Claude-Code-style command hooks (Claude Code,
+                                                Qwen Code, Codex CLI): hook event JSON on stdin, hook
+                                                output JSON on stdout (SessionStart, PostToolUse,
+                                                PostToolBatch, Stop)
   formwork check FILE...                        report only; changes nothing
   formwork fix FILE...                          only the delimiter repair
 
@@ -297,6 +301,16 @@ Common options: --project DIR (default: nearest project root above the current d
                                                      {:tested (project/test-stamps root)} seen))))
         {:status (if pass? :ok :failed) :text text}))))
 
+(defn- remember-seen-run!
+  "The agent has just seen `output` of a test run it started itself: when that was the whole
+   suite (with `command` given: only if the command says so), it is what `verify` would have
+   told the agent, so the tests need not run again for the same files."
+  [root output command]
+  (when (or (nil? command) (verify/full-suite-command? command))
+    (when-let [seen (verify/seen-run output)]
+      (project/write-verify-state! root (merge (select-keys (project/read-verify-state root) [:disabled])
+                                               {:tested (project/test-stamps root)} seen)))))
+
 (def ^:private verify-too-slow-ms 45000)
 
 (defn verify-cmd
@@ -310,12 +324,8 @@ Common options: --project DIR (default: nearest project root above the current d
         changed (for [[rel st] now :when (and (not= st (get (:tested state) rel)) (not= rel "deps.edn"))] rel)]
     (cond
       (:seen opts)
-      (let [output (slurp *in*)]
-        ;; with --command, only a run of the whole suite counts
-        (when (or (nil? (:command opts)) (verify/full-suite-command? (:command opts)))
-          (when-let [seen (verify/seen-run output)]
-            (project/write-verify-state! root (merge (select-keys state [:disabled]) {:tested now} seen))))
-        {:status :ok})
+      (do (remember-seen-run! root (slurp *in*) (:command opts))
+          {:status :ok})
 
       (not (contains? (:aliases (project/deps-edn root)) :test)) {:status :skipped}
       (and (:disabled state) (not (:force opts))) {:status :skipped}
@@ -361,6 +371,61 @@ Common options: --project DIR (default: nearest project root above the current d
 
 ;; ------------------------------------------------------------------ main
 
+;; ------------------------------------------------------------------ hook adapter
+
+(def ^:private ran-before-fix "\n(The command ran before this fix; run it again if it loaded that file.)")
+
+(defn- strings
+  "All strings inside a JSON value (a tool response may be text or a structure)."
+  [x]
+  (cond (string? x) [x]
+        (map? x) (mapcat strings (vals x))
+        (sequential? x) (mapcat strings x)
+        :else nil))
+
+(defn hook
+  "Adapter for harnesses with Claude-Code-style command hooks (Claude Code, Qwen Code, Codex
+   CLI): reads the hook event (JSON) from stdin and returns the map to print as JSON, or nil.
+
+     SessionStart   remember the state of all Clojure files
+     PostToolUse    check what the tool changed (repair, new diagnostics); the note becomes
+                    additional context next to the tool result
+     PostToolBatch  run the tests if files changed (verification after the last tool call)
+     Stop           the same, and keep the agent working when they fail
+
+   Option :verify — \"batch\" (default: on PostToolBatch and Stop), \"each\" (also after every
+   tool call, for harnesses without PostToolBatch), \"off\"."
+  [event opts]
+  (let [event-name (:hook_event_name event)
+        cwd (or (:cwd event) ".")
+        input (:tool_input event)
+        file (some #(when (string? %) %) [(:file_path input) (:path input) (:filePath input)])
+        command (when (string? (:command input)) (:command input))
+        opts (cond-> opts (not (:project opts)) (assoc :project (str (project/root cwd))))
+        root (project-root opts)
+        mode (or (:verify opts) "batch")
+        verify! (fn [] (when-not (= "off" mode) (verify-cmd nil opts)))
+        context (fn [& texts]
+                  (when-let [texts (seq (filter seq texts))]
+                    {:hookSpecificOutput {:hookEventName event-name
+                                          :additionalContext (str/join "\n\n" texts)}}))]
+    (case event-name
+      "SessionStart" (do (project/snapshot! root) nil)
+      "PostToolUse"
+      (let [note (if (and file (check/clojure-file? file) (fs/exists? (fs/path cwd file)))
+                   (:text (after-edit [(str (fs/path cwd file))] opts))
+                   (cond-> (str (:text (after-command nil opts)))
+                     (not command) (str/replace ran-before-fix "")))]
+        (when command
+          (remember-seen-run! root (str/join "\n" (strings (:tool_response event))) command))
+        (context note (when (= "each" mode) (:text (verify!)))))
+      "PostToolBatch" (context (:text (verify!)))
+      "Stop" (when-not (:stop_hook_active event)
+               (let [r (verify!)]
+                 (when (= :failed (:status r))
+                   {:decision "block" :reason (:text r)})))
+      nil)))
+
 (def commands
   {"after-edit" [after-edit #{}]
    "after-command" [after-command #{}]
@@ -382,6 +447,18 @@ Common options: --project DIR (default: nearest project root above the current d
     (when (= "mcp" cmd)
       (let [[_ opts] (parse-args more #{})
             status ((requiring-resolve 'formwork.mcp/serve) opts)]
+        (shutdown-agents)
+        (System/exit status)))
+    (when (= "hook" cmd)
+      ;; a hook must never break the agent's tool call: problems go to stderr with exit 1,
+      ;; which these harnesses treat as a non-blocking error
+      (let [[_ opts] (parse-args more #{})
+            status (try (when-let [out (hook (json/parse-string (slurp *in*) true) opts)]
+                          (println (json/generate-string out)))
+                        0
+                        (catch Exception e
+                          (binding [*out* *err*] (println (str "formwork hook: " (ex-message e))))
+                          1))]
         (shutdown-agents)
         (System/exit status)))
     (if-let [[f flags] (get commands cmd)]
