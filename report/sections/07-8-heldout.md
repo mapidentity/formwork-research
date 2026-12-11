@@ -8,8 +8,26 @@
 
 **Tasks.** ⟨E18: table of the eight tasks, written after the runs.⟩
 
-**Results.** ⟨E18: table per arm; paired differences; reader-repair turns; by task.⟩
+**Results.**
 
-**Failures.** ⟨E18: every failed run read.⟩
+{{table e18-status.txt}}
 
-**Reading.** ⟨…⟩
+{{table e18-combined-md.txt}}
+
+The selected configuration against the baseline, paired by task:
+
+{{table e18-compare-md.txt}}
+
+By task:
+
+{{table e18-task-matrix.txt}}
+
+⟨E18 results: reading of the tables above.⟩
+
+**Failures.**
+
+{{table e18-failures-md.txt}}
+
+⟨E18 failures: the cause of each, from the traces.⟩
+
+**Reading.** ⟨E18 reading.⟩

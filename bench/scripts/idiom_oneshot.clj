@@ -1,7 +1,7 @@
 (ns idiom-oneshot
   "Code-shape metrics for single-function solutions (bench.oneshot results). No model involved.
 
-     bb scripts/idiom_oneshot.clj EXP/DATASET/VARIANT [EXP/DATASET/VARIANT ...] [--worker N] [--only-common-pass]
+     bb scripts/idiom_oneshot.clj EXP/DATASET/VARIANT [EXP/DATASET/VARIANT ...] [--worker N]
 
    Per solution: does it read; splint findings (style/idiom rules of splint 1.26.0; run as the
    sandbox user); clj-kondo warnings; forms that create or mutate state; explicit loops; code
@@ -125,7 +125,7 @@
 
 (defn -main [& args]
   (let [specs (vec (remove #(str/starts-with? % "--") (remove #(re-matches #"\d+" %) args)))
-        opts (apply hash-map (drop-while #(not (str/starts-with? % "--")) args))
+        opts (into {} (map vec) (partition 2 (drop-while #(not (str/starts-with? % "--")) args)))
         worker (parse-long (get opts "--worker" "9"))
         items-by-spec (into {} (map (juxt identity load-items)) specs)
         lint (lint-all! worker specs items-by-spec)

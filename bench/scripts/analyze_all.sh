@@ -91,7 +91,7 @@ oneshot e14-idiom low low+skill low+examples low+lint low+review
 if [ -d "$R/e14-idiom/humaneval-clj-fixed" ]; then
   V=""; for v in low low+skill low+examples low+lint low+review; do
     [ -f "$R/e14-idiom/humaneval-clj-fixed/$v/items.jsonl" ] && V="$V e14-idiom/humaneval-clj-fixed/$v"; done
-  [ -n "$V" ] && run e14-idiom-metrics bb scripts/idiom_oneshot.clj $V --only-common-pass
+  [ -n "$V" ] && run e14-idiom-metrics bb scripts/idiom_oneshot.clj $V
 fi
 
 # ---- Section 7.4: edit interfaces (and 7.3: sampling and added context on one-request edits)
@@ -115,7 +115,7 @@ if have e17-sf-dev; then
   S="e17-sf-dev:conv e17-sf-dev:check e17-sf-dev:auto e17-sf-dev:auto-repl e17-sf-dev:auto-repl+map e17-sf-dev:cmcp-repl"
   run e17-compare   bb -m bench.compare $S
   run e17-combined  python3 scripts/combined.py $S
-  run e17-combined-md python3 scripts/combined.py --md $S
+  run e17-combined-md python3 scripts/combined.py --md $(for c in $S; do printf '%s=%s ' "${c#*:}" "$c"; done)
   run e17-phases    bb -m bench.analyze phases --exp e17-sf-dev
   run e17-episodes  bb -m bench.analyze episodes --exp e17-sf-dev
   run e17-final-code python3 scripts/final_code.py $S
@@ -134,6 +134,15 @@ if have e17-sf-dev; then
   run e17-compare-tooling bb -m bench.compare e17-sf-dev:conv tooling=e17-sf-dev:check,e17-sf-dev:auto,e17-sf-dev:auto-repl,e17-sf-dev:auto-repl+map
   run e17-compare-map bb -m bench.compare e17-sf-dev:auto-repl e17-sf-dev:auto-repl+map
   run e17-compare-cmcp bb -m bench.compare e17-sf-dev:cmcp-repl e17-sf-dev:conv e17-sf-dev:auto-repl
+  run e17-compare-cmcp2 bb -m bench.compare e17-sf-dev:auto-repl e17-sf-dev:cmcp-repl
+  # Markdown renderings that the report includes as they are (report/build.sh)
+  run e17-compare-md         python3 scripts/compare_md.py "$OUT/e17-compare.txt"
+  run e17-compare-tooling-md python3 scripts/compare_md.py "$OUT/e17-compare-tooling.txt"
+  run e17-compare-map-md     python3 scripts/compare_md.py "$OUT/e17-compare-map.txt"
+  run e17-compare-cmcp2-md   python3 scripts/compare_md.py "$OUT/e17-compare-cmcp2.txt"
+  run e17-task-matrix        python3 scripts/task_matrix.py e17-sf-dev conv check auto auto-repl auto-repl+map cmcp-repl
+  run e17-failures-md        python3 scripts/failures_md.py e17-sf-dev
+  run e17-status             python3 scripts/exp_status.py e17-sf-dev 108
 fi
 if have e18-sf-heldout; then
   H=$(python3 - <<'EOF'
@@ -148,7 +157,7 @@ EOF
   run e18-compare  bb -m bench.compare $H
   run e18-combined python3 scripts/combined.py $H
   run e18-events   python3 scripts/events.py e18-sf-heldout --failures --verify-notes
-  run e18-combined-md python3 scripts/combined.py --md $H
+  run e18-combined-md python3 scripts/combined.py --md $(for c in $H; do printf '%s=%s ' "${c#*:}" "$c"; done)
   run e18-phases   bb -m bench.analyze phases --exp e18-sf-heldout
   run e18-behaviour python3 scripts/behaviour.py $H
   run e18-taxonomy sh -c 'for c in "$@"; do echo "== $c"; python3 scripts/taxonomy.py "$c"; echo; done' sh $H
@@ -158,5 +167,9 @@ EOF
   run e18-final-code python3 scripts/final_code.py $H
   run e18-patterns python3 scripts/patterns.py $H
   run e18-failures python3 scripts/failures.py e18-sf-heldout
+  run e18-compare-md  python3 scripts/compare_md.py "$OUT/e18-compare.txt"
+  run e18-task-matrix python3 scripts/task_matrix.py e18-sf-heldout
+  run e18-failures-md python3 scripts/failures_md.py e18-sf-heldout
+  run e18-status      python3 scripts/exp_status.py e18-sf-heldout 48
 fi
 echo "tables in $OUT"

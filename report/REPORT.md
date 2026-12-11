@@ -1161,17 +1161,148 @@ Six arms × 9 tasks × 2 runs = 108 runs, interleaved, four workers, default rea
 
 Rules fixed before the experiment (journal 13:27 and 14:22): candidates for the held-out evaluation are the four tooling arms; the one with the highest pass count is selected, candidates within one pass of it are compared by output tokens per run, and if those are within 5% the simpler arm wins. `cmcp-repl` is a comparison, not a candidate.
 
-**Results.** ⟨E17: table (runs, passed, turns, output tokens, compute seconds, limits) per arm; paired differences against `conv`; pooled tooling arms against `conv`; reader-repair turns; by task.⟩
+**Results.**
 
-**The map.** ⟨E17: `auto-repl` against `auto-repl+map`: turns before the first change, calls that look, largest prompt, passes, tokens.⟩
+*INCOMPLETE DATA: 60 of the 108 runs of the design were recorded when these tables were generated (16:00); the numbers below describe those runs only and are not the result of the experiment.*
 
-**clojure-mcp's REPL profile.** ⟨E17: how often its three tools were called and in how many runs; where tests were run; delimiter-repair turns; against `conv` and `auto-repl`.⟩
+| Configuration | Runs | Passed | 95% interval | Turns per run | Output tokens per run: mean (median) | per passed run | Compute s per run: mean (median) | of which tools | Passes per million output tokens | Passes per compute hour | Runs ended by a limit |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| `e17-sf-dev:conv` | 8 | 8 (100%) | 68–100 | 30.4 | 15,382 (15,162) | 15,382 | 91 (92) | 18% | 65 | 39 | 4 |
+| `e17-sf-dev:check` | 11 | 10 (91%) | 62–98 | 28.5 | 12,215 (11,168) | 13,437 | 185 (82) | 68% | 74 | 18 | 3 |
+| `e17-sf-dev:auto` | 10 | 9 (90%) | 60–98 | 22.6 | 12,656 (10,654) | 14,062 | 96 (82) | 36% | 71 | 34 | 2 |
+| `e17-sf-dev:auto-repl` | 12 | 10 (83%) | 55–95 | 24.3 | 11,337 (12,234) | 13,605 | 77 (75) | 28% | 74 | 39 | 1 |
+| `e17-sf-dev:auto-repl+map` | 11 | 11 (100%) | 74–100 | 25.3 | 12,981 (12,483) | 12,981 | 110 (89) | 42% | 77 | 33 | 1 |
+| `e17-sf-dev:cmcp-repl` | 8 | 7 (88%) | 53–98 | 31.0 | 12,134 (12,301) | 13,867 | 74 (73) | 19% | 72 | 42 | 4 |
 
-**Failures.** ⟨E17: every failed run read; table by cause.⟩
+Differences from the baseline, paired by task. Percentages are relative to the baseline's mean; p is from the permutation test within tasks (Section 3.6); bold marks p < 0.05:
 
-**Selection.** ⟨E17: the rule applied by `scripts/select_e18.py`; the selected arm.⟩
+*2 shared tasks; e17-sf-dev:conv n=2, e17-sf-dev:check n=2, e17-sf-dev:auto n=3, e17-sf-dev:auto-repl n=3, e17-sf-dev:auto-repl+map n=3, e17-sf-dev:cmcp-repl n=2*
 
-**Reading.** ⟨…⟩
+| Difference from `conv` | `check` | `auto` | `auto-repl` | `auto-repl+map` | `cmcp-repl` |
+|---|---|---|---|---|---|
+| Passed | +0.0 points, p = 1.0 | +0.0 points, p = 1.0 | +0.0 points, p = 1.0 | +0.0 points, p = 1.0 | +0.0 points, p = 1.0 |
+| Turns per run | +15%, p = 0.50 | −28%, p = 0.17 | −17%, p = 0.66 | −50%, p = 0.34 | −21%, p = 0.50 |
+| Output tokens per run | −15%, p = 1.0 | −35%, p = 0.50 | −34%, p = 0.83 | −48%, p = 0.66 | −32%, p = 1.0 |
+| Compute seconds per run | −14%, p = 1.0 | −25%, p = 0.83 | −26%, p = 0.83 | −41%, p = 0.66 | −31%, p = 1.0 |
+| of which in tools | −1%, p = 1.0 | +31%, p = 0.34 | +24%, p = 0.84 | −13%, p = 0.83 | −24%, p = 1.0 |
+| Turns repairing an unreadable file | −89%, p = 0.50 | −100%, p = 0.17 | −94%, p = 0.17 | −100%, p = 0.17 | −67%, p = 0.50 |
+| Turns on compile errors | −100% | −50% | +75% | −100% | +200% |
+| Largest prompt, tokens | −14% | −23% | −18% | −36% | −23% |
+| Prompt tokens per run, summed over requests | +3% | −41% | −30% | −64% | −35% |
+
+| Mean over tasks | `conv` | `check` | `auto` | `auto-repl` | `auto-repl+map` | `cmcp-repl` |
+|---|---|---|---|---|---|---|
+| Passed | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% | 100.0% |
+| Turns per run | 23.5 | 27.0 | 17.0 | 19.5 | 11.8 | 18.5 |
+| Output tokens per run | 17,298 | 14,774 | 11,208 | 11,497 | 9,064 | 11,825 |
+| Compute seconds per run | 99.9 | 85.4 | 75.0 | 74.4 | 59.2 | 69.1 |
+| of which in tools | 15.7 | 15.5 | 20.6 | 19.4 | 13.6 | 11.9 |
+| Turns repairing an unreadable file | 4.50 | 0.50 | 0.00 | 0.25 | 0.00 | 1.50 |
+| Turns on compile errors | 1.00 | 0.00 | 0.50 | 1.75 | 0.00 | 3.00 |
+| Largest prompt, tokens | 27,175 | 23,427 | 20,940 | 22,191 | 17,528 | 20,916 |
+| Prompt tokens per run, summed over requests | 408,575 | 419,235 | 243,007 | 285,805 | 148,019 | 264,311 |
+
+The four arms with checks pooled against the baseline. This comparison was added to the analysis plan when a third of the runs had been seen (journal 15:37) and is therefore secondary:
+
+*6 shared tasks; e17-sf-dev:conv n=8, tooling n=29*
+
+| Measure | `conv` | `tooling` | Paired difference (95% interval over tasks) | p (permutation) |
+|---|---|---|---|---|
+| Passed | 100.0% | 94.4% | −5.6 points [−19.8, +8.7] | 1.0 |
+| Turns per run | 28.9 | 25.2 | −3.71 (−13%) [−11.0, +3.55] | 0.27 |
+| Output tokens per run | 14,662 | 11,480 | −3,181 (−22%) [−8,977, +2,614] | 0.055 |
+| Compute seconds per run | 87.5 | 80.2 | −7.25 (−8%) [−41.6, +27.1] | 0.50 |
+| of which in tools | 16.1 | 24.4 | +8.25 (+51%) [−1.08, +17.6] | 0.051 |
+| **Turns repairing an unreadable file** | **2.50** | **0.46** | **−2.04 (−82%) [−5.66, +1.57]** | **0.047** |
+| Turns on compile errors | 2.08 | 2.14 | +0.06 (+3%) [−1.66, +1.78] |  |
+| Largest prompt, tokens | 28,080 | 24,170 | −3,909 (−14%) [−12,403, +4,585] |  |
+| Prompt tokens per run, summed over requests | 567,914 | 418,995 | −148,919 (−26%) [−372,970, +75,132] |  |
+
+By task:
+
+| Task | `conv` | `check` | `auto` | `auto-repl` | `auto-repl+map` | `cmcp-repl` |
+|---|---|---|---|---|---|---|
+| sf-01-money-allocation | 1/1 (31) | 1/1 (36) | 1/1 (22) | 1/1 (21) | 1/1 (12) | 1/1 (22) |
+| sf-02-discount-type | 2/2 (30) | 1/1 (28) | 2/2 (34) | 2/2 (40) |  |  |
+| sf-04-reserve-race |  | **1/2 (33)** | 1/1 (18) | 1/1 (30) | 2/2 (38) |  |
+| sf-06-audited-store | 1/1 (17) | 2/2 (19) | **1/2 (20)** | **0/1 (21)** | 1/1 (18) |  |
+| sf-08-tags-500 |  | 1/1 (33) | 1/1 (40) | 1/1 (16) | 2/2 (38) | 2/2 (33) |
+| sf-10-schema-region | 2/2 (40) | 1/1 (40) |  | 1/1 (31) | 1/1 (21) | **0/1 (40)** |
+| sf-12-shipping-tests | 1/1 (16) | 1/1 (18) | 2/2 (12) | 2/2 (18) | 2/2 (12) | 1/1 (15) |
+| sf-13-search-all-tags | 1/1 (40) | 2/2 (28) |  | 1/1 (22) | 1/1 (38) | 2/2 (40) |
+| sf-16-simplify-allocate |  |  | 1/1 (13) | **1/2 (18)** | 1/1 (12) | 1/1 (25) |
+| **all** | **8/8** | **10/11** | **9/10** | **10/12** | **11/11** | **7/8** |
+
+*Cells: runs passed / runs, and in parentheses the mean number of turns; bold where a run failed.*
+
+⟨E17 results: reading of the tables above.⟩
+
+**The map.** `auto-repl+map` against `auto-repl`, which differ only in the map:
+
+*8 shared tasks; e17-sf-dev:auto-repl n=10, e17-sf-dev:auto-repl+map n=11*
+
+| Measure | `auto-repl` | `auto-repl+map` | Paired difference (95% interval over tasks) | p (permutation) |
+|---|---|---|---|---|
+| Passed | 81.3% | 100.0% | +18.8 points [−12.4, +49.9] | 0.50 |
+| Turns per run | 22.1 | 23.7 | +1.56 (+7%) [−8.84, +12.0] | 0.68 |
+| Output tokens per run | 10,528 | 12,242 | +1,714 (+16%) [−2,471, +5,899] | 0.35 |
+| Compute seconds per run | 72.3 | 98.8 | +26.5 (+37%) [−21.8, +74.8] | 0.31 |
+| of which in tools | 20.9 | 38.3 | +17.5 (+84%) [−17.9, +52.8] | 0.42 |
+| Turns repairing an unreadable file | 0.31 | 0.13 | −0.19 (−60%) [−0.50, +0.12] | 0.49 |
+| Turns on compile errors | 2.44 | 2.19 | −0.25 (−10%) [−1.83, +1.33] |  |
+| Largest prompt, tokens | 21,010 | 25,222 | +4,212 (+20%) [−3,663, +12,087] |  |
+| Prompt tokens per run, summed over requests | 323,446 | 450,919 | +127,472 (+39%) [−179,768, +434,713] |  |
+
+⟨E17 map: turns before the first change, calls that look, reading.⟩
+
+**clojure-mcp's REPL profile.** `cmcp-repl` against `auto-repl` (the comparison with the baseline is in the table of differences above):
+
+*6 shared tasks; e17-sf-dev:auto-repl n=8, e17-sf-dev:cmcp-repl n=8*
+
+| Measure | `auto-repl` | `cmcp-repl` | Paired difference (95% interval over tasks) | p (permutation) |
+|---|---|---|---|---|
+| Passed | 91.7% | 83.3% | −8.3 points [−59.9, +43.3] | 0.83 |
+| **Turns per run** | **21.0** | **29.2** | **+8.17 (+39%) [−0.65, +17.0]** | **0.021** |
+| Output tokens per run | 10,809 | 11,956 | +1,146 (+11%) [−1,416, +3,709] | 0.30 |
+| Compute seconds per run | 73.6 | 72.2 | −1.33 (−2%) [−17.8, +15.1] | 0.91 |
+| of which in tools | 20.9 | 13.0 | −7.90 (−38%) [−19.9, +4.07] | 0.19 |
+| Turns repairing an unreadable file | 0.25 | 0.83 | +0.58 (+233%) [−1.06, +2.22] | 0.50 |
+| Turns on compile errors | 2.42 | 3.00 | +0.58 (+24%) [−1.82, +2.99] |  |
+| Largest prompt, tokens | 22,290 | 25,637 | +3,347 (+15%) [−3,119, +9,814] |  |
+| Prompt tokens per run, summed over requests | 330,818 | 518,180 | +187,362 (+57%) [−40,942, +415,666] |  |
+
+⟨E17 clojure-mcp: how often its three tools were called and in how many runs; where tests were run; delimiter-repair turns; reading.⟩
+
+**Failures.** Every failed run was read. The facts:
+
+*5 of 60 runs failed the hidden tests.*
+
+| Task | Configuration | Run | Ended | Turns | Output tokens | Hidden tests | Failing tests |
+|---|---|---|---|---|---|---|---|
+| sf-04-reserve-race | `check` | 2 | compute-timeout | 26 | 10,671 | 187 failures, 0 errors in 707 assertions | `concurrent-orders-for-the-last-units`, `reserve-all-works-with-any-stock-store`, `stock-is-conserved-when-reservations-are-given-back`, `reserve-all-never-oversells` and 1 more |
+| sf-06-audited-store | `auto` | 1 | finished | 15 | 7,541 | 7 failures, 13 errors in 464 assertions | `entries-are-stamped-by-the-clock` |
+| sf-06-audited-store | `auto-repl` | 1 | finished | 21 | 6,599 | 2 failures, 0 errors in 558 assertions | `low-stock-query` |
+| sf-10-schema-region | `cmcp-repl` | 2 | max-turns | 40 | 13,198 | did not run to a summary | last line: /tmp/clojure-17361434235102017099.edn |
+| sf-16-simplify-allocate | `auto-repl` | 1 | finished | 16 | 14,866 | 45 failures, 0 errors in 516 assertions |  |
+
+⟨E17 failures: the cause of each, from the traces.⟩
+
+**Selection.** The rule as applied by `scripts/select_e18.py`:
+
+```text
+check           runs 11  passes 10  output tokens per run    12215
+auto            runs 10  passes  9  output tokens per run    12656
+auto-repl       runs 12  passes 10  output tokens per run    11337
+auto-repl+map   runs 11  passes 11  output tokens per run    12981
+NOT FINAL: arms without 18 runs: check, auto, auto-repl, auto-repl+map
+highest pass count 11; within one pass: check, auto-repl, auto-repl+map
+fewest output tokens per run among those 11337; within 5%: auto-repl
+selected: auto-repl
+```
+
+⟨E17 selection: one sentence.⟩
+
+**Reading.** ⟨E17 reading.⟩
 
 
 ### 7.8 Confirmation on held-out tasks (E18)
@@ -1184,11 +1315,29 @@ Rules fixed before the experiment (journal 13:27 and 14:22): candidates for the 
 
 **Tasks.** ⟨E18: table of the eight tasks, written after the runs.⟩
 
-**Results.** ⟨E18: table per arm; paired differences; reader-repair turns; by task.⟩
+**Results.**
 
-**Failures.** ⟨E18: every failed run read.⟩
+⟨table not yet generated: e18-status.txt⟩
 
-**Reading.** ⟨…⟩
+⟨table not yet generated: e18-combined-md.txt⟩
+
+The selected configuration against the baseline, paired by task:
+
+⟨table not yet generated: e18-compare-md.txt⟩
+
+By task:
+
+⟨table not yet generated: e18-task-matrix.txt⟩
+
+⟨E18 results: reading of the tables above.⟩
+
+**Failures.**
+
+⟨table not yet generated: e18-failures-md.txt⟩
+
+⟨E18 failures: the cause of each, from the traces.⟩
+
+**Reading.** ⟨E18 reading.⟩
 
 
 ## 7.9 Retrieval: which method would put the right code in view? (offline, no model calls)

@@ -29,14 +29,48 @@ Six arms × 9 tasks × 2 runs = 108 runs, interleaved, four workers, default rea
 
 Rules fixed before the experiment (journal 13:27 and 14:22): candidates for the held-out evaluation are the four tooling arms; the one with the highest pass count is selected, candidates within one pass of it are compared by output tokens per run, and if those are within 5% the simpler arm wins. `cmcp-repl` is a comparison, not a candidate.
 
-**Results.** ⟨E17: table (runs, passed, turns, output tokens, compute seconds, limits) per arm; paired differences against `conv`; pooled tooling arms against `conv`; reader-repair turns; by task.⟩
+**Results.**
 
-**The map.** ⟨E17: `auto-repl` against `auto-repl+map`: turns before the first change, calls that look, largest prompt, passes, tokens.⟩
+{{table e17-status.txt}}
 
-**clojure-mcp's REPL profile.** ⟨E17: how often its three tools were called and in how many runs; where tests were run; delimiter-repair turns; against `conv` and `auto-repl`.⟩
+{{table e17-combined-md.txt}}
 
-**Failures.** ⟨E17: every failed run read; table by cause.⟩
+Differences from the baseline, paired by task. Percentages are relative to the baseline's mean; p is from the permutation test within tasks (Section 3.6); bold marks p < 0.05:
 
-**Selection.** ⟨E17: the rule applied by `scripts/select_e18.py`; the selected arm.⟩
+{{table e17-compare-md.txt}}
 
-**Reading.** ⟨…⟩
+The four arms with checks pooled against the baseline. This comparison was added to the analysis plan when a third of the runs had been seen (journal 15:37) and is therefore secondary:
+
+{{table e17-compare-tooling-md.txt}}
+
+By task:
+
+{{table e17-task-matrix.txt}}
+
+⟨E17 results: reading of the tables above.⟩
+
+**The map.** `auto-repl+map` against `auto-repl`, which differ only in the map:
+
+{{table e17-compare-map-md.txt}}
+
+⟨E17 map: turns before the first change, calls that look, reading.⟩
+
+**clojure-mcp's REPL profile.** `cmcp-repl` against `auto-repl` (the comparison with the baseline is in the table of differences above):
+
+{{table e17-compare-cmcp2-md.txt}}
+
+⟨E17 clojure-mcp: how often its three tools were called and in how many runs; where tests were run; delimiter-repair turns; reading.⟩
+
+**Failures.** Every failed run was read. The facts:
+
+{{table e17-failures-md.txt}}
+
+⟨E17 failures: the cause of each, from the traces.⟩
+
+**Selection.** The rule as applied by `scripts/select_e18.py`:
+
+{{pre e17-select.txt}}
+
+⟨E17 selection: one sentence.⟩
+
+**Reading.** ⟨E17 reading.⟩
