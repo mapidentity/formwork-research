@@ -751,7 +751,7 @@ No rule about E17 or E18 changes: six arms, the selection rule of 14:22, E18 onc
 4. During E18: full analysis of E17 (`sh scripts/analyze_all.sh /workspace/results/tables`), every failed run read (`scripts/failures.py`, then the traces), section 7.7.
 5. When E18 is complete: analysis, every failed run read, section 7.8 — the held-out task texts are read only then. Then the remaining queue (15:05): E16 → E11 → E13 → E14 → E20, at most four workers together, nothing started after 21:00.
 
-## Repair audit on real runs — final reading for the standalone tasks (15:35)
+## Repair audit on real runs — final reading for the standalone tasks (15:31)
 
 Delegated at 14:53 to a sub-agent (no model calls, read-only on `/workspace`, scratch under `/tmp/repair-audit-agent/`): read every repair that `repair_audit.py` lists for E08 and E08b against the model's text and reasoning, verdict per repair. Its report is data, not a finding of mine until checked: I re-read seven cases in the traces — the four it judged wrong and three it judged right (#52, #60, #66) — and found every verdict correct. Table with one line of evidence per repair: `results/repair-audit/standalone-67-repairs.md`; raw listing `results/repair-audit/audit.txt`.
 
@@ -767,7 +767,7 @@ Delegated at 14:53 to a sub-agent (no model calls, read-only on `/workspace`, sc
 
 [J] What this says about the design: the rule "indentation decides, and the change is always shown" held. The four cases are not closer errors, and the note is what kept them cheap. A candidate change for later — when a closer is *removed*, say that a missing opener would look the same — is not made now (no tool change while evaluation experiments run).
 
-## E09b — closed incomplete (15:40)
+## E09b — closed incomplete (15:33)
 
 Question: is E09 biased against interfaces that need several calls, because a trial is one response and the model was not told? Design: the E09 trials for `edit`, `lines`, `form`, `sexp` × thinking off / default, with one added sentence saying that this single response is all it gets. 146 of 320 trials were recorded before the queue was stopped at 14:40; it is not resumed (decision of 15:05). The recorded trials are the first in queue order, not a random half.
 
