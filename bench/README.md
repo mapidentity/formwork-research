@@ -116,6 +116,9 @@ results (about half a minute; no model calls). The pieces:
 | `scripts/reread_after_repair.py` | how often the next action on a file is a read, after an edit with a repair note and after one without |
 | `scripts/failures.py` | a digest of every failed run for reading: failing hidden tests, long tool calls, the model's last message |
 | `scripts/format_tokens.clj` | characters and tokens of the same tool result as compact text, JSON and EDN (the server's token counter; no generation) |
+| `scripts/compare_md.py`, `task_matrix.py`, `failures_md.py`, `exp_status.py`, `status_table.py` | Markdown renderings that the report includes as they are (`report/build.sh`): a `bench.compare` output as a table, passes per task and configuration, the failed runs, how complete an experiment's data is |
+| `scripts/programme.sh`, `after_programme.sh`, `after_tables.sh` | the unattended chain of the last experiments with its fixed rules; regeneration of the tables and of the report when each ends |
+| `scripts/tmp_private.sh` | keeps sandbox users' files in the shared `/tmp` private to their owner (see Sandbox) |
 | `scripts/select_e18.py` | applies the selection rule for the held-out evaluation to the storefront development experiment |
 | `scripts/context_effect.py` | precision against prompt size: failed exact-text edits, output and thinking tokens per response, by size of the prompt answered (descriptive) |
 | `scripts/lint_findings.py` | linter findings attached by the checks, by type; names from Clojure itself against project names |
@@ -135,8 +138,16 @@ Isolation is by dedicated unprivileged users, because user namespaces are not av
 container this was developed in. Worker N runs everything the model asks for as `agentN`, with
 a private home, an explicit minimal environment and no access to the task directory or to
 results; all its processes are killed and its home is emptied between runs. Stated plainly: the
-network is not isolated and `/tmp` is shared between workers. Run third-party harnesses and
-model-written code only this way, never as root.
+network is not isolated, process listings of other users are visible, and `/tmp` is shared
+between workers. Run third-party harnesses and model-written code only this way, never as root.
+
+The shared `/tmp` matters: agents like the same scratch names (`/tmp/check.clj`), and a worker
+whose name is taken runs the other worker's file next. Ten of 330 runs of the study did.
+Until runs get a private file-system view (a mount namespace or a container per run), start
+`sh scripts/tmp_private.sh &` as root before an experiment: it removes other users' access
+from whatever a sandbox user puts into `/tmp` within a second, so that a collision costs a turn
+but shows nothing. The harness removes a worker's files from `/tmp` between runs; after an
+experiment was stopped by a signal, remove what its users left there by hand.
 
 ## Scripted checks of the benchmark itself
 

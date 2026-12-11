@@ -26,21 +26,21 @@ Length predicts failure: of the 168 runs, 95% of those with at most 10 turns pas
 [M] What the model lacked at the moment it needed it, as seen in the turns that followed:
 
 - **Where a file stopped being readable.** The reader reports the end of the file or the line of an opening delimiter. The model then counts parentheses by hand, with `awk`, or by re-reading the file; each attempt moves the imbalance. Seven of the 24 baseline episodes took more than five turns (Section 4.2).
-- **Why a command did not return.** A hang gives a timeout and no output. In one run of the `check` arm the model spent 13 turns on shell experiments that each ran into a 15-second timeout, to find a tail of `nil`s produced by `(when s …)` on a `rest` that is never nil. With the stall report it gets the thread, the reason and the line (Section 5.4).
+- **Why a command did not return.** A hang gives a timeout and no output. In one run of the `check` arm the model spent 13 turns on shell experiments under a 15-second limit, five of which ran into it, to find a tail of `nil`s produced by `(when s …)` on a `rest` that is never nil. With the stall report it gets the thread, the reason and the line (Section 5.4).
 - **The signature it had just changed.** 76 of the 124 wrong-arity findings in the runs with checks concern the project's own functions: the model changes the parameters of a helper and misses call sites (`lookup is called with 1 arg but expects 2`: 34 findings in 6 runs of the same task). Without the note this surfaces as an exception at the next test run.
-- **That `recur` cannot cross `lazy-seq`.** 37 further findings, in 13 runs of the lazy-sequence task, are a `recur` that expects no arguments: the model writes `(loop [coll …] (lazy-seq … (recur (rest coll))))`, the loop it would write eagerly, and the recursion point inside `lazy-seq` is the sequence's own thunk. The compiler's message ("Mismatched argument count to recur, expected: 0 args") does not say why.
+- **That `recur` cannot cross `lazy-seq`.** 37 further findings, in 12 runs of the lazy-sequence task, are a `recur` that expects no arguments: the model writes `(loop [coll …] (lazy-seq … (recur (rest coll))))`, the loop it would write eagerly, and the recursion point inside `lazy-seq` is the sequence's own thunk. The compiler's message ("Mismatched argument count to recur, expected: 0 args") does not say why.
 - **What the visible tests do not check.** Ten of the fourteen failed runs of the arms with checks ended with every visible test green.
 - **The idiom.** For the concurrency task 20 of 21 runs built a single-flight protocol by hand from promises, compare-and-set loops and futures (30 added lines in the passing baseline runs); the reference is a `delay` stored in the atom (5 lines), which one run used. No tool result could have told the others.
 
 ### 8.4 Irrelevant context
 
-[M] On the standalone tasks context is never scarce: the largest prompt of a run is 12,800 tokens on average and 43,200 at most across all arms, of 109,000. Tool results add 13,600 characters per baseline run — 35% test output, 31% file reads, 30% other shell output. With `clj_test` the test output falls to 17–21% of a smaller total (8,600–9,300 characters). Automatic test reports add 1,300–1,400 characters per run. ⟨Storefront: E17.⟩
+[M] On the standalone tasks context is never scarce: the largest prompt of a run is 12,100 tokens on average over all 168 runs (12,800 in the baseline) and 43,200 at most, of 109,000. Tool results add 13,600 characters per baseline run — 35% test output, 31% file reads, 30% other shell output. With `clj_test` the test output falls to 17–21% of a smaller total (8,600–9,300 characters). Automatic test reports add 1,300–1,400 characters per run. ⟨Storefront: E17.⟩
 
 ### 8.5 Decisions that caused errors
 
 | Decision | Seen in [M] | Consequence |
 |---|---|---|
-| Counting delimiters by hand after a reader error | 16 of 48 baseline runs | 13% of all baseline turns; 3 failed runs |
+| Counting delimiters by hand after a reader error | 16 of 48 baseline runs | 13% of all baseline turns (10% after unbalanced delimiters, 3% after other reader errors); 3 failed runs |
 | Trying blocking or unbounded code in the shell | `conv`: 13 commands over 30 seconds | 82% of the arm's tool time |
 | Cutting test output with `tail` before knowing what it says | 74% of baseline test runs | lost messages, repeated runs |
 | Building a concurrency protocol instead of using `delay` | 20 of 21 runs of that task | 8 of the 21 failed; the most expensive task per pass |
@@ -68,18 +68,18 @@ So five of the twenty are failures that deterministic tooling prevents or would 
 [M] Three combinations are visible in the traces:
 
 - **Edit and verify.** Done by `auto`: one turn instead of two, 1.6 turns per run saved in round trips.
-- **Several edits to one file.** 35% of the baseline's edit calls come in turns with several edits to the same file. A check after each of them judges states the model never meant; the first version of the tool did that and reported stale findings (Section 7.1). The check now runs once, after the last edit of the turn.
+- **Several edits to one file.** 38% of the baseline's edit calls (116 of 305) come in turns with several edits to the same file. A check after each of them judges states the model never meant; the first version of the tool did that and reported stale findings (Section 7.1). The check now runs once, after the last edit of the turn.
 - **Write and run in one shell command.** Seen once; a check after the command comes too late for it (7.1).
 
 ### 8.8 Feedback that caused corrections
 
-[M] Section 7.1 gives the table of what the model did after each kind of note. In short: after a lint note with an error the next turn is a change in 60% of the cases and a test run in 8%; after a change without a note it is 39% and 49%. After an automatic test report with failures the next turn is a change in 76%. No run with checks ended with clj-kondo errors in its code (2 of 48 baseline runs did). The notes that did *not* cause corrections are the warnings about unused bindings: 87 findings, and the final code of the runs with checks still carries a warning in 16 of 120 runs (9 of 48 in the baseline).
+[M] Section 7.1 gives the table of what the model did after each kind of note. In short: after a lint note with an error the next turn is a change in 60% of the cases and a test run in 8%; after a change without a note it is 39% and 49%. After an automatic test report with failures the next turn is a change in 76%. No run with checks ended with clj-kondo errors in its code (2 of 48 baseline runs did). Warnings are acted on as well: after a note with warnings only (35 turns; unused bindings are the commonest, 87 findings in all) the next turn changes the same file in 63% of the cases. At the end, one of the 120 runs with checks has more clj-kondo warnings in its code than the task started with (3 of 48 baseline runs); 17 of them have a warning at all (10 of 48), and in 15 it is the one that the starting code of one task carries.
 
 One kind of feedback made things worse before it was changed: a repair note that said only *that* closers had been re-inferred, not which. The model distrusted three correct repairs in a row and blamed the tool for its own later mistakes (journal, E04). Since the note shows each changed line as it now is, no such episode occurred.
 
 ### 8.9 Interventions that reduced reasoning
 
-[M] Thinking tokens per run: baseline 4,025; arms with checks 3,607 (−10%, not distinguishable from zero); the two arms with a REPL and without automatic test runs −19% and −22% (p ≈ 0.3). Nothing here reduces reasoning by an amount these experiments can confirm. The large reduction was already there before any tool: with tools at hand the model verifies instead of deliberating — 3 of 853 baseline responses think for more than 4,000 tokens, against 15 of 130 answers in the single-request probe that ran into the token limit (Section 4.1). ⟨E16: tooling at lower reasoning effort.⟩
+[M] Thinking tokens per run: baseline 4,025; arms with checks 3,607 (−10%, not distinguishable from zero); the two arms with a REPL and without automatic test runs lie 22% and 19% below the baseline runs of their own experiment (3,702), with intervals that include zero. Nothing here reduces reasoning by an amount these experiments can confirm. The large reduction was already there before any tool: with tools at hand the model verifies instead of deliberating — 3 of 853 baseline responses think for more than 4,000 tokens, against 15 of 130 answers in the single-request probe that ran into the token limit (Section 4.1). ⟨E16: tooling at lower reasoning effort.⟩
 
 ### 8.10 Recurring patterns of success
 
@@ -101,7 +101,7 @@ The brief asks whether recurring patterns should turn into workflows, composite 
 | Edit, then a turn that only runs the tests | a deterministic workflow in a harness extension: the test run rides on the edit | built and measured; no net saving on small tasks (7.1) |
 | A blocking experiment typed into the shell | a composite tool: evaluation with reload, deadline and stall report; for scripts, a watchdog | the tool is built and measured (7.1); the watchdog covers test runs only (roadmap) |
 | Test output piped through `tail`, message lost | a compact formatter that applies to every test run of the user | built (the guard); with a test tool on offer the piping falls to 17–33% of test runs |
-| A changed signature, callers missed | a diagnostics delta on the edit | built and measured: 76 such findings, corrected in the next turn in 60% of cases |
+| A changed signature, callers missed | a diagnostics delta on the edit | built and measured: 76 such findings; after a lint note with an error of any kind the next turn changes code in 60% of the cases |
 | A hand-built concurrency protocol where a `delay` would do | a line of context — a skill in the narrowest sense, attached to the moment it applies | [H], roadmap item 5 |
 | "Done" with green visible tests and a stated requirement unmet | a completion check against the task text | [H], roadmap item 6 |
 | Two or more turns of looking before the first change | a context policy: a generated map of the project | ⟨E17⟩ |

@@ -816,7 +816,7 @@ Also fixed: `analyze_all.sh` called `idiom_oneshot.clj` with a flag the script n
 
 *16:07 — the same for the follow-up experiments.* The paragraphs for E16 (7.3), E20 (7.3), E11 and E13 (7.6) now state their (reduced) designs and take their tables from generated files, each with a generated sentence on completeness; Appendix C gets a generated table of runs recorded against the design (`status_table.py`), Appendix A.6 the generated totals. Seconds are left out for the Pi arms: Pi's event stream has no generation time per request, so the harness's "compute seconds" would be tool time only. What remains to be written by hand in every case is the reading, and each such place is marked.
 
-## 16:14 — a leak between runs through the shared /tmp: found, measured, closed
+## 16:13 — a leak between runs through the shared /tmp: found, measured, closed
 
 **How it was found.** Checking a number the independent reader could not source (below), I searched the baseline traces for namespace errors and found `Could not locate kv/cache…` in a run of the lazy-streams task — a namespace of a *different* task. The run had tried to write `/tmp/dbg.clj`, got "Permission denied" because another worker's file of that name existed, and its next command ran the other run's script.
 
@@ -829,3 +829,22 @@ Also fixed: `analyze_all.sh` called `idiom_oneshot.clj` with a flag the script n
 **Closed, without touching harness, tools or arms:** (1) the stale entries of users without processes were removed (16:11; the four active workers were left alone); (2) `bench/scripts/tmp_private.sh` (started 16:12, ends 21:50) removes other users' access from whatever a sandbox user puts into `/tmp`, `/var/tmp` or `/dev/shm`, within about a second; tested with two unused sandbox users (owner reads, the other gets "Permission denied" for file and directory). From now on a name collision still costs the turn — "Permission denied" on the write — but the other run's file can no longer be run, read or copied. This applies to the last third of E17 and all of E18, equally to every arm. A per-run private temporary directory is the proper fix and goes to the benchmark's open items.
 
 Also seen in a trace (E17 `cmcp-repl`, sf-06): `ps aux` shows a sandbox user the harness's command line, with the experiment's name and the names of its arms. Nothing about tasks, tests or solutions is in any command line, and the key is not (it is read from a root-only file); process listings of other users should still be hidden in a proper sandbox (`hidepid`). Recorded as a limitation.
+
+## 16:20 — result of the independent number check (Sections 8, 7.5, agent-run part of 7.2, 4.3)
+
+A sub-agent on another model checked about 340 numeric claims against tables, raw runs and traces: 7.5 (105 claims) and 7.2 (42) without a discrepancy; Section 8: 6 mismatches and 2 claims without a source; 4.3: 2 mismatches and 1 without a source. I re-derived each one before changing the text; all eleven were right or partly right:
+
+| Where | The report said | The data say | Change |
+|---|---|---|---|
+| 8.3 | 13 turns of shell experiments "that each ran into a 15-second timeout" | 13 experiments under `timeout 15`; five hit it, eight returned in under 2 s | reworded |
+| 8.3 | 37 `recur` findings in 13 runs | 37 in 12 runs (all on the lazy-sequence task) | 12 |
+| 8.4 | largest prompt 12,800 on average "across all arms" | 12,071 over all 168 runs; 12,849 is the baseline | both given |
+| 8.8 | 35% of baseline edit calls share a turn with another edit to the same file | 116 of 305 = 38%; by arm 27–42% (7.4 said 22–40%) | corrected in both places |
+| 8.9 | "the notes that did not cause corrections are the warnings about unused bindings … 16 of 120 runs still carry a warning (9 of 48)" | wrong reading: after a warning-only note the next turn changes the same file in 63% of cases (35 turns); 17 of 120 runs end with a warning (10 of 48), 15 of them with the one the starting code of one task has; only 1 of 120 ends with more warnings than it started with (3 of 48) | rewritten to say the opposite of what it said |
+| 8.10 | thinking tokens of the two REPL arms −19% and −22% "(p ≈ 0.3)" next to the pooled baseline of 4,025 | −19%/−22% are against the 24 baseline runs of the same experiment (3,702); no permutation test exists for thinking tokens (the p was that of output tokens) | reworded, p removed |
+| 8.12 | 76 arity findings "corrected in the next turn in 60% of cases" | 60% is for lint notes with an error of any kind | reworded |
+| 4.3 row 9 | 3 namespace events, one "namespace not found" | 2; the third was a foreign script run from the shared /tmp (previous entry) | 2 |
+| 4.3 row 10, Summary | 111 turns (13.0%) "on unbalanced delimiters" | 88 turns (10.3%) after delimiter errors plus 23 after other reader errors (unclosed string, invalid token) = 111 on files that do not read | both given; the summary now says "making a file readable again — unbalanced delimiters in four cases of five" |
+| 4.3 row 13 | whole-file rewrites "of 150-line files" | 159 lines on average | corrected |
+
+The error in 8.9 is the one that mattered: an inference of mine ("warnings are ignored") that the table of what the model does after each note contradicts. Nothing in Sections 7.1, 11 or the proposal relied on it. Not yet checked by an independent reader: Sections 2, 4.1, 7.3, 7.4 (apart from their main tables, which I compared myself at 15:54), 7.9 and 9.
