@@ -1,0 +1,73 @@
+diff --git a/src/shop/pricing.clj b/src/shop/pricing.clj
+index 179317c..7bbce41 100644
+--- a/src/shop/pricing.clj
++++ b/src/shop/pricing.clj
+@@ -58,15 +58,18 @@
+ 
+ (defn- with-net-totals
+   "Spreads `discount` over `lines` in proportion to their line totals and adds
+-  the resulting :net-total to every line."
++  the resulting :net-total to every line. The shares add up to exactly
++  `discount` (via `money/allocate`), so the :net-totals add up to the goods
++  value minus the discount."
+   [lines discount]
+-  (let [goods (util/sum-by (comp :amount :line-total) lines)]
+-    (mapv (fn [{:keys [line-total] :as line}]
+-            (let [share (if (pos? goods)
+-                          (money/multiply discount (/ (:amount line-total) goods))
+-                          discount)]
+-              (assoc line :net-total (money/subtract line-total share))))
+-          lines)))
++  (let [ratios (mapv (comp :amount :line-total) lines)]
++    (if (not-any? pos? ratios)
++      (mapv #(assoc % :net-total (:line-total %)) lines)
++      (let [shares (money/allocate discount ratios)]
++        (mapv (fn [{:keys [line-total] :as line} share]
++                (assoc line :net-total (money/subtract line-total share)))
++              lines
++              shares)))))
+ 
+ (defn tax
+   "Tax due on `lines` in `region`. Every line is taxed on its :net-total (or
+diff --git a/test/shop/pricing_test.clj b/test/shop/pricing_test.clj
+index 198f68f..fedf61a 100644
+--- a/test/shop/pricing_test.clj
++++ b/test/shop/pricing_test.clj
+@@ -51,6 +51,37 @@
+                                     {:discount/type :discount/percentage :percent 60}]
+                                    :EUR lines)))))
+ 
++(deftest net-totals-add-up-test
++  (testing "line net totals always add up to subtotal minus discount"
++    (let [tshirts {:items {"TSHIRT-M" 3 "TSHIRT-L" 3}}
++          tshirt-discount [{:discount/type :discount/percentage :percent 10}]
++          quote (pricing/quote-cart shop-config shop-catalog tshirts
++                                    {:discounts tshirt-discount})]
++      (is (= (eur 11994) (:subtotal quote)))
++      (is (= (eur 1199) (:discount quote)))
++      ;; Both line shares are 599.5 cents; the leftover must land on exactly
++      ;; one line, so the net totals add up to 11994 - 1199 = 10795.
++      (is (= [(eur 5397) (eur 5398)] (mapv :net-total (:lines quote))))
++      (is (= 10795 (reduce + (map (comp :amount :net-total) (:lines quote)))))
++      (is (= (eur 2267) (:tax quote)))
++      (is (= (eur 13557) (:total quote)))
++      (is (= (eur 9203)
++             (:total (pricing/quote-cart shop-config shop-catalog
++                                         {:items {"TSHIRT-M" 2 "TSHIRT-L" 2}}
++                                         {:discounts tshirt-discount}))))
++      (doseq [discounts [tshirt-discount
++                         [{:discount/type :discount/fixed :amount 777}]
++                         [{:discount/type :discount/percentage :percent 33
++                           :category :apparel}
++                          {:discount/type :discount/percentage :percent 17}]]
++              qty [1 2 3 5 7 9]]
++        (let [q (pricing/quote-cart shop-config shop-catalog
++                                    {:items {"TSHIRT-M" qty "TSHIRT-L" qty}}
++                                    {:discounts discounts})
++              nets (reduce + (map (comp :amount :net-total) (:lines q)))]
++          (is (= (- (:amount (:subtotal q)) (:amount (:discount q))) nets)
++              (str "nets add up for qty " qty " and " discounts)))))))
++
+ (deftest tax-test
+   (testing "each line is taxed at the rate of its tax class"
+     (is (= (eur 1200) (pricing/tax shop-config :nl lines)))

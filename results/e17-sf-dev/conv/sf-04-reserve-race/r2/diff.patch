@@ -1,0 +1,143 @@
+diff --git a/src/shop/inventory.clj b/src/shop/inventory.clj
+index 8b7c2c0..b105c51 100644
+--- a/src/shop/inventory.clj
++++ b/src/shop/inventory.clj
+@@ -24,10 +24,17 @@
+   (available [_ sku]
+     (get @state sku 0))
+   (reserve! [_ sku qty]
+-    (if (sufficient? @state sku qty)
+-      (do (swap! state update sku (fnil - 0) qty)
+-          true)
+-      false))
++    ;; The availability check and the update must happen as one atomic
++    ;; step, otherwise two threads can both pass the check and drive the
++    ;; stock negative. Compare-and-set on the whole stock map: on a
++    ;; concurrent change, retry against the current value.
++    (loop [old @state]
++      (if-not (sufficient? old sku qty)
++        false
++        (let [new (update old sku (fnil - 0) qty)]
++          (if (compare-and-set! state old new)
++            true
++            (recur @state))))))
+   (release! [_ sku qty]
+     (get (swap! state update sku (fnil + 0) qty) sku))
+   (snapshot [_]
+@@ -53,10 +60,21 @@
+ (defn reserve-all!
+   "Reserves every entry of `items` (a map of sku -> quantity), or nothing at
+   all. Returns true on success. When a SKU is short, nothing is reserved and
+-  the result is false."
++  the result is false.
++
++  Works with any `StockStore`, without assuming atomicity across SKUs: each
++  `reserve!` is attempted in turn and its result honoured; when one fails,
++  everything taken so far is released again, so a failed attempt leaves the
++  store exactly as it was and success means every unit was really taken."
+   [store items]
+-  (if (empty? (shortages store items))
+-    (do (doseq [[sku qty] items]
+-          (reserve! store sku qty))
+-        true)
+-    false))
++  (let [[ok taken]
++        (loop [[[sku qty] & more] (seq items) taken []]
++          (if sku
++            (if (reserve! store sku qty)
++              (recur more (conj taken [sku qty]))
++              [false taken])
++            [true taken]))]
++    (when-not ok
++      (doseq [[sku qty] taken]
++        (release! store sku qty)))
++    ok))
+diff --git a/test/shop/inventory_test.clj b/test/shop/inventory_test.clj
+index ab09b73..8d3c9fa 100644
+--- a/test/shop/inventory_test.clj
++++ b/test/shop/inventory_test.clj
+@@ -41,3 +41,47 @@
+       (is (= {"A" 5 "B" 1 "C" 5} (inventory/snapshot store)))))
+   (testing "nothing to reserve"
+     (is (true? (inventory/reserve-all! (inventory/memory-store) {})))))
++
++(defn- race
++  "Runs `n` calls to `f`, all released at the same moment via a start latch.
++  Returns the vector of results (or [:error e] for a thrown exception)."
++  [n f]
++  (let [start (java.util.concurrent.CountDownLatch. 1)
++        futures (repeatedly n
++                            #(future
++                               (.await start)
++                               (try (f)
++                                    (catch Exception e [:error e]))))]
++    (.countDown start)
++    (mapv deref futures)))
++
++(deftest concurrent-reserve-never-oversells
++  (testing "16 threads reserving one unit of a SKU with 5 in stock"
++    (dotimes [_ 20]
++      (let [store (inventory/memory-store {"A" 5})
++            results (race 16 #(inventory/reserve! store "A" 1))]
++        (is (= 5 (count (filter true? results))))
++        (is (= 11 (count (filter false? results))))
++        (is (= {"A" 0} (inventory/snapshot store)))))))
++
++(deftest concurrent-reserve-all-is-all-or-nothing
++  (testing "16 threads reserving 3 of each of two SKUs with 10 in stock:
++            exactly 3 reservations can succeed and none may go negative"
++    (dotimes [_ 10]
++      (let [store (inventory/memory-store {"A" 10 "B" 10})
++            results (race 16 #(inventory/reserve-all! store {"A" 3 "B" 3}))]
++        (is (= 3 (count (filter true? results))))
++        (is (= {"A" 1 "B" 1} (inventory/snapshot store)))))))
++
++(deftest concurrent-reserve-all-keeps-the-books
++  (testing "after everything settles, stock equals opening stock minus the
++            successful reservations, with nothing lost or handed out twice"
++    (dotimes [_ 10]
++      (let [store (inventory/memory-store {"A" 20 "B" 20 "C" 20})
++            results (race 24 (fn []
++                               (inventory/reserve-all! store {"A" 1})))
++            successes (count (filter true? results))
++            stock (inventory/snapshot store)]
++        (is (= {"A" (- 20 successes) "B" 20 "C" 20} stock))
++        (is (>= successes 0))
++        (is (>= (get stock "A") 0))))))
+diff --git a/test/shop/orders_test.clj b/test/shop/orders_test.clj
+index 3372540..1cb72bf 100644
+--- a/test/shop/orders_test.clj
++++ b/test/shop/orders_test.clj
+@@ -177,3 +177,32 @@
+     (is (= ["ORD-A" "ORD-B"] (mapv :order/id (orders/all-orders system))))
+     (testing "what was stored before is gone"
+       (is (= :order/not-found (thrown-type (orders/fetch system "ORD-000001")))))))
++
++(deftest concurrent-place-order-does-not-oversell
++  (testing "24 orders compete for the last 3 keyboards: exactly 3 are
++            accepted, the rest are refused, and no unit is lost"
++    (let [keyboard-request {:cart {:items {"KEYBOARD" 1}}
++                            :customer {:name "Grace Hopper"
++                                       :email "grace@example.com"}}
++          store (inventory/memory-store {"KEYBOARD" 3
++                                         "TSHIRT-M" 40})
++          system (support/test-system {:store store})
++          start (java.util.concurrent.CountDownLatch. 1)
++          futures (repeatedly 24
++                              #(future
++                                 (.await start)
++                                 (try {:order (orders/place-order system keyboard-request)}
++                                      (catch clojure.lang.ExceptionInfo e
++                                        {:type (:type (ex-data e))}))))
++          results (do
++                    (.countDown start)
++                    (mapv deref futures))
++          accepted (count (filter :order results))
++          refused (count (filter #(= :inventory/insufficient-stock (:type %))
++                                 results))]
++      (is (= 3 accepted))
++      (is (= 21 refused))
++      (is (= 24 (count results)))
++      (testing "the last unit is not handed out twice and nothing went
++                negative: stock equals opening stock minus reservations"
++        (is (= {"KEYBOARD" 0 "TSHIRT-M" 40} (inventory/snapshot store)))))))

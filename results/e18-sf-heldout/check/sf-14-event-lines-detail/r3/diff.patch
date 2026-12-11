@@ -1,0 +1,202 @@
+diff --git a/src/shop/events.clj b/src/shop/events.clj
+index 0bcd335..a30880d 100644
+--- a/src/shop/events.clj
++++ b/src/shop/events.clj
+@@ -39,7 +39,9 @@
+   {:orders-placed 0
+    :open-orders #{}
+    :revenue 0
+-   :units-sold {}})
++   :units-sold {}
++   :category-sales {}
++   :discounts 0})
+ 
+ (defmulti project
+   "Folds `event` into the read model `state`. Dispatches on :event/type;
+@@ -50,8 +52,19 @@
+   [state _event]
+   state)
+ 
++(defn- category-sales
++  "Folds `sales` (category -> minor units) with the lines that carry a
++  category and a net total; older events without them add nothing."
++  [sales lines]
++  (reduce (fn [sales {:keys [category net-total]}]
++            (if (and category net-total)
++              (update sales category (fnil + 0) (:amount net-total))
++              sales))
++          sales
++          lines))
++
+ (defmethod project :order/placed
+-  [state {:order/keys [id lines]}]
++  [state {:order/keys [id lines summary]}]
+   (-> state
+       (update :orders-placed inc)
+       (update :open-orders conj id)
+@@ -60,7 +73,9 @@
+                 (reduce (fn [units {:keys [sku qty]}]
+                           (update units sku (fnil + 0) qty))
+                         units
+-                        lines)))))
++                        lines)))
++      (update :category-sales category-sales lines)
++      (update :discounts + (get-in summary [:discount :amount] 0))))
+ 
+ (defmethod project :order/paid
+   [state {:order/keys [total]}]
+diff --git a/src/shop/orders.clj b/src/shop/orders.clj
+index c16a9b9..ee5d5c1 100644
+--- a/src/shop/orders.clj
++++ b/src/shop/orders.clj
+@@ -21,6 +21,7 @@
+             [shop.events :as events]
+             [shop.inventory :as inventory]
+             [shop.macros :refer [when-let*]]
++            [shop.money :as money]
+             [shop.pricing :as pricing]
+             [shop.schema :as schema]
+             [shop.shipping :as shipping]
+@@ -117,6 +118,26 @@
+    :line-total line-total
+    :net-total net-total})
+ 
++(defn- placed-event-lines
++  "The `:order/lines` of the :order/placed event for the order `lines`:
++  :sku, :qty and :category, :net-total and :discount as on the line (line
++  total minus net total, so zero money without a discount)."
++  [{:keys [sku qty category line-total net-total]}]
++  {:sku sku
++   :qty qty
++   :category category
++   :net-total net-total
++   :discount (money/subtract line-total net-total)})
++
++(defn- placed-event-summary
++  "The `:order/summary` of the :order/placed event for an order with `lines`
++  and `totals`: total units, the distinct categories as a sorted vector and
++  the order discount."
++  [lines totals]
++  {:units (reduce + 0 (map :qty lines))
++   :categories (into [] (distinct (sort (keep :category lines))))
++   :discount (:discount totals)})
++
+ (defn place-order
+   "Places an order for `request`:
+ 
+@@ -156,8 +177,10 @@
+                                :event/at (:order/created-at order)
+                                :order/id (:order/id order)
+                                :order/total (get-in order [:order/totals :total])
+-                               :order/lines (mapv #(select-keys % [:sku :qty])
+-                                                  (:order/lines order))})
++                               :order/lines (mapv placed-event-lines
++                                                  (:order/lines order))
++                               :order/summary (placed-event-summary (:order/lines order)
++                                                                    (:order/totals order))})
+           order)
+         (throw (ex-info "Not enough stock to fulfil the order"
+                         {:type :inventory/insufficient-stock
+diff --git a/test/shop/events_test.clj b/test/shop/events_test.clj
+index 85f320d..6d7eb28 100644
+--- a/test/shop/events_test.clj
++++ b/test/shop/events_test.clj
+@@ -34,7 +34,9 @@
+   (is (= {:orders-placed 2
+           :open-orders #{"ORD-1"}
+           :revenue 5000
+-          :units-sold {"TEA-100" 3 "KETTLE" 1}}
++          :units-sold {"TEA-100" 3 "KETTLE" 1}
++          :category-sales {}
++          :discounts 0}
+          (events/replay history)))
+   (testing "replaying can continue from an earlier state"
+     (is (= (events/replay history)
+@@ -42,6 +44,38 @@
+   (testing "unknown events are ignored"
+     (is (= events/initial-state (events/replay [{:event/type :newsletter/sent}])))))
+ 
++(deftest replay-category-and-discount-test
++  (let [mixed (concat history
++                      [{:event/type :order/placed :order/id "ORD-3" :order/total (eur 4000)
++                        :order/lines [{:sku "TEA-100" :qty 2 :category :tea
++                                       :net-total (eur 3600) :discount (eur 400)}
++                                      {:sku "MUG" :qty 1 :category :kitchen
++                                       :net-total (eur 400) :discount (eur 0)}]
++                        :order/summary {:units 3
++                                        :categories [:kitchen :tea]
++                                        :discount (eur 400)}
++                        :event/seq 7}
++                       {:event/type :order/paid :order/id "ORD-3" :order/total (eur 4000)
++                        :event/seq 8}
++                       {:event/type :order/refunded :order/id "ORD-3" :order/total (eur 4000)
++                        :event/seq 9}])]
++    (testing "new events feed :category-sales and :discounts"
++      (is (= {:tea 3600 :kitchen 400} (:category-sales (events/replay mixed))))
++      (is (= 400 (:discounts (events/replay mixed)))))
++    (testing "later events leave the new keys alone"
++      (let [only-placed (remove #{:order/paid :order/refunded} mixed)]
++        (is (= (:category-sales (events/replay only-placed))
++               (:category-sales (events/replay mixed))))
++        (is (= (:discounts (events/replay only-placed))
++               (:discounts (events/replay mixed))))))
++    (testing "old events add nothing to the new keys"
++      (is (= {:orders-placed 2
++              :units-sold {"TEA-100" 3 "KETTLE" 1}
++              :category-sales {}
++              :discounts 0}
++             (select-keys (events/replay history)
++                          [:orders-placed :units-sold :category-sales :discounts]))))))
++
+ (deftest latest-per-order-test
+   (is (= {"ORD-1" :order/shipped "ORD-2" :order/refunded}
+          (update-vals (events/latest-per-order history) :event/type)))
+diff --git a/test/shop/orders_test.clj b/test/shop/orders_test.clj
+index 3372540..f3362d5 100644
+--- a/test/shop/orders_test.clj
++++ b/test/shop/orders_test.clj
+@@ -46,18 +46,41 @@
+                :event/at support/now
+                :order/id "ORD-000001"
+                :order/total (eur 9692)
+-               :order/lines [{:sku "BOOK-CLJ" :qty 1} {:sku "TSHIRT-M" :qty 2}]}]
++               :order/lines [{:sku "BOOK-CLJ" :qty 1
++                              :category :books
++                              :net-total (eur 3999)
++                              :discount (eur 0)}
++                             {:sku "TSHIRT-M" :qty 2
++                              :category :apparel
++                              :net-total (eur 3998)
++                              :discount (eur 0)}]
++               :order/summary {:units 3
++                               :categories [:apparel :books]
++                               :discount (eur 0)}}]
+              (events/events (:log system)))))))
+ 
+ (deftest place-order-options-test
+-  (let [order (orders/place-order (support/test-system)
++  (let [system (support/test-system)
++        order (orders/place-order system
+                                   (assoc request
+                                          :region :de
+                                          :discounts [{:discount/type :discount/percentage :percent 10}]))]
+     (is (= :de (:order/region order)))
+     (is (= (eur 800) (get-in order [:order/totals :discount])))
+     (is (= (eur 9028) (get-in order [:order/totals :total])))
+-    (is (= [(eur 3599) (eur 3598)] (mapv :net-total (:order/lines order))))))
++    (is (= [(eur 3599) (eur 3598)] (mapv :net-total (:order/lines order))))
++    (testing "the event carries the discounts"
++      (is (= [{:sku "BOOK-CLJ" :qty 1
++               :category :books
++               :net-total (eur 3599)
++               :discount (eur 400)}
++              {:sku "TSHIRT-M" :qty 2
++               :category :apparel
++               :net-total (eur 3598)
++               :discount (eur 400)}]
++             (:order/lines (first (events/events (:log system))))))
++      (is (= {:units 3 :categories [:apparel :books] :discount (eur 800)}
++             (:order/summary (first (events/events (:log system)))))))))
+ 
+ (deftest place-order-failures-test
+   (let [system (support/test-system)

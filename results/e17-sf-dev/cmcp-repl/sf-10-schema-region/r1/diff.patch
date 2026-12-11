@@ -1,0 +1,222 @@
+diff --git a/resources/config.edn b/resources/config.edn
+index f106f15..8dba4d4 100644
+--- a/resources/config.edn
++++ b/resources/config.edn
+@@ -1,6 +1,9 @@
+ {:currency :EUR
+  :default-region :nl
+ 
++ ;; The most units of a single product on one line of a cart or order.
++ :max-line-quantity 50
++
+  ;; The shop's own time zone; business days and daily reports follow it.
+  :time-zone "Europe/Amsterdam"
+ 
+diff --git a/src/shop/http.clj b/src/shop/http.clj
+index 5d54659..ed27cd4 100644
+--- a/src/shop/http.clj
++++ b/src/shop/http.clj
+@@ -141,13 +141,13 @@
+ 
+ (defmethod handle :cart/quote
+   [{:keys [config catalog]} {:keys [body]}]
+-  (let [{:keys [items region discounts]} (schema/coerce schema/QuoteBody body)]
++  (let [{:keys [items region discounts]} (schema/coerce (schema/quote-body config) body)]
+     (ok (pricing/quote-cart config catalog (items->cart items)
+                             {:region region :discounts discounts}))))
+ 
+ (defmethod handle :orders/place
+   [system {:keys [body]}]
+-  (let [{:keys [items] :as order-body} (schema/coerce schema/OrderBody body)
++  (let [{:keys [items] :as order-body} (schema/coerce (schema/order-body (:config system)) body)
+         order (orders/place-order system (-> order-body
+                                              (dissoc :items)
+                                              (assoc :cart (items->cart items))))]
+diff --git a/src/shop/orders.clj b/src/shop/orders.clj
+index c16a9b9..3a36449 100644
+--- a/src/shop/orders.clj
++++ b/src/shop/orders.clj
+@@ -134,7 +134,7 @@
+   reserved or stored when placing the order fails."
+   [{:keys [config catalog store orders log clock id-fn]} request]
+   (let [{:keys [cart customer region discounts]}
+-        (schema/assert-valid! schema/OrderRequest request)
++        (schema/assert-valid! (schema/order-request config) request)
+         region (or region (:default-region config))]
+     (when (cart/empty-cart? cart)
+       (throw (ex-info "Cannot place an order for an empty cart"
+diff --git a/src/shop/schema.clj b/src/shop/schema.clj
+index c28e7e0..bf8a033 100644
+--- a/src/shop/schema.clj
++++ b/src/shop/schema.clj
+@@ -19,9 +19,18 @@
+   "A stock keeping unit: the identifier of a product."
+   [:string {:min 1}])
+ 
+-(def Quantity
+-  "A number of units: at least one."
+-  [:int {:min 1}])
++(defn quantity
++  "A number of units: at least one and at most the :max-line-quantity of
++  `config`."
++  [config]
++  [:int {:min 1 :max (:max-line-quantity config)}])
++
++(defn- region
++  "A region the :tax-rates of `config` knows; strings are coerced to keywords
++  as usual and anything else is reported as \"unknown region\"."
++  [config]
++  (let [regions (set (keys (:tax-rates config)))]
++    [:and :keyword [:fn {:error/message "unknown region"} #(contains? regions %)]]))
+ 
+ (def Product
+   "A catalog entry."
+@@ -34,10 +43,11 @@
+    [:weight-g [:int {:min 0}]]
+    [:tax-class [:enum :standard :reduced :zero]]])
+ 
+-(def Cart
++(defn cart
+   "A cart; see shop.cart."
++  [config]
+   [:map
+-   [:items [:map-of Sku Quantity]]])
++   [:items [:map-of Sku (quantity config)]]])
+ 
+ (defn- keywordize-discount-type
+   [discount]
+@@ -71,33 +81,37 @@
+    [:name [:string {:min 1}]]
+    [:email [:re #"^[^@\s]+@[^@\s]+\.[^@\s]+$"]]])
+ 
+-(def OrderRequest
+-  "What `shop.orders/place-order` accepts."
++(defn order-request
++  "What `shop.orders/place-order` accepts, for `config`."
++  [config]
+   [:map
+-   [:cart Cart]
++   [:cart (cart config)]
+    [:customer Customer]
+-   [:region {:optional true} :keyword]
++   [:region {:optional true} (region config)]
+    [:discounts {:optional true} [:sequential Discount]]])
+ 
+-(def LineItem
++(defn line-item
+   "A SKU and its quantity, the way JSON clients send cart items."
++  [config]
+   [:map
+    [:sku Sku]
+-   [:qty Quantity]])
++   [:qty (quantity config)]])
+ 
+-(def QuoteBody
+-  "JSON body of POST /cart/quote."
++(defn quote-body
++  "JSON body of POST /cart/quote, for `config`."
++  [config]
+   [:map
+-   [:items [:vector LineItem]]
+-   [:region {:optional true} :keyword]
++   [:items [:vector (line-item config)]]
++   [:region {:optional true} (region config)]
+    [:discounts {:optional true} [:vector Discount]]])
+ 
+-(def OrderBody
+-  "JSON body of POST /orders."
++(defn order-body
++  "JSON body of POST /orders, for `config`."
++  [config]
+   [:map
+-   [:items [:vector {:min 1} LineItem]]
++   [:items [:vector {:min 1} (line-item config)]]
+    [:customer Customer]
+-   [:region {:optional true} :keyword]
++   [:region {:optional true} (region config)]
+    [:discounts {:optional true} [:vector Discount]]])
+ 
+ (def OrderEventBody
+diff --git a/test/shop/schema_test.clj b/test/shop/schema_test.clj
+index 6e6d674..77d8034 100644
+--- a/test/shop/schema_test.clj
++++ b/test/shop/schema_test.clj
+@@ -1,9 +1,13 @@
+ (ns shop.schema-test
+   (:require [clojure.test :refer [deftest is testing]]
+             [shop.catalog :as catalog]
++            [shop.config :as config]
+             [shop.schema :as schema]
+             [shop.test-support :refer [thrown-type]]))
+ 
++(def config
++  (config/load-config))
++
+ (def request
+   {:cart {:items {"TEA-100" 2}}
+    :customer {:name "Ada Lovelace" :email "ada@example.com"}})
+@@ -33,29 +37,40 @@
+            (schema/validate schema/Discount {:discount/type :discount/mystery})))))
+ 
+ (deftest order-request-test
+-  (is (nil? (schema/validate schema/OrderRequest request)))
+-  (is (nil? (schema/validate schema/OrderRequest
++  (is (nil? (schema/validate (schema/order-request config) request)))
++  (is (nil? (schema/validate (schema/order-request config)
+                              (assoc request
+                                     :region :de
+                                     :discounts [{:discount/type :discount/fixed :amount 500}]))))
+   (testing "the customer needs a name and a plausible e-mail address"
+-    (is (some? (schema/validate schema/OrderRequest (assoc-in request [:customer :email] "ada.example.com"))))
++    (is (some? (schema/validate (schema/order-request config) (assoc-in request [:customer :email] "ada.example.com"))))
+     (is (= {:customer ["missing required key"]}
+-           (schema/validate schema/OrderRequest (dissoc request :customer)))))
++           (schema/validate (schema/order-request config) (dissoc request :customer)))))
+   (testing "errors point at the offending position"
+     (is (= {:cart {:items {"TEA-100" ["should be at least 1"]}}}
+-           (schema/validate schema/OrderRequest (assoc-in request [:cart :items "TEA-100"] 0))))))
++           (schema/validate (schema/order-request config) (assoc-in request [:cart :items "TEA-100"] 0)))))
++  (testing "the region must be one the config knows"
++    (is (= {:region ["unknown region"]}
++           (schema/validate (schema/order-request config) (assoc request :region :mars)))))
++  (testing "a line holds at most :max-line-quantity units"
++    (is (= {:cart {:items {"TEA-100" ["should be at most 50"]}}}
++           (schema/validate (schema/order-request config) (assoc-in request [:cart :items "TEA-100"] 51))))
++    (is (nil? (schema/validate (schema/order-request config) (assoc-in request [:cart :items "TEA-100"] 50))))
++    (testing "the limit follows the configuration"
++      (is (= {:cart {:items {"TEA-100" ["should be at most 10"]}}}
++             (schema/validate (schema/order-request (assoc config :max-line-quantity 10))
++                              (assoc-in request [:cart :items "TEA-100"] 11))))))))
+ 
+ (deftest assert-valid-test
+-  (is (= request (schema/assert-valid! schema/OrderRequest request)))
+-  (is (= :schema/invalid (thrown-type (schema/assert-valid! schema/OrderRequest {})))))
++  (is (= request (schema/assert-valid! (schema/order-request config) request)))
++  (is (= :schema/invalid (thrown-type (schema/assert-valid! (schema/order-request config) {})))))
+ 
+ (deftest coerce-test
+   (testing "strings become keywords where the schema wants keywords"
+     (is (= {:items [{:sku "TEA-100" :qty 2}]
+             :region :de
+             :discounts [{:discount/type :discount/percentage :percent 10 :category :books}]}
+-           (schema/coerce schema/QuoteBody
++           (schema/coerce (schema/quote-body config)
+                           {:items [{:sku "TEA-100" :qty 2}]
+                            :region "de"
+                            :discounts [{:discount/type "discount/percentage"
+@@ -65,4 +80,14 @@
+            (schema/coerce schema/OrderEventBody {:type "pay" :reference "PSP-1"}))))
+   (testing "what cannot be coerced is rejected"
+     (is (= :schema/invalid (thrown-type (schema/coerce schema/OrderEventBody {:type "teleport"}))))
+-    (is (= :schema/invalid (thrown-type (schema/coerce schema/QuoteBody {:items [{:sku "TEA-100" :qty "2"}]}))))))
++    (is (= :schema/invalid (thrown-type (schema/coerce (schema/quote-body config) {:items [{:sku "TEA-100" :qty "2"}]}))))
++    (is (= :schema/invalid (thrown-type (schema/coerce (schema/quote-body config) {:items [] :region "mars"}))))
++    (is (= :schema/invalid (thrown-type (schema/coerce (schema/quote-body config) {:items [{:sku "TEA-100" :qty 51}]}))))
++    (is (= {:errors {:region ["unknown region"]
++                     :items [nil nil {:qty ["should be at most 50"]}]}}
++           (:ex-data (try (schema/coerce (schema/quote-body config)
++                                         {:items [{:sku "TEA-100" :qty 2}
++                                                  {:sku "SOCKS-3PK" :qty 3}
++                                                  {:sku "CHOC-BAR" :qty 51}]
++                                :region "mars"})
++                          (catch Exception e e)))))))

@@ -1,0 +1,97 @@
+diff --git a/src/shop/money.clj b/src/shop/money.clj
+index 5db970a..a1acefd 100644
+--- a/src/shop/money.clj
++++ b/src/shop/money.clj
+@@ -67,6 +67,16 @@
+   [m percent]
+   (multiply m (/ (rationalize percent) 100)))
+ 
++(defn- unsigned-shares
++  "Splits unsigned `amount` over `ratios` proportionally to their sum `total`:
++  one entry per ratio, `[i whole remainder]`, tagged with its position `i`."
++  [amount total ratios]
++  (keep-indexed
++   (fn [i r]
++     (let [share (* amount r)]
++       [i (quot share total) (rem share total)]))
++   ratios))
++
+ (defn allocate
+   "Splits `m` into one part per ratio, proportional to `ratios` (non-negative
+   integers), without losing a minor unit: every part is first rounded towards
+@@ -75,58 +85,24 @@
+ 
+     (allocate (money 100 :EUR) [1 1 1]) ;=> amounts 34, 33 and 33"
+   [m ratios]
+-  (let [rs (vec ratios)
+-        n (count rs)
+-        total (atom 0)
+-        i (atom 0)]
+-    (while (< @i n)
+-      (reset! total (+ @total (nth rs @i)))
+-      (swap! i inc))
+-    (if (not (pos? @total))
++  (let [total (reduce + 0 ratios)
++        amount (:amount m)
++        magnitude (abs amount)]
++    (when-not (pos? total)
+       (throw (ex-info "Ratios must add up to a positive number"
+-                      {:type :money/invalid-ratios :ratios ratios}))
+-      (let [negative (if (< (:amount m) 0) true false)
+-            amount (if negative (- 0 (:amount m)) (:amount m))
+-            parts (atom [])
+-            rests (atom [])
+-            given (atom 0)]
+-        ;; first pass: the whole units of every part, and what is left of it
+-        (reset! i 0)
+-        (while (< @i n)
+-          (let [share (* amount (nth rs @i))]
+-            (swap! parts conj (quot share @total))
+-            (swap! rests conj (rem share @total))
+-            (reset! given (+ @given (quot share @total))))
+-          (swap! i inc))
+-        ;; second pass: hand out the remaining units one at a time
+-        (loop [left (- amount @given)]
+-          (if (> left 0)
+-            (let [best (atom -1)]
+-              (loop [j 0]
+-                (if (< j n)
+-                  (do
+-                    (if (not (nil? (nth @rests j)))
+-                      (if (= @best -1)
+-                        (reset! best j)
+-                        (if (> (nth @rests j) (nth @rests @best))
+-                          (reset! best j)
+-                          nil))
+-                      nil)
+-                    (recur (+ j 1)))
+-                  nil))
+-              (swap! parts assoc @best (+ (nth @parts @best) 1))
+-              (swap! rests assoc @best nil)
+-              (recur (- left 1)))
+-            nil))
+-        ;; third pass: build the result and put the sign back
+-        (let [result (atom [])]
+-          (reset! i 0)
+-          (while (< @i n)
+-            (if negative
+-              (swap! result conj {:amount (- 0 (nth @parts @i)) :currency (:currency m)})
+-              (swap! result conj {:amount (nth @parts @i) :currency (:currency m)}))
+-            (swap! i inc))
+-          @result)))))
++                      {:type :money/invalid-ratios :ratios ratios})))
++    (let [shares (unsigned-shares magnitude total ratios)
++          leftover (- magnitude (reduce + 0 (map second shares)))
++          winners (->> shares
++                       (sort-by (fn [[_ _ remainder]] (- remainder))) ; stable: ties keep position
++                       (take leftover)
++                       (map first)
++                       set)]
++      (mapv (fn [[i part _]]
++              (money (* (if (neg? amount) -1 1)
++                        (if (contains? winners i) (inc part) part))
++                     (:currency m)))
++            shares))))
+ 
+ (def ^:private amount-pattern
+   #"(-)?(\d+)(?:\.(\d{1,2}))?\s+([A-Z]{3})")

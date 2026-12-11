@@ -1,0 +1,114 @@
+diff --git a/src/shop/report.clj b/src/shop/report.clj
+index 47ffa91..39e6a75 100644
+--- a/src/shop/report.clj
++++ b/src/shop/report.clj
+@@ -62,34 +62,30 @@
+   ["order-id" "status" "created-at" "customer" "units" "subtotal" "discount"
+    "tax" "shipping" "total"])
+ 
+-(def ^:private ^:dynamic *separator*
+-  "The field separator of the export that is being generated."
+-  ",")
+-
+ (defn- csv-field
+-  [value]
++  [sep value]
+   (let [s (str value)]
+-    (if (or (str/includes? s *separator*) (re-find #"[\"\r\n]" s))
++    (if (or (str/includes? s sep) (re-find #"[\"\r\n]" s))
+       (str \" (str/replace s "\"" "\"\"") \")
+       s)))
+ 
+ (defn- csv-row
+-  [fields]
+-  (str/join *separator* (map csv-field fields)))
++  [sep fields]
++  (str/join sep (map #(csv-field sep %) fields)))
+ 
+ (defn- order-row
+-  [{:order/keys [id status created-at customer lines totals]}]
++  [sep {:order/keys [id status created-at customer lines totals]}]
+   (let [{:keys [subtotal discount tax shipping total]} totals]
+-    (csv-row [id
+-              (name status)
+-              created-at
+-              (:email customer)
+-              (sum-by :qty lines)
+-              (money/format-money subtotal)
+-              (money/format-money discount)
+-              (money/format-money tax)
+-              (money/format-money shipping)
+-              (money/format-money total)])))
++    (csv-row sep [id
++                  (name status)
++                  created-at
++                  (:email customer)
++                  (sum-by :qty lines)
++                  (money/format-money subtotal)
++                  (money/format-money discount)
++                  (money/format-money tax)
++                  (money/format-money shipping)
++                  (money/format-money total)])))
+ 
+ (defn csv-lines
+   "A lazy seq of CSV lines for `orders`: the header followed by one line per
+@@ -99,11 +95,8 @@
+   ([orders]
+    (csv-lines orders {}))
+   ([orders {:keys [separator] :or {separator ","}}]
+-   (binding [*separator* separator]
+-     (reduce (fn [lines order]
+-               (concat lines [(order-row order)]))
+-             [(csv-row csv-header)]
+-             orders))))
++   (concat [(csv-row separator csv-header)]
++           (map #(order-row separator %) orders))))
+ 
+ (defn write-csv!
+   "Writes the CSV export of `orders` to the file at `path`. Returns the number
+diff --git a/test/shop/report_test.clj b/test/shop/report_test.clj
+index 9cfcd10..ef58db4 100644
+--- a/test/shop/report_test.clj
++++ b/test/shop/report_test.clj
+@@ -97,3 +97,41 @@
+         (is (str/starts-with? (slurp file) "order-id\tstatus\tcreated-at\t")))
+       (finally
+         (.delete file)))))
++
++(deftest csv-large-archive-test
++  (testing "an archive of any size does not overflow the stack"
++    (let [many (mapv (fn [i]
++                       (order (str "ORD-" i) :paid "2026-03-02T10:00:00Z"
++                               [(book 1 3999)] [3999 0 360 495 4854]))
++                     (range 50000))]
++      (is (= 50001 (count (report/csv-lines many {:separator ";"}))))
++      (let [file (File/createTempFile "orders-big" ".csv")]
++        (try
++          (is (= 50001 (report/write-csv! file many {:separator ";"})))
++          (finally
++            (.delete file)))))))
++
++(deftest csv-laziness-test
++  (testing "an order is only looked at when its line is consumed"
++    (let [seen (volatile! 0)
++          watched (map (fn [o] (vswap! seen inc) o)
++                       (map (fn [i]
++                              (order (str "ORD-" i) :paid "2026-03-02T10:00:00Z"
++                                      [(book 1 3999)] [3999 0 360 495 4854]))
++                            (range 1000)))]
++      (dorun (take 4 (report/csv-lines watched)))
++      ;; a chunk of read-ahead (32) is fine; walking the whole input is not
++      (is (<= 3 @seen 33)))))
++
++(deftest csv-separator-independent-of-consumption-test
++  (testing "lines keep their separator no matter when or where they are consumed"
++    (let [a (report/csv-lines orders {:separator ";"})
++          b (report/csv-lines orders {:separator "\t"})
++          ;; consume interleaved and out of order, on this and another thread
++          la (nth a 2)
++          lb @(future (nth b 2))]
++      (is (str/includes? la ";"))
++      (is (not (str/includes? la "\t")))
++      (is (str/includes? lb "\t"))
++      (is (not (str/includes? lb ";")))
++      (is (= la (nth a 2))))))

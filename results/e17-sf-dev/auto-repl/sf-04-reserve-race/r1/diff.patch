@@ -1,0 +1,87 @@
+diff --git a/src/shop/inventory.clj b/src/shop/inventory.clj
+index 8b7c2c0..0f9de30 100644
+--- a/src/shop/inventory.clj
++++ b/src/shop/inventory.clj
+@@ -24,10 +24,16 @@
+   (available [_ sku]
+     (get @state sku 0))
+   (reserve! [_ sku qty]
+-    (if (sufficient? @state sku qty)
+-      (do (swap! state update sku (fnil - 0) qty)
+-          true)
+-      false))
++    ;; Compare-and-sets the decremented stock: checking and taking must be a
++    ;; single atomic step, otherwise two threads can both pass the check and
++    ;; oversell (and drive the stock below zero).
++    (loop []
++      (let [stock @state]
++        (if-not (sufficient? stock sku qty)
++          false
++          (if (compare-and-set! state stock (update stock sku (fnil - 0) qty))
++            true
++            (recur))))))
+   (release! [_ sku qty]
+     (get (swap! state update sku (fnil + 0) qty) sku))
+   (snapshot [_]
+@@ -52,11 +58,19 @@
+ 
+ (defn reserve-all!
+   "Reserves every entry of `items` (a map of sku -> quantity), or nothing at
+-  all. Returns true on success. When a SKU is short, nothing is reserved and
+-  the result is false."
++  all. Returns true on success. The StockStore protocol has no atomic
++  multi-SKU operation, so every entry is reserved in turn; when a SKU turns
++  out to be short (checked at reservation time, under the store's own
++  locking), everything already reserved for this call is released again, so
++  a failed attempt leaves the stock exactly as it was and the result is
++  false."
+   [store items]
+-  (if (empty? (shortages store items))
+-    (do (doseq [[sku qty] items]
+-          (reserve! store sku qty))
+-        true)
+-    false))
++  (loop [taken []
++         pending (seq items)]
++    (if-let [[sku qty] (first pending)]
++      (if (reserve! store sku qty)
++        (recur (conj taken [sku qty]) (next pending))
++        (do (doseq [[s q] taken]
++              (release! store s q))
++            false))
++      true)))
+diff --git a/test/shop/inventory_test.clj b/test/shop/inventory_test.clj
+index ab09b73..c4f8d5f 100644
+--- a/test/shop/inventory_test.clj
++++ b/test/shop/inventory_test.clj
+@@ -41,3 +41,30 @@
+       (is (= {"A" 5 "B" 1 "C" 5} (inventory/snapshot store)))))
+   (testing "nothing to reserve"
+     (is (true? (inventory/reserve-all! (inventory/memory-store) {})))))
++
++(defn- concurrent
++  "Runs `f` on `n` threads and returns their results in a vector."
++  [n f]
++  (let [results (atom [])
++        task (fn [] (swap! results conj (f)))
++        threads (repeatedly n #(Thread. task))]
++    (doseq [t threads] (.start t))
++    (doseq [t threads] (.join t))
++    @results))
++
++(deftest reserve-concurrent-test
++  (testing "competing single-unit reservations never oversell"
++    (doseq [_ (range 20)]
++      (let [store (inventory/memory-store {"A" 5})
++            results (concurrent 16 #(inventory/reserve! store "A" 1))]
++        (is (= 5 (count (filter true? results))))
++        (is (= 11 (count (filter false? results))))
++        (is (= {"A" 0} (inventory/snapshot store))))))
++  (testing "reserve-all! is all-or-nothing under contention"
++    (doseq [_ (range 20)]
++      (let [store (inventory/memory-store {"A" 4 "B" 4})
++            results (concurrent 20 #(inventory/reserve-all! store {"A" 3 "B" 2}))]
++        ;; Only one of the 20 orders fits; the others roll back completely.
++        (is (= [true] (filter true? results)))
++        (is (= 19 (count (filter false? results))))
++        (is (= {"A" 1 "B" 2} (inventory/snapshot store)))))))

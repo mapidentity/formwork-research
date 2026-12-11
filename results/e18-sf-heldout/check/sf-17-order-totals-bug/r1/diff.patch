@@ -1,0 +1,55 @@
+diff --git a/src/shop/pricing.clj b/src/shop/pricing.clj
+index 179317c..a01de2d 100644
+--- a/src/shop/pricing.clj
++++ b/src/shop/pricing.clj
+@@ -58,15 +58,19 @@
+ 
+ (defn- with-net-totals
+   "Spreads `discount` over `lines` in proportion to their line totals and adds
+-  the resulting :net-total to every line."
++  the resulting :net-total to every line. The shares are split with
++  `money/allocate`, so the net totals always add up exactly to the subtotal
++  minus the discount, without losing a minor unit to per-line rounding."
+   [lines discount]
+   (let [goods (util/sum-by (comp :amount :line-total) lines)]
+-    (mapv (fn [{:keys [line-total] :as line}]
+-            (let [share (if (pos? goods)
+-                          (money/multiply discount (/ (:amount line-total) goods))
+-                          discount)]
+-              (assoc line :net-total (money/subtract line-total share))))
+-          lines)))
++    (if (pos? goods)
++      (let [shares (money/allocate discount (mapv #(-> % :line-total :amount) lines))]
++        (mapv (fn [line share]
++                (assoc line :net-total (money/subtract (:line-total line) share)))
++              lines
++              shares))
++      (mapv #(assoc % :net-total (money/subtract (:line-total %) discount))
++            lines))))
+ 
+ (defn tax
+   "Tax due on `lines` in `region`. Every line is taxed on its :net-total (or
+diff --git a/test/shop/pricing_test.clj b/test/shop/pricing_test.clj
+index 198f68f..083aaee 100644
+--- a/test/shop/pricing_test.clj
++++ b/test/shop/pricing_test.clj
+@@ -84,6 +84,19 @@
+       (is (= (eur 1040) (:tax quoted)))
+       (is (= (eur 895) (:shipping quoted)))
+       (is (= (eur 9932) (:total quoted)))))
++  (testing "the net totals add up exactly to subtotal minus discount,
++            whatever the proportional shares round to"
++    ;; Three each of two 59.97 lines: the 11.99 discount cannot be split into
++    ;; two equal halves, and per-line rounding must not lose the odd cent.
++    (let [quoted (pricing/quote-cart shop-config shop-catalog
++                                     {:items {"TSHIRT-M" 3 "TSHIRT-L" 3}}
++                                     {:discounts [{:discount/type :discount/percentage
++                                                   :percent 10}]})]
++      (is (= (eur 11994) (:subtotal quoted)))
++      (is (= (eur 1199) (:discount quoted)))
++      (is (= 10795 (reduce + (map #(-> % :net-total :amount) (:lines quoted)))))
++      (is (= (eur 2267) (:tax quoted)))
++      (is (= (eur 13557) (:total quoted)))))
+   (testing "large orders ship for free"
+     (is (= (eur 0) (:shipping (pricing/quote-cart shop-config shop-catalog {:items {"KEYBOARD" 2}})))))
+   (testing "an empty cart costs nothing"

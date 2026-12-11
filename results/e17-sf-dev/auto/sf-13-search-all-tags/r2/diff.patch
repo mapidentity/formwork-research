@@ -1,0 +1,195 @@
+diff --git a/src/shop/catalog.clj b/src/shop/catalog.clj
+index 1022169..419285f 100644
+--- a/src/shop/catalog.clj
++++ b/src/shop/catalog.clj
+@@ -46,25 +46,61 @@
+     (or (str/includes? (str/lower-case name) needle)
+         (str/includes? (str/lower-case sku) needle))))
+ 
++(defn- valid-tags-mode?
++  "The `:tags-mode` value, or nil when it is absent. Anything other than
++  :any or :all throws ex-info of :type :catalog/invalid-criteria."
++  [tags-mode]
++  (when (some? tags-mode)
++    (when-not (#{:any :all} tags-mode)
++      (throw (ex-info (str "Invalid :tags-mode " (pr-str tags-mode))
++                      {:type :catalog/invalid-criteria
++                       :criterion :tags-mode
++                       :value tags-mode}))))
++  tags-mode)
++
++(defn- tag-set
++  "A tags criterion as a set, or nil when it is absent, nil or empty. Any
++  collection or seq of keywords will do."
++  [tags]
++  (when (seq tags)
++    (set tags)))
++
+ (defn search
+   "Products that satisfy every given criterion, sorted by name:
+ 
+-    :text       case-insensitive substring of the product name or SKU
+-    :category   category keyword
+-    :tags       set of tags, of which the product must carry at least one
+-    :max-price  highest acceptable price in minor units (inclusive)
++    :text         case-insensitive substring of the product name or SKU
++    :category     category keyword
++    :tags         collection of tags (any collection or seq of keywords);
++                  the product must carry at least one of them, or every one
++                  of them with :tags-mode :all
++    :tags-mode    :any (the default) or :all, how :tags are combined;
++                  anything else throws ex-info of
++                  :type :catalog/invalid-criteria, even without :tags
++    :exclude-tags collection of tags; products carrying at least one of
++                  them are dropped
++    :max-price    highest acceptable price in minor units (inclusive)
+ 
+-  Criteria that are absent (or nil) do not restrict the result."
+-  [catalog {:keys [text category tags max-price]}]
+-  (let [xform (cond-> (map identity)
++  Criteria that are absent (or nil, or an empty collection) do not restrict
++  the result."
++  [catalog {:keys [text category tags tags-mode exclude-tags max-price]}]
++  (let [tags-mode (valid-tags-mode? tags-mode)
++        tags (tag-set tags)
++        exclude-tags (tag-set exclude-tags)
++        xform (cond-> (map identity)
+                 (not (str/blank? text))
+                 (comp (filter #(matches-text? text %)))
+ 
+                 category
+                 (comp (filter #(= category (:category %))))
+ 
+-                (seq tags)
+-                (comp (filter #(some tags (:tags %))))
++                tags
++                (comp (filter #(let [product-tags (set (:tags %))]
++                                 (if (= :all tags-mode)
++                                   (every? product-tags tags)
++                                   (some product-tags tags)))))
++
++                exclude-tags
++                (comp (filter #(not (some exclude-tags (:tags %)))))
+ 
+                 max-price
+                 (comp (filter #(<= (get-in % [:price :amount]) max-price))))]
+diff --git a/src/shop/http.clj b/src/shop/http.clj
+index 5d54659..10c897b 100644
+--- a/src/shop/http.clj
++++ b/src/shop/http.clj
+@@ -98,14 +98,35 @@
+         (throw (ex-info (str param " must be a whole number")
+                         {:type :http/bad-request :param param :value value})))))
+ 
++(defn- csv-tags
++  "Comma-separated parameter as a vector of keywords, entries trimmed and
++  blank ones dropped; nil when nothing is left."
++  [value]
++  (when-let [tags (when value
++                    (->> (str/split value #",")
++                       (map str/trim)
++                       (remove str/blank?)
++                       (map keyword)
++                       (vec)
++                       seq))]
++    tags))
++
+ (defn- search-criteria
+-  "Translates the query parameters of GET /products into search criteria."
+-  [{:strs [q category tags] :as query-params}]
+-  (let [max-price (long-param query-params "max-price")]
++  "Translates the query parameters of GET /products into search criteria.
++  The comma-separated parameters `tags` and `exclude-tags` have their
++  entries trimmed and blank entries ignored; `tags-mode` (any or all) is
++  passed on to `shop.catalog/search`, which answers an invalid mode with
++  :type :catalog/invalid-criteria."
++  [{:strs [q category tags tags-mode exclude-tags] :as query-params}]
++  (let [max-price (long-param query-params "max-price")
++        tags (csv-tags tags)
++        exclude-tags (csv-tags exclude-tags)]
+     (cond-> {}
+       q (assoc :text q)
+       category (assoc :category (keyword category))
+-      tags (assoc :tags (into #{} (map keyword) (str/split tags #",")))
++      tags (assoc :tags tags)
++      tags-mode (assoc :tags-mode (keyword tags-mode))
++      exclude-tags (assoc :exclude-tags exclude-tags)
+       max-price (assoc :max-price max-price))))
+ 
+ (defn- items->cart
+@@ -210,6 +231,7 @@
+    :http/malformed-json 400
+    :http/not-found 404
+    :catalog/not-found 404
++   :catalog/invalid-criteria 400
+    :order/not-found 404
+    :inventory/insufficient-stock 409
+    :order/invalid-transition 409
+diff --git a/test/shop/catalog_test.clj b/test/shop/catalog_test.clj
+index bf61bcf..cb57372 100644
+--- a/test/shop/catalog_test.clj
++++ b/test/shop/catalog_test.clj
+@@ -42,6 +42,37 @@
+   (testing "tags: any of the given tags is enough"
+     (is (= ["HOODIE-M" "MUG-STONE" "SOCKS-3PK"]
+            (skus (catalog/search shop-catalog {:tags #{:winter :ceramic}})))))
++  (testing "tags-mode :all: every given tag is required"
++    (is (= ["TSHIRT-L" "TSHIRT-M"]
++           (skus (catalog/search shop-catalog {:tags #{:cotton :organic}
++                                               :tags-mode :all}))))
++    (is (= ["TSHIRT-L" "TSHIRT-M"]
++           (skus (catalog/search shop-catalog {:tags [:cotton :organic]
++                                               :tags-mode :all}))))
++    (is (= (skus (catalog/search shop-catalog {:tags-mode :all}))
++           (skus (catalog/search shop-catalog {})))
++        "an empty :tags restricts nothing even in :all mode"))
++  (testing "tags may be any collection, not only a set"
++    (is (= ["HOODIE-M" "MUG-STONE" "SOCKS-3PK"]
++           (skus (catalog/search shop-catalog {:tags [:winter :ceramic]}))))
++    (is (= ["TSHIRT-L" "TSHIRT-M"]
++           (skus (catalog/search shop-catalog {:tags [:cotton :organic :cotton]
++                                               :tags-mode :all
++                                               :exclude-tags [:kitchen]})))))
++  (testing "exclude-tags drops products carrying at least one of them"
++    (is (= ["HOODIE-M" "MUG-STONE"]
++           (skus (catalog/search shop-catalog {:tags [:winter :ceramic]
++                                               :exclude-tags #{:wool}}))))
++    (is (= (skus (catalog/search shop-catalog {:exclude-tags #{}}))
++           (skus (catalog/search shop-catalog {})))
++        "an empty :exclude-tags restricts nothing"))
++  (testing "an invalid :tags-mode throws :catalog/invalid-criteria"
++    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid :tags-mode"
++                          (catalog/search shop-catalog {:tags-mode :sometimes})))
++    (is (= :catalog/invalid-criteria
++         (:type (try (catalog/search shop-catalog {:tags-mode "all"})
++                     (catch clojure.lang.ExceptionInfo e (ex-data e)))))
++        "strings are not accepted, even without :tags"))
+   (testing "max-price is inclusive"
+     (is (= ["CHOC-BAR" "TEA-100"] (skus (catalog/search shop-catalog {:max-price 895})))))
+   (testing "criteria are combined"
+diff --git a/test/shop/http_test.clj b/test/shop/http_test.clj
+index 9ff725e..80559a9 100644
+--- a/test/shop/http_test.clj
++++ b/test/shop/http_test.clj
+@@ -63,6 +63,21 @@
+                                 [:body :products]))))
+       (is (= ["MUG-STONE"]
+              (mapv :sku (get-in (GET app "/products" {"q" "mug"}) [:body :products])))))
++    (testing "tag filtering"
++      (is (= ["TSHIRT-L" "TSHIRT-M"]
++             (mapv :sku (get-in (GET app "/products" {"tags" "cotton, organic"
++                                                      "tags-mode" "all"})
++                                [:body :products]))))
++      (is (= ["HOODIE-M" "MUG-STONE"]
++             (mapv :sku (get-in (GET app "/products" {"tags" " winter,,ceramic , "
++                                                      "exclude-tags" " wool "})
++                                [:body :products]))))
++      (testing "a tags-mode that is not any or all"
++        (is (= [400 "catalog/invalid-criteria"]
++               (status-and-type (GET app "/products" {"tags-mode" "none" "tags" "wool"})))))
++      (testing "empty tag parameters restrict nothing"
++        (is (= 16 (count (get-in (GET app "/products" {"tags" "" "exclude-tags" ", ,"})
++                                 [:body :products]))))))
+     (testing "a max-price that is not a number"
+       (is (= [400 "http/bad-request"] (status-and-type (GET app "/products" {"max-price" "cheap"})))))
+     (testing "a single product"

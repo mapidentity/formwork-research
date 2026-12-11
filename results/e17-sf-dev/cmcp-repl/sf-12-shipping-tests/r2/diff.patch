@@ -1,0 +1,190 @@
+diff --git a/test/shop/shipping_test.clj b/test/shop/shipping_test.clj
+index f8acb2f..45e853a 100644
+--- a/test/shop/shipping_test.clj
++++ b/test/shop/shipping_test.clj
+@@ -1,8 +1,180 @@
+ (ns shop.shipping-test
+-  (:require [clojure.test :refer [deftest is]]
+-            [shop.shipping :as shipping]))
++  (:require [clojure.test :refer [deftest is testing]]
++            [shop.config :as config]
++            [shop.shipping :as shipping]
++            [shop.test-support :refer [eur thrown-type]])
++  (:import (java.time Instant LocalDate)))
+ 
+-;; TODO: shipping has no real tests yet.
++(def cfg (config/load-config))
++
++(defn line
++  "A synthetic cart line: `qty` units of `sku`, each `weight-g` grams."
++  ([sku weight-g] (line sku 1 weight-g))
++  ([sku qty weight-g]
++   {:sku sku :qty qty :product {:weight-g weight-g}}))
++
++(defn date
++  [y m d]
++  (LocalDate/of y m d))
++
++(defn instant
++  [iso]
++  (Instant/parse iso))
++
++;; The reference week: Monday 2 March 2026 … Sunday 8 March 2026.
+ 
+ (deftest parcel-weight-test
+-  (is (= 0 (shipping/parcel-weight []))))
++  (testing "no lines weigh nothing"
++    (is (= 0 (shipping/parcel-weight []))))
++  (testing "qty times the product weight, summed over lines"
++    (is (= 540 (shipping/parcel-weight [(line "A" 3 180)])))
++    (is (= 1780 (shipping/parcel-weight [(line "A" 3 180)
++                                         (line "B" 2 620)]))))
++  (testing "goods that weigh nothing weigh nothing, however many"
++    (is (= 0 (shipping/parcel-weight [(line "GIFT-CARD" 5 0)]))))
++  (testing "a line of quantity zero contributes nothing"
++    (is (= 0 (shipping/parcel-weight [(line "A" 0 500)])))))
++
++(deftest rate-test
++  (testing "zero weight still pays the first tier"
++    (is (= (eur 495) (shipping/rate cfg :domestic 0))))
++  (testing "weights exactly at a tier max take that tier; one gram more the next"
++    (is (= (eur 495) (shipping/rate cfg :domestic 2000)))
++    (is (= (eur 695) (shipping/rate cfg :domestic 2001)))
++    (is (= (eur 695) (shipping/rate cfg :domestic 10000)))
++    (is (= (eur 1295) (shipping/rate cfg :domestic 10001)))
++    (is (= (eur 1295) (shipping/rate cfg :domestic 20000))))
++  (testing "other zones have their own prices"
++    (is (= (eur 895) (shipping/rate cfg :eu 1000)))
++    (is (= (eur 1695) (shipping/rate cfg :world 2000))))
++  (testing "the currency comes from the config"
++    (let [usd-config {:currency :USD
++                      :shipping {:zones {:domestic {:rates [{:max-weight-g 500 :price 300}]}}}}]
++      (is (= {:amount 300 :currency :USD} (shipping/rate usd-config :domestic 500)))))
++  (testing "heavier than the heaviest tier"
++    (is (= :shipping/too-heavy
++           (thrown-type (shipping/rate cfg :domestic 20001)))))
++  (testing "unknown zone"
++    (is (= :shipping/unknown-zone
++           (thrown-type (shipping/rate cfg :mars 100)))))
++  (testing "first tier whose max is not exceeded wins, even mid-tier"
++    (let [one-tier {:currency :EUR
++                    :shipping {:zones {:tiny {:rates [{:max-weight-g 100 :price 200}]}}}}]
++      (is (= (eur 200) (shipping/rate one-tier :tiny 50)))
++      (is (= (eur 200) (shipping/rate one-tier :tiny 100)))
++      (is (= :shipping/too-heavy (thrown-type (shipping/rate one-tier :tiny 101)))))))
++
++(deftest batches-test
++  (testing "nothing to pack"
++    (is (empty? (shipping/batches [] 1000))))
++  (testing "units that fit share one parcel"
++    (is (= [{:items {"A" 2} :weight-g 800}]
++           (vec (shipping/batches [(line "A" 2 400)] 1000)))))
++  (testing "greedy in line order: a heavy first line fills parcel one,
++            the remainder of that line and the next line fill parcel two
++            up to the limit (<=), then stop"
++    (is (= [{:items {"A" 2} :weight-g 800}
++            {:items {"A" 1 "B" 2} :weight-g 1000}]
++           (vec (shipping/batches [(line "A" 3 400)
++                                   (line "B" 2 300)] 1000)))))
++  (testing "a unit exactly at the limit ships"
++    (is (= [{:items {"A" 1} :weight-g 1000}]
++           (vec (shipping/batches [(line "A" 1000)] 1000)))))
++  (testing "a unit heavier than the limit throws when the sequence is
++            realized (batches is lazy), with its sku"
++    (is (= :shipping/too-heavy
++           (thrown-type (doall (shipping/batches [(line "A" 1001)] 1000)))))
++    (let [d (try
++              (doall (shipping/batches [(line "X" 1500)] 1000))
++              nil
++              (catch clojure.lang.ExceptionInfo e (ex-data e)))]
++      (is (= {:type :shipping/too-heavy :sku "X" :weight-g 1500}
++             (select-keys d [:type :sku :weight-g])))))
++  (testing "goods that weigh nothing all ride along in the first parcel"
++    (is (= [{:items {"G" 4} :weight-g 0}]
++           (vec (shipping/batches [(line "G" 4 0)] 1000)))))
++  (testing "zero-weight units mix with weighted ones"
++    (is (= [{:items {"G" 2 "A" 1} :weight-g 900}]
++           (vec (shipping/batches [(line "G" 2 0) (line "A" 900)] 1000)))))
++  (testing "one long line is spread over parcels of exactly the limit,
++            with the remainder in the last one"
++    (is (= [{:items {"A" 2} :weight-g 1000}
++            {:items {"A" 2} :weight-g 1000}
++            {:items {"A" 1} :weight-g 500}]
++           (vec (shipping/batches [(line "A" 5 500)] 1000))))))
++
++(deftest cost-test
++  (testing "under the threshold every parcel pays its tier price"
++    ;; 2000 g is exactly the first tier: the boundary between 495 and 695.
++    (is (= (eur 495) (shipping/cost cfg :nl [(line "A" 2000)] (eur 1000))))
++    (is (= (eur 695) (shipping/cost cfg :nl [(line "A" 6000)] (eur 1000)))))
++  (testing "one long line is spread over full parcels and each is charged"
++    ;; 2 x 12000 g = 24000 g: a 20000 g parcel (1295) plus a 4000 g one (695).
++    (is (= (eur 1990)
++           (shipping/cost cfg :nl [(line "A" 12 1000)
++                                   (line "B" 12 1000)]
++                          (eur 1000)))))
++  (testing "exactly at the max parcel weight"
++    (is (= (eur 1295) (shipping/cost cfg :nl [(line "A" 20000)] (eur 1000)))))
++  (testing "a single unit over the max parcel weight"
++    (is (= :shipping/too-heavy
++           (thrown-type (shipping/cost cfg :nl [(line "A" 20001)] (eur 1000))))))
++  (testing "goods that weigh nothing ship free"
++    (is (= (eur 0) (shipping/cost cfg :nl [(line "G" 5 0)] (eur 1000))))
++    (is (= (eur 0) (shipping/cost cfg :nl [] (eur 1000)))))
++  (testing "zero-weight goods ride along free with weighted ones"
++    (is (= (eur 495) (shipping/cost cfg :nl [(line "G" 3 0)
++                                             (line "A" 1000)]
++                                    (eur 1000)))))
++  (testing "region picks the zone"
++    (is (= (eur 1495) (shipping/cost cfg :de [(line "A" 5000)] (eur 1000))))
++    (is (= (eur 3495) (shipping/cost cfg :uk [(line "A" 5000)] (eur 1000)))))
++  (testing "free shipping starts exactly at the threshold, never below it"
++    ;; threshold is 15000; 14999 still pays, 15000 is free even for heavy goods
++    (is (= (eur 495) (shipping/cost cfg :nl [(line "A" 2000)] (eur 14999))))
++    (is (= (eur 0) (shipping/cost cfg :nl [(line "A" 2000)] (eur 15000))))
++    (is (= (eur 0) (shipping/cost cfg :nl [(line "A" 20000)] (eur 100000)))))
++  (testing "unknown region"
++    (is (= :shipping/unknown-region
++           (thrown-type (shipping/cost cfg :jp [(line "A" 100)] (eur 1000)))))))
++
++(deftest add-business-days-test
++  (testing "zero days: the date itself, on any day of the week"
++    (is (= (date 2026 3 2) (shipping/add-business-days (date 2026 3 2) 0)))
++    (is (= (date 2026 3 7) (shipping/add-business-days (date 2026 3 7) 0))))
++  (testing "weekdays step one day at a time"
++    (is (= (date 2026 3 3) (shipping/add-business-days (date 2026 3 2) 1)))
++    (is (= (date 2026 3 5) (shipping/add-business-days (date 2026 3 2) 3))))
++  (testing "weekends are skipped"
++    (is (= (date 2026 3 9) (shipping/add-business-days (date 2026 3 6) 1))) ; Fri -> Mon
++    (is (= (date 2026 3 9) (shipping/add-business-days (date 2026 3 7) 1))) ; Sat -> Mon
++    (is (= (date 2026 3 9) (shipping/add-business-days (date 2026 3 8) 1))) ; Sun -> Mon
++    (is (= (date 2026 3 10) (shipping/add-business-days (date 2026 3 7) 2))) ; Sat -> Tue
++    (is (= (date 2026 3 11) (shipping/add-business-days (date 2026 3 6) 3)))) ; Fri +3 -> Wed
++  (testing "several days ahead"
++    (is (= (date 2026 3 9) (shipping/add-business-days (date 2026 3 2) 5)))
++    (is (= (date 2026 3 11) (shipping/add-business-days (date 2026 3 5) 4))))) ; Thu +4 -> Wed
++
++(deftest estimate-delivery-test
++  (testing "domestic: one business day"
++    ;; Monday 2 March 2026 (the test-support `now` instant, 10:15 UTC)
++    (is (= (date 2026 3 3)
++           (shipping/estimate-delivery cfg :domestic (instant "2026-03-02T10:15:30Z")))))
++  (testing "eu: three business days, Friday ships land Wednesday"
++    (is (= (date 2026 3 11)
++           (shipping/estimate-delivery cfg :eu (instant "2026-03-06T08:00:00Z")))))
++  (testing "world: seven business days land the Wednesday after next"
++    ;; Monday 2 March + 7 business days: Tue 3 … Fri 6, Mon 9 … Wed 11.
++    (is (= (date 2026 3 11)
++           (shipping/estimate-delivery cfg :world (instant "2026-03-02T08:00:00Z")))))
++  (testing "the shop's time zone decides the shipping date, not UTC:
++            Sunday 23:30 UTC is Monday 00:30 in Amsterdam, so domestic
++            delivery is Tuesday, not Monday"
++    (is (= (date 2026 3 3)
++           (shipping/estimate-delivery cfg :domestic (instant "2026-03-01T23:30:00Z"))))
++    ;; …while one minute earlier it is still Sunday in Amsterdam.
++    (is (= (date 2026 3 2)
++           (shipping/estimate-delivery cfg :domestic (instant "2026-03-01T22:59:00Z")))))
++  (testing "unknown zone"
++    (is (= :shipping/unknown-zone
++           (thrown-type (shipping/estimate-delivery cfg :mars (instant "2026-03-02T10:15:30Z")))))))
+\ No newline at end of file

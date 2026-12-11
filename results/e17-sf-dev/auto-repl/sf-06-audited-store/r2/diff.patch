@@ -1,0 +1,212 @@
+diff --git a/src/shop/audit.clj b/src/shop/audit.clj
+new file mode 100644
+index 0000000..b9692ed
+--- /dev/null
++++ b/src/shop/audit.clj
+@@ -0,0 +1,79 @@
++(ns shop.audit
++  "An audit trail for stock changes.
++
++  `(audited-store inner)` decorates any StockStore: `available` and
++  `snapshot` are passed straight through, while every `reserve!` and
++  `release!` is recorded as an entry. An entry is a map with
++
++      :seq    the position in the trail, starting at 1
++      :op     :reserve or :release
++      :sku    the affected SKU
++      :qty    the reserved or released quantity
++      :ok?    what reserve! returned, or true for a release
++      :level  the stock level of the SKU right after the call
++      :at     the timestamp from the clock
++
++  Stores are often used from several threads at once; the trail is
++  append-only under a lock, so no entry gets lost and the numbering stays
++  gap-free."
++  (:require [shop.inventory :as inventory])
++  (:import (java.time Instant)
++           (java.util.concurrent.locks ReentrantLock)))
++
++(defn- with-lock
++  "Runs `body` while holding `lock`."
++  [lock body]
++  (try
++    (.lock ^ReentrantLock lock)
++    body
++    (finally
++      (.unlock ^ReentrantLock lock))))
++
++(defn- record!
++  "Appends one entry for `op` on `sku`/`qty` to the trail of `store`, with
++  the stock level of `sku` right now and the current clock value."
++  [store op sku qty ok?]
++  (let [level (inventory/available (:inner store) sku)
++        at ((:clock store))]
++    (swap! (:trail store)
++           (fn [entries]
++             (conj entries {:seq (inc (count entries))
++                            :op op
++                            :sku sku
++                            :qty qty
++                            :ok? ok?
++                            :level level
++                            :at at})))))
++
++(defrecord AuditedStore [inner trail clock lock]
++  inventory/StockStore
++  (available [store sku]
++    (inventory/available (:inner store) sku))
++  (reserve! [store sku qty]
++    (with-lock (:lock store)
++      (let [ok? (inventory/reserve! (:inner store) sku qty)]
++        (record! store :reserve sku qty ok?)
++        ok?)))
++  (release! [store sku qty]
++    (with-lock (:lock store)
++      (let [new-level (inventory/release! (:inner store) sku qty)]
++        (record! store :release sku qty true)
++        new-level)))
++  (snapshot [store]
++    (inventory/snapshot (:inner store))))
++
++(defn audited-store
++  "A StockStore that decorates `inner` with an audit trail (see namespace
++  docstring). `opts` may carry a :clock, a zero-argument function returning
++  the :at value of an entry; the default is `Instant/now`."
++  ([inner]
++   (audited-store inner {}))
++  ([inner opts]
++   (->AuditedStore inner (atom []) (or (:clock opts) #(Instant/now))
++                   (ReentrantLock.))))
++
++(defn audit-trail
++  "The entries recorded by `store`, an audited store, as a vector, oldest
++  first."
++  [store]
++  (vec @(:trail store)))
+diff --git a/src/shop/inventory.clj b/src/shop/inventory.clj
+index cc0f492..7f0705b 100644
+--- a/src/shop/inventory.clj
++++ b/src/shop/inventory.clj
+@@ -44,6 +44,15 @@
+   ([] (memory-store {}))
+   ([stock] (->MemoryStore (atom stock))))
+ 
++(defn low-stock
++  "The SKUs in `store` whose level is at or below `threshold`, as a vector
++  of [sku level] pairs, lowest level first; equal levels are sorted by SKU."
++  [store threshold]
++  (->> (snapshot store)
++       (filter (fn [[_ level]] (<= level threshold)))
++       (sort-by (fn [[sku level]] [level sku]))
++       vec))
++
+ (defn shortages
+   "The units missing to fulfil `items` (a map of sku -> quantity) from
+   `store`, as a map of sku -> missing quantity. Empty when everything is in
+diff --git a/test/shop/audit_test.clj b/test/shop/audit_test.clj
+new file mode 100644
+index 0000000..e0a86d6
+--- /dev/null
++++ b/test/shop/audit_test.clj
+@@ -0,0 +1,83 @@
++(ns shop.audit-test
++  (:require [clojure.test :refer [deftest is testing]]
++            [shop.audit :as audit]
++            [shop.inventory :as inventory]
++            [shop.test-support :refer [test-system now]])
++  (:import (java.time Instant)))
++
++(deftest audited-store-test
++  (let [t0 (Instant/parse "2026-03-02T10:15:30Z")
++        ticks (atom [t0 (Instant/parse "2026-03-02T10:15:31Z")])
++        clock (fn [] (let [[t & rest] @ticks] (swap! ticks (constantly rest)) t))
++        store (audit/audited-store (inventory/memory-store {"KEYBOARD" 5})
++                                   {:clock clock})]
++    (testing "available and snapshot leave no trace"
++      (is (= 5 (inventory/available store "KEYBOARD")))
++      (is (= {"KEYBOARD" 5} (inventory/snapshot store)))
++      (is (empty? (audit/audit-trail store))))
++    (testing "reserve! is recorded with level and clock value"
++      (is (true? (inventory/reserve! store "KEYBOARD" 2)))
++      (is (= [{:seq 1 :op :reserve :sku "KEYBOARD" :qty 2
++               :ok? true :level 3 :at t0}]
++             (audit/audit-trail store))))
++    (testing "a refused reservation is recorded with ok? false"
++      (is (false? (inventory/reserve! store "KEYBOARD" 10)))
++      (is (= [{:seq 1 :op :reserve :sku "KEYBOARD" :qty 2
++               :ok? true :level 3 :at t0}
++              {:seq 2 :op :reserve :sku "KEYBOARD" :qty 10
++               :ok? false :level 3 :at (Instant/parse "2026-03-02T10:15:31Z")}]
++             (audit/audit-trail store))))
++    (testing "release! is recorded, ok? always true, and returns inner's value"
++      (is (= 5 (inventory/release! store "KEYBOARD" 2)))
++      (is (= [:reserve :reserve :release] (mapv :op (audit/audit-trail store)))
++          "three entries, oldest first")
++      (let [last (peek (audit/audit-trail store))]
++        (is (= {:seq 3 :op :release :sku "KEYBOARD" :qty 2
++                :ok? true :level 5}
++               (dissoc last :at)))))))
++
++(deftest separate-trails-test
++  (let [a (audit/audited-store (inventory/memory-store {"A" 1}))
++        b (audit/audited-store (inventory/memory-store {"B" 1}))]
++    (inventory/reserve! a "A" 1)
++    (is (= 1 (count (audit/audit-trail a))))
++    (is (empty? (audit/audit-trail b)))))
++
++(deftest default-clock-test
++  (let [store (audit/audited-store (inventory/memory-store {"A" 1}))]
++    (inventory/release! store "A" 1)
++    (is (instance? Instant (:at (first (audit/audit-trail store)))))))
++
++(deftest concurrency-test
++  (let [threads 8
++        per-thread 200
++        store (audit/audited-store (inventory/memory-store {"A" (* threads per-thread)}))
++        ts (mapv (fn [_]
++                   (doto (Thread.
++                           (fn []
++                             (dotimes [_ per-thread]
++                               (inventory/reserve! store "A" 1))))
++                     (.start)))
++                 (range threads))]
++    (run! #(.join ^Thread %) ts)
++    (let [trail (audit/audit-trail store)]
++      (is (= (* threads per-thread) (count trail)))
++      (is (= (range 1 (inc (* threads per-thread))) (mapv :seq trail)))
++      (is (every? :ok? trail))
++      (is (= 0 (inventory/available store "A"))))))
++
++(deftest system-integration-test
++  (testing "an audited store works as the :store of a system"
++    (let [sys (test-system {:store (audit/audited-store
++                                    (inventory/memory-store {"A" 3 "B" 1})
++                                    {:clock (constantly now)})})
++          store (:store sys)
++          ok? (inventory/reserve-all! store {"A" 2 "B" 1 "C" 1})]
++      (is (false? ok?))
++      (is (= [{:seq 1 :op :reserve :sku "A" :qty 2 :ok? true :level 1 :at now}
++              {:seq 2 :op :reserve :sku "B" :qty 1 :ok? true :level 0 :at now}
++              {:seq 3 :op :reserve :sku "C" :qty 1 :ok? false :level 0 :at now}
++              {:seq 4 :op :release :sku "A" :qty 2 :ok? true :level 3 :at now}
++              {:seq 5 :op :release :sku "B" :qty 1 :ok? true :level 1 :at now}]
++             (audit/audit-trail store)))
++      (is (= {"A" 3 "B" 1} (inventory/snapshot store))))))
+diff --git a/test/shop/inventory_test.clj b/test/shop/inventory_test.clj
+index ab09b73..de071f4 100644
+--- a/test/shop/inventory_test.clj
++++ b/test/shop/inventory_test.clj
+@@ -25,6 +25,13 @@
+     (is (= 2 (inventory/release! store "B" 2)))
+     (is (= {"A" 4 "B" 2} (inventory/snapshot store)))))
+ 
++(deftest low-stock-test
++  (testing "levels at or below the threshold, lowest first"
++    (is (= [["B" 1] ["A" 2] ["C" 2]]
++           (inventory/low-stock (inventory/memory-store {"A" 2 "B" 1 "C" 2 "D" 5}) 2))))
++  (testing "empty when nothing is low"
++    (is (empty? (inventory/low-stock (inventory/memory-store {"A" 5}) 2)))))
++
+ (deftest shortages-test
+   (let [store (inventory/memory-store {"A" 5 "B" 1})]
+     (is (= {} (inventory/shortages store {"A" 5 "B" 1})))

@@ -1,0 +1,139 @@
+diff --git a/src/shop/pricing.clj b/src/shop/pricing.clj
+index a3c5d03..d25efdb 100644
+--- a/src/shop/pricing.clj
++++ b/src/shop/pricing.clj
+@@ -22,7 +22,8 @@
+     {:discount/type :discount/percentage :percent 10}
+     {:discount/type :discount/percentage :percent 10 :category :books}
+     {:discount/type :discount/fixed :amount 500}
+-    {:discount/type :discount/bulk :sku \"CHOC-BAR\" :min-qty 10 :percent 20}"
++    {:discount/type :discount/bulk :sku \"CHOC-BAR\" :min-qty 10 :percent 20}
++    {:discount/type :discount/multi-buy :category :books :group-size 3 :percent 100}"
+   (fn [discount _currency _lines] (:discount/type discount)))
+ 
+ (defmethod apply-discount :discount/percentage
+@@ -42,6 +43,18 @@
+       (money/percentage line-total percent)
+       (money/zero currency))))
+ 
++(defmethod apply-discount :discount/multi-buy
++  [{:keys [category group-size] :as discount} currency lines]
++  (let [percent (get discount :percent 100)
++        units (->> lines
++                   (filter #(= category (get-in % [:product :category])))
++                   (mapcat (fn [{:keys [qty unit-price]}]
++                             (repeat qty unit-price)))
++                   (sort-by :amount >)
++                   (partition group-size group-size))
++        reduced (money/sum currency (map last units))]
++    (money/percentage reduced percent)))
++
+ (defmethod apply-discount :default
+   [discount _currency _lines]
+   (throw (ex-info (str "Unknown discount type: " (:discount/type discount))
+diff --git a/src/shop/schema.clj b/src/shop/schema.clj
+index c28e7e0..9414748 100644
+--- a/src/shop/schema.clj
++++ b/src/shop/schema.clj
+@@ -63,7 +63,13 @@
+      [:discount/type [:= :discount/bulk]]
+      [:sku Sku]
+      [:min-qty [:int {:min 2}]]
+-     [:percent [:int {:min 1 :max 100}]]]]])
++     [:percent [:int {:min 1 :max 100}]]]]
++   [:discount/multi-buy
++    [:map
++     [:discount/type [:= :discount/multi-buy]]
++     [:category :keyword]
++     [:group-size [:int {:min 2}]]
++     [:percent {:optional true} [:int {:min 1 :max 100}]]]]])
+ 
+ (def Customer
+   "The person an order is for."
+diff --git a/test/shop/pricing_test.clj b/test/shop/pricing_test.clj
+index 198f68f..c167536 100644
+--- a/test/shop/pricing_test.clj
++++ b/test/shop/pricing_test.clj
+@@ -37,7 +37,42 @@
+       (is (= (eur 0) (pricing/apply-discount (assoc discount :sku "KETTLE") :EUR lines)))))
+   (testing "unknown types"
+     (is (= :pricing/unknown-discount
+-           (thrown-type (pricing/apply-discount {:discount/type :discount/mystery} :EUR lines))))))
++           (thrown-type (pricing/apply-discount {:discount/type :discount/mystery} :EUR lines)))))
++  (testing "multi-buy: units of a category, priced down per complete group"
++    (let [unit (fn [amount] {:amount amount :currency :EUR})
++          multi-lines [{:sku "A" :qty 2 :product {:category :books} :unit-price (unit 4500)}
++                       {:sku "B" :qty 1 :product {:category :books} :unit-price (unit 3999)}
++                       {:sku "C" :qty 2 :product {:category :books} :unit-price (unit 2450)}
++                       {:sku "D" :qty 3 :product {:category :apparel} :unit-price (unit 1000)}]
++          discount (fn [extra]
++                     (pricing/apply-discount
++                      (merge {:discount/type :discount/multi-buy
++                              :category :books
++                              :group-size 2}
++                             extra)
++                      :EUR multi-lines))]
++      ;; groups (45.00 45.00) and (39.99 24.50); one 24.50 left over
++      (is (= (eur 6950) (discount {:percent 100})))
++      (is (= (eur 3475) (discount {:percent 50})))
++      ;; :percent defaults to 100
++      (is (= (eur 6950) (discount {})))
++      ;; without a complete group: nothing
++      (is (= (eur 0) (pricing/apply-discount {:discount/type :discount/multi-buy
++                                              :category :books
++                                              :group-size 6}
++                                             :EUR multi-lines)))
++      ;; only the category takes part
++      (is (= (eur 0) (pricing/apply-discount {:discount/type :discount/multi-buy
++                                              :category :food
++                                              :group-size 2}
++                                             :EUR multi-lines)))))
++  (testing "multi-buy combines with the other discounts"
++    (let [lines (cart/lines shop-catalog {:items {"BOOK-CLJ" 3 "TSHIRT-M" 1}})
++          multi {:discount/type :discount/multi-buy :category :books :group-size 3}]
++      (is (= (eur 3999) (pricing/discount-total [multi] :EUR lines)))
++      (is (= (eur 5399) ; 1400 percentage + 3999 multi-buy
++             (pricing/discount-total [{:discount/type :discount/percentage :percent 10} multi]
++                                      :EUR lines))))))
+ 
+ (deftest discount-total-test
+   (is (= (eur 0) (pricing/discount-total [] :EUR lines)))
+diff --git a/test/shop/schema_test.clj b/test/shop/schema_test.clj
+index 6e6d674..10420ca 100644
+--- a/test/shop/schema_test.clj
++++ b/test/shop/schema_test.clj
+@@ -25,10 +25,19 @@
+   (testing "each discount type has its own shape"
+     (is (nil? (schema/validate schema/Discount {:discount/type :discount/percentage :percent 10 :category :books})))
+     (is (nil? (schema/validate schema/Discount {:discount/type :discount/fixed :amount 500})))
+-    (is (nil? (schema/validate schema/Discount {:discount/type :discount/bulk :sku "CHOC-BAR" :min-qty 10 :percent 20}))))
++    (is (nil? (schema/validate schema/Discount {:discount/type :discount/bulk :sku "CHOC-BAR" :min-qty 10 :percent 20})))
++    (is (nil? (schema/validate schema/Discount {:discount/type :discount/multi-buy :category :books :group-size 3})))
++    (is (nil? (schema/validate schema/Discount {:discount/type :discount/multi-buy :category :books :group-size 2 :percent 50}))))
+   (testing "invalid discounts"
+     (is (some? (schema/validate schema/Discount {:discount/type :discount/percentage :percent 101})))
+     (is (some? (schema/validate schema/Discount {:discount/type :discount/fixed :percent 10})))
++    (is (some? (schema/validate schema/Discount {:discount/type :discount/multi-buy :category :books})))
++    (is (some? (schema/validate schema/Discount {:discount/type :discount/multi-buy :group-size 3})))
++    (is (some? (schema/validate schema/Discount {:discount/type :discount/multi-buy :category :books :group-size 1})))
++    (is (some? (schema/validate schema/Discount {:discount/type :discount/multi-buy :category :books :group-size 2 :percent 0})))
++    (is (some? (schema/validate schema/Discount {:discount/type :discount/multi-buy :category :books :group-size 2 :percent 101})))
++    (is (some? (schema/validate schema/Discount {:discount/type :discount/multi-buy :category :books :group-size "three"})))
++    (is (some? (schema/validate schema/Discount {:discount/type :discount/multi-buy :category :books :group-size 2.5})))
+     (is (= {:discount/type ["invalid dispatch value"]}
+            (schema/validate schema/Discount {:discount/type :discount/mystery})))))
+ 
+@@ -61,6 +70,13 @@
+                            :discounts [{:discount/type "discount/percentage"
+                                         :percent 10
+                                         :category "books"}]})))
++    (is (= {:items []
++            :discounts [{:discount/type :discount/multi-buy :category :books :group-size 3}]}
++           (schema/coerce schema/QuoteBody
++                          {:items []
++                           :discounts [{:discount/type "discount/multi-buy"
++                                        :category "books"
++                                        :group-size 3}]})))
+     (is (= {:type :pay :reference "PSP-1"}
+            (schema/coerce schema/OrderEventBody {:type "pay" :reference "PSP-1"}))))
+   (testing "what cannot be coerced is rejected"

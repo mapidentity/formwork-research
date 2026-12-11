@@ -1,0 +1,52 @@
+diff --git a/src/shop/pricing.clj b/src/shop/pricing.clj
+index 179317c..22d00c7 100644
+--- a/src/shop/pricing.clj
++++ b/src/shop/pricing.clj
+@@ -60,13 +60,16 @@
+   "Spreads `discount` over `lines` in proportion to their line totals and adds
+   the resulting :net-total to every line."
+   [lines discount]
+-  (let [goods (util/sum-by (comp :amount :line-total) lines)]
+-    (mapv (fn [{:keys [line-total] :as line}]
+-            (let [share (if (pos? goods)
+-                          (money/multiply discount (/ (:amount line-total) goods))
+-                          discount)]
+-              (assoc line :net-total (money/subtract line-total share))))
+-          lines)))
++  (let [ratios (mapv (comp :amount :line-total) lines)]
++    (if (pos? (reduce + ratios))
++      (let [shares (money/allocate discount ratios)]
++        (mapv (fn [line share]
++                (assoc line :net-total (money/subtract (:line-total line) share)))
++              lines
++              shares))
++      (mapv (fn [line]
++              (assoc line :net-total (money/subtract (:line-total line) discount)))
++            lines))))
+ 
+ (defn tax
+   "Tax due on `lines` in `region`. Every line is taxed on its :net-total (or
+diff --git a/test/shop/pricing_test.clj b/test/shop/pricing_test.clj
+index 198f68f..7d1a644 100644
+--- a/test/shop/pricing_test.clj
++++ b/test/shop/pricing_test.clj
+@@ -79,6 +79,19 @@
+               :shipping (eur 495)
+               :total (eur 8772)}
+              (dissoc quoted :lines)))))
++  (testing "the net totals of a discounted order add up exactly to subtotal minus discount"
++    (let [discount {:discount/type :discount/percentage :percent 10}
++          quoted (pricing/quote-cart shop-config shop-catalog
++                                     {:items {"TSHIRT-M" 3 "TSHIRT-L" 3}}
++                                     {:discounts [discount]})
++          net-sum (reduce + 0 (map (comp :amount :net-total) (:lines quoted)))]
++      (is (= 10795 net-sum)) ; 119.94 - 11.99, to the cent
++      (is (= {:subtotal (eur 11994)
++              :discount (eur 1199)
++              :tax (eur 2267)
++              :shipping (eur 495)
++              :total (eur 13557)}
++             (dissoc quoted :lines)))))
+   (testing "region decides tax rates and shipping zone"
+     (let [quoted (pricing/quote-cart shop-config shop-catalog a-cart {:region :de})]
+       (is (= (eur 1040) (:tax quoted)))

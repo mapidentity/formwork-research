@@ -1,0 +1,122 @@
+diff --git a/src/shop/money.clj b/src/shop/money.clj
+index da95182..6a83c16 100644
+--- a/src/shop/money.clj
++++ b/src/shop/money.clj
+@@ -43,23 +43,24 @@
+   [currency amounts]
+   (reduce add (zero currency) amounts))
+ 
+-(defn- round-half-up
+-  "Rounds a rational number to the nearest long, ties away from zero."
++(defn- round-half-away
++  "Rounds a rational number to the nearest long, ties away from zero:
++  -166.5 rounds to -167, 166.5 rounds to 167."
+   [x]
+   (if (ratio? x)
+-    (let [n (numerator x)
++    (let [negative? (neg? x)
++          n (if negative? (- (numerator x)) (numerator x))
+           d (denominator x)
+-          fraction (mod n d)
+-          floor (quot (- n fraction) d)]
+-      (long (if (< (* 2 fraction) d)
+-              floor
+-              (inc floor))))
++          whole (quot n d)
++          remainder (- n (* whole d))
++          rounded (if (< (* 2 remainder) d) whole (inc whole))]
++      (long (if negative? (- rounded) rounded)))
+     (long x)))
+ 
+ (defn multiply
+   "Multiplies `m` by `factor` (any number), rounding half away from zero."
+   [m factor]
+-  (update m :amount #(round-half-up (* % (rationalize factor)))))
++  (update m :amount #(round-half-away (* % (rationalize factor)))))
+ 
+ (defn percentage
+   "`percent` percent of `m`, e.g. (percentage m 21) for 21%."
+@@ -82,10 +83,14 @@
+           shares (mapv #(* (abs amount) %) ratios)
+           bases (mapv #(quot % total) shares)
+           leftover (- (abs amount) (reduce + bases))
+-          largest-first (fn [[_ a] [_ b]] (compare b a))
++          ;; largest remainder first, earlier parts first when tied
++          largest-first (fn [[ia ra] [ib rb]]
++                          (if (= ra rb)
++                            (< ia ib)
++                            (> ra rb)))
+           lucky (->> shares
+                      (map-indexed (fn [i share] [i (rem share total)]))
+-                     (into (sorted-set-by largest-first))
++                     (sort largest-first)
+                      (take leftover)
+                      (into #{} (map first)))]
+       (vec (map-indexed (fn [i base]
+diff --git a/test/shop/money_test.clj b/test/shop/money_test.clj
+index 7130b69..a05d661 100644
+--- a/test/shop/money_test.clj
++++ b/test/shop/money_test.clj
+@@ -24,6 +24,12 @@
+   (testing "half a cent is rounded up"
+     (is (= (eur 3) (money/multiply (eur 5) 1/2)))))
+ 
++(deftest round-half-away-from-zero-test
++  (testing "half a cent rounds away from zero, also for negative amounts"
++    (is (= (eur -3) (money/multiply (eur -5) 1/2)))
++    (is (= (money/money -167 :EUR) (money/percentage (money/money -1850 :EUR) 9)))
++    (is (= (money/money -333 :EUR) (money/multiply (money/money 1000 :EUR) -1/3)))))
++
+ (deftest percentage-test
+   (is (= (eur 2100) (money/percentage (eur 10000) 21)))
+   (is (= (eur 420) (money/percentage (eur 1999) 21)))
+@@ -35,6 +41,17 @@
+     (is (= [(eur 667) (eur 333)] (money/allocate (eur 1000) [2 1]))))
+   (testing "a zero ratio gets nothing"
+     (is (= [(eur 100) (eur 0)] (money/allocate (eur 100) [1 0]))))
++  (testing "equal remainders go to the earlier lines"
++    ;; 4950/1999/1999 split 895: all t-shirts have the same remainder,
++    ;; so the leftover cent goes to the first t-shirt, not the hoodie
++    (is (= [(eur 495) (eur 200) (eur 200)] (money/allocate (eur 895) [4950 1999 1999])))
++    ;; 4900/3700/6400 split 1000: all remainders tie, so lines 1 and 2 win
++    (is (= [(eur 327) (eur 247) (eur 426)] (money/allocate (eur 1000) [4900 3700 6400]))))
++  (testing "negative amounts give the parts of the positive amount, flipped"
++    (is (= [(money/money -34 :EUR) (money/money -33 :EUR) (money/money -33 :EUR)]
++           (money/allocate (money/money -100 :EUR) [1 1 1])))
++    (is (= [(money/money -327 :EUR) (money/money -247 :EUR) (money/money -426 :EUR)]
++           (money/allocate (money/money -1000 :EUR) [4900 3700 6400]))))
+   (testing "ratios must add up to something"
+     (is (= :money/invalid-ratios (thrown-type (money/allocate (eur 100) [0 0]))))))
+ 
+diff --git a/test/shop/pricing_test.clj b/test/shop/pricing_test.clj
+index 198f68f..d7afcb1 100644
+--- a/test/shop/pricing_test.clj
++++ b/test/shop/pricing_test.clj
+@@ -79,6 +79,27 @@
+               :shipping (eur 495)
+               :total (eur 8772)}
+              (dissoc quoted :lines)))))
++  (testing "a percentage discount is spread without losing or gaining a cent"
++    ;; HOODIE-M (49.50) + TSHIRT-L (19.99) + TSHIRT-M (19.99), 10% = 8.95
++    ;; The identical t-shirt lines share the leftover cents equally; the
++    ;; shares always add up to the discount.
++    (let [cart {:items {"HOODIE-M" 1 "TSHIRT-L" 1 "TSHIRT-M" 1}}
++          quoted (pricing/quote-cart shop-config shop-catalog cart
++                                     {:discounts [{:discount/type :discount/percentage :percent 10}]})]
++      (is (= (eur 895) (:discount quoted)))
++      (is (= [(eur 4455) (eur 1799) (eur 1799)] (mapv :net-total (:lines quoted))))
++      (is (= (eur 10240) (:total quoted)))))
++  (testing "a fixed discount is spread without losing a cent"
++    ;; 2 x BOOK-GEB (24.50) + 2 x COFFEE-1KG (18.50) + KETTLE (64.00), fixed 10.00
++    ;; All lines have the same remainder, so the two earliest lines get the
++    ;; extra cent each; a cent must not disappear.
++    (let [cart {:items {"BOOK-GEB" 2 "COFFEE-1KG" 2 "KETTLE" 1}}
++          quoted (pricing/quote-cart shop-config shop-catalog cart
++                                     {:discounts [{:discount/type :discount/fixed :amount 1000}]})]
++      (is (= (eur 1000) (:discount quoted)))
++      (let [off (mapv #(- (:amount (:line-total %)) (:amount (:net-total %))) (:lines quoted))]
++        (is (= [327 247 426] off))
++        (is (= 1000 (apply + off))))))
+   (testing "region decides tax rates and shipping zone"
+     (let [quoted (pricing/quote-cart shop-config shop-catalog a-cart {:region :de})]
+       (is (= (eur 1040) (:tax quoted)))

@@ -1,0 +1,148 @@
+diff --git a/resources/config.edn b/resources/config.edn
+index f106f15..0dea7d8 100644
+--- a/resources/config.edn
++++ b/resources/config.edn
+@@ -9,13 +9,16 @@
+              :de {:standard 19 :reduced 7 :zero 0}
+              :be {:standard 21 :reduced 6 :zero 0}
+              :uk {:standard 20 :reduced 0 :zero 0}
+-             :us {:standard 0 :reduced 0 :zero 0}}
++             :us {:standard 0 :reduced 0 :zero 0}
++             :se {:standard 25 :reduced 12 :zero 0}
++             :dk {:standard 25 :reduced 25 :zero 0}}
+ 
+  ;; Weights are in grams, prices in minor units of :currency.
+  :shipping {:max-parcel-weight-g 20000
+             :free-shipping-threshold 15000
+             :zones {:domestic {:regions #{:nl}
+                                :transit-days 1
++                               :free-shipping-threshold 10000
+                                :rates [{:max-weight-g 2000 :price 495}
+                                        {:max-weight-g 10000 :price 695}
+                                        {:max-weight-g 20000 :price 1295}]}
+@@ -24,8 +27,16 @@
+                          :rates [{:max-weight-g 2000 :price 895}
+                                  {:max-weight-g 10000 :price 1495}
+                                  {:max-weight-g 20000 :price 2495}]}
++                    :nordic {:regions #{:se :dk}
++                             :transit-days 4
++                             :free-shipping-threshold 20000
++                             :rates [{:max-weight-g 2000 :price 1095}
++                                     {:max-weight-g 10000 :price 1895}
++                                     {:max-weight-g 20000 :price 2995}]}
+                     :world {:regions #{:uk :us}
+                             :transit-days 7
++                            :free-shipping-threshold nil
++                            :surcharge-percent 8
+                             :rates [{:max-weight-g 2000 :price 1695}
+                                     {:max-weight-g 10000 :price 3495}
+                                     {:max-weight-g 20000 :price 5995}]}}}
+diff --git a/src/shop/shipping.clj b/src/shop/shipping.clj
+index 9f9660e..ee11e74 100644
+--- a/src/shop/shipping.clj
++++ b/src/shop/shipping.clj
+@@ -69,21 +69,32 @@
+   parcels (see `batches`) and every parcel is charged the zone rate for its
+   weight; parcels that weigh nothing ship for free. Shipping is free
+   altogether when `merchandise`, the money value of the goods, reaches the
+-  configured :free-shipping-threshold. Throws ex-info of :type
+-  :shipping/unknown-region when no zone serves `region`."
++  free-shipping threshold: the zone's own :free-shipping-threshold when it
++  carries the key (nil meaning never free), otherwise the global
++  [:shipping :free-shipping-threshold]. When the zone has a
++  :surcharge-percent, that percentage of the sum of the parcel rates is added
++  once. Throws ex-info of :type :shipping/unknown-region when no zone serves
++  `region`."
+   [config region lines merchandise]
+   (let [currency (:currency config)
+         {:keys [free-shipping-threshold max-parcel-weight-g]} (:shipping config)
+         zone (or (config/zone-for-region config region)
+                  (throw (ex-info (str "We do not ship to " region)
+-                                 {:type :shipping/unknown-region :region region})))]
+-    (if (and free-shipping-threshold
+-             (>= (:amount merchandise) free-shipping-threshold))
++                                 {:type :shipping/unknown-region :region region})))
++        zone-config (get-in config [:shipping :zones zone])
++        threshold (if (contains? zone-config :free-shipping-threshold)
++                    (:free-shipping-threshold zone-config)
++                    free-shipping-threshold)]
++    (if (and threshold
++             (>= (:amount merchandise) threshold))
+       (money/zero currency)
+-      (->> (batches lines max-parcel-weight-g)
+-           (remove (comp zero? :weight-g))
+-           (map #(rate config zone (:weight-g %)))
+-           (money/sum currency)))))
++      (let [base (->> (batches lines max-parcel-weight-g)
++                      (remove (comp zero? :weight-g))
++                      (map #(rate config zone (:weight-g %)))
++                      (money/sum currency))]
++        (if-let [surcharge-percent (:surcharge-percent zone-config)]
++          (money/add base (money/percentage base surcharge-percent))
++          base)))))
+ 
+ (defn- business-day?
+   [^LocalDate date]
+diff --git a/test/shop/config_test.clj b/test/shop/config_test.clj
+index 7d20f72..7c86a1e 100644
+--- a/test/shop/config_test.clj
++++ b/test/shop/config_test.clj
+@@ -7,7 +7,7 @@
+   (let [config (config/load-config)]
+     (is (= :EUR (:currency config)))
+     (is (= :nl (:default-region config)))
+-    (is (= #{:domestic :eu :world} (set (keys (get-in config [:shipping :zones])))))
++    (is (= #{:domestic :eu :nordic :world} (set (keys (get-in config [:shipping :zones])))))
+     (is (= 40 (get-in config [:inventory "TSHIRT-M"]))))
+   (testing "overrides are merged deeply"
+     (let [config (config/load-config {:tax-rates {:nl {:standard 22}}})]
+@@ -30,4 +30,6 @@
+     (is (= :domestic (config/zone-for-region config :nl)))
+     (is (= :eu (config/zone-for-region config :be)))
+     (is (= :world (config/zone-for-region config :us)))
++    (is (= :nordic (config/zone-for-region config :se)))
++    (is (= :nordic (config/zone-for-region config :dk)))
+     (is (nil? (config/zone-for-region config :mars)))))
+diff --git a/test/shop/shipping_test.clj b/test/shop/shipping_test.clj
+index 2bc45c1..bb17bcf 100644
+--- a/test/shop/shipping_test.clj
++++ b/test/shop/shipping_test.clj
+@@ -41,11 +41,35 @@
+   (let [lines [(line "TSHIRT-M" 2 180) (line "BOOK-CLJ" 1 850)]]
+     (is (= (eur 495) (shipping/cost shop-config :nl lines (eur 7997))))
+     (is (= (eur 895) (shipping/cost shop-config :de lines (eur 7997))))
+-    (testing "free from the threshold on"
+-      (is (= (eur 0) (shipping/cost shop-config :nl lines (eur 15000)))))
++    (testing "free from the zone's own threshold on"
++      (is (= (eur 0) (shipping/cost shop-config :nl lines (eur 10000))))
++      (is (= (eur 495) (shipping/cost shop-config :nl lines (eur 9999)))))
++    (testing "the global threshold is the fallback for zones without their own"
++      (is (= (eur 0) (shipping/cost shop-config :de lines (eur 15000))))
++      (is (= (eur 895) (shipping/cost shop-config :de lines (eur 14999)))))
++    (testing "a zone with a nil threshold never ships for free"
++      (is (= (eur 1831) (shipping/cost shop-config :us [(line "TSHIRT-M" 1 500)] (eur 99999999)))))
+     (is (= :shipping/unknown-region (thrown-type (shipping/cost shop-config :mars lines (eur 7997))))))
+   (testing "weightless goods ship for free"
+-    (is (= (eur 0) (shipping/cost shop-config :nl [(line "GIFT-CARD" 2 0)] (eur 5000))))))
++    (is (= (eur 0) (shipping/cost shop-config :nl [(line "GIFT-CARD" 2 0)] (eur 5000)))))
++  (testing "the surcharge is added once, on the sum of the parcel rates"
++    (let [heavy [{:sku "SOFA-1" :qty 1 :product {:sku "SOFA-1" :weight-g 12000}}
++                 {:sku "SOFA-2" :qty 1 :product {:sku "SOFA-2" :weight-g 9000}}]]
++      ;; parcels of 12000 g and 9000 g cost 5995 and 3495; 8% of 9490 is 759
++      (is (= (eur 10249) (shipping/cost shop-config :us heavy (eur 5000)))))
++    (testing "free shipping stays free, without surcharge"
++      (let [cfg (config/load-config {:shipping {:zones {:eu {:surcharge-percent 10
++                                                             :free-shipping-threshold 10000}}}})]
++        (is (= (eur 0) (shipping/cost cfg :de [(line "TSHIRT-M" 1 500)] (eur 10000)))))))
++  (testing "zones without surcharge and with their own keys are unaffected"
++    (is (= (eur 1095) (shipping/cost shop-config :se [(line "TSHIRT-M" 1 500)] (eur 5000))))
++    (is (= (eur 1895) (shipping/cost shop-config :dk [(line "HOODIE-M" 1 2500)] (eur 5000))))
++    (is (= (eur 0) (shipping/cost shop-config :se [(line "TSHIRT-M" 1 500)] (eur 20000)))))
++  (testing "overrides work for the new keys as well"
++    (let [cfg (config/load-config {:shipping {:zones {:domestic {:free-shipping-threshold nil}}}})]
++      (is (= (eur 495) (shipping/cost cfg :nl [(line "TSHIRT-M" 1 500)] (eur 99999999))))
++      (let [cfg2 (config/load-config {:shipping {:zones {:eu {:surcharge-percent 10}}}})]
++        (is (= (eur 985) (shipping/cost cfg2 :de [(line "TSHIRT-M" 1 500)] (eur 5000))))))))
+ 
+ (deftest add-business-days-test
+   (let [monday (LocalDate/parse "2026-03-02")

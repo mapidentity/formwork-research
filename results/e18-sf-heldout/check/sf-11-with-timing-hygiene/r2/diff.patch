@@ -1,0 +1,94 @@
+diff --git a/src/shop/macros.clj b/src/shop/macros.clj
+index e7ac365..f053e10 100644
+--- a/src/shop/macros.clj
++++ b/src/shop/macros.clj
+@@ -3,13 +3,28 @@
+ 
+ (defmacro with-timing
+   "Evaluates `body` once and returns {:result <value of body> :elapsed-ms n}.
+-  `clock` is a zero-argument function returning the current time in
+-  milliseconds; it is called once before and once after the body."
++  The `clock` expression is evaluated exactly once and must yield either a
++  zero-argument function returning the current time in milliseconds, or an
++  options map {:clock <clock fn> :on-done <fn>} (decided at run time). The
++  clock is called once before and once after the body. When `:on-done` is
++  given, it is called once after the second clock reading with the returned
++  map; its value is ignored. If the body throws, the exception propagates and
++  `:on-done` is not called."
+   [clock & body]
+-  `(let [~'start (~clock)
+-         ~'result (do ~@body)]
+-     {:result ~'result
+-      :elapsed-ms (- (~clock) ~'start)}))
++  (let [opts# (gensym 'opts)
++        clock-fn# (gensym 'clock-fn)
++        t0# (gensym 't0)
++        result# (gensym 'result)
++        ret# (gensym 'ret)]
++    `(let [~opts# ~clock]
++       (let [~clock-fn# (if (map? ~opts#) (:clock ~opts#) ~opts#)
++             ~t0# (~clock-fn#)
++             ~result# (do ~@body)
++             ~ret# {:result ~result#
++                    :elapsed-ms (- (~clock-fn#) ~t0#)}]
++         (when (and (map? ~opts#) (:on-done ~opts#))
++           ((:on-done ~opts#) ~ret#))
++         ~ret#))))
+ 
+ (defmacro when-let*
+   "Like when-let, but for any number of bindings: `body` is evaluated only
+diff --git a/test/shop/macros_test.clj b/test/shop/macros_test.clj
+index 0f40605..d3d3475 100644
+--- a/test/shop/macros_test.clj
++++ b/test/shop/macros_test.clj
+@@ -20,7 +20,49 @@
+           calls (atom 0)]
+       (is (= {:result :done :elapsed-ms 0}
+              (with-timing clock (swap! calls inc) :done)))
+-      (is (= 1 @calls)))))
++      (is (= 1 @calls))))
++  (testing "the clock expression is evaluated exactly once"
++    (let [calls (atom 0)]
++      (is (= {:result :ok :elapsed-ms 10}
++             (with-timing (do (swap! calls inc) (stepping-clock 100 110))
++               :ok))
++          "clock expression ran once, yielding a usable clock")
++      (is (= 1 @calls))))
++  (testing "caller locals are never shadowed"
++    (let [start 10
++          result 20
++          elapsed-ms 30
++          clock (constantly 5)]
++      (is (= {:result 11 :elapsed-ms 0}
++             (with-timing clock (+ start 1)))
++          "body sees the caller's `start`")
++      (is (= {:result (+ result 1) :elapsed-ms 0}
++             (with-timing clock (+ result 1)))
++          "body sees the caller's `result`")
++      (is (= {:result (+ elapsed-ms 1) :elapsed-ms 0}
++             (with-timing clock (+ elapsed-ms 1)))
++          "body sees the caller's `elapsed-ms`")))
++  (testing "options map: clock and on-done"
++    (let [calls (atom [])
++          clock (stepping-clock 1000 1250)]
++      (is (= {:result 3 :elapsed-ms 250}
++             (with-timing {:clock clock :on-done (fn [ret] (swap! calls conj ret))}
++               (+ 1 2))))
++      (is (= [{:result 3 :elapsed-ms 250}] @calls)
++          "on-done is called once, with the returned map")))
++  (testing "options map decided at run time"
++    (let [opts (fn [c] {:clock c})
++          clock (stepping-clock 0 7)]
++      (is (= {:result :x :elapsed-ms 7}
++             (with-timing (opts clock) :x)))))
++  (testing "body throws: exception propagates and on-done is not called"
++    (let [called? (atom false)
++          clock (constantly 0)]
++      (is (thrown? AssertionError
++                   (with-timing {:clock clock :on-done #(reset! called? true)}
++                     (assert false)))
++          "the exception propagates")
++      (is (false? @called?) "on-done was not called"))))
+ 
+ (deftest when-let*-test
+   (is (= 3 (when-let* [a 1 b 2] (+ a b))))

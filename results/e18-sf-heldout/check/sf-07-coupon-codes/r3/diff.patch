@@ -1,0 +1,464 @@
+diff --git a/resources/config.edn b/resources/config.edn
+index f106f15..4caab32 100644
+--- a/resources/config.edn
++++ b/resources/config.edn
+@@ -30,6 +30,15 @@
+                                     {:max-weight-g 10000 :price 3495}
+                                     {:max-weight-g 20000 :price 5995}]}}}
+ 
++ ;; Coupon codes: each maps to its discount (see shop.pricing/apply-discount)
++ ;; and, optionally, a minimum subtotal and an expiry (a #inst).
++ :coupons {"WELCOME10" {:discount {:discount/type :discount/percentage :percent 10}}
++           "BOOKWORM"  {:discount {:discount/type :discount/percentage :percent 25 :category :books}
++                        :min-subtotal 5000}
++           "SPRING5"   {:discount {:discount/type :discount/fixed :amount 500}
++                        :min-subtotal 2000
++                        :expires-at #inst "2026-06-01T00:00:00Z"}}
++
+  ;; Opening stock per SKU.
+  :inventory {"TSHIRT-M" 40
+              "TSHIRT-L" 35
+diff --git a/src/shop/http.clj b/src/shop/http.clj
+index 5d54659..7a8e6f8 100644
+--- a/src/shop/http.clj
++++ b/src/shop/http.clj
+@@ -140,10 +140,13 @@
+                     {:type :catalog/not-found :sku sku}))))
+ 
+ (defmethod handle :cart/quote
+-  [{:keys [config catalog]} {:keys [body]}]
+-  (let [{:keys [items region discounts]} (schema/coerce schema/QuoteBody body)]
++  [{:keys [config catalog clock]} {:keys [body]}]
++  (let [{:keys [items region coupon discounts]} (schema/coerce schema/QuoteBody body)]
+     (ok (pricing/quote-cart config catalog (items->cart items)
+-                            {:region region :discounts discounts}))))
++                            {:region region
++                             :coupon coupon
++                             :discounts discounts
++                             :now (clock)}))))
+ 
+ (defmethod handle :orders/place
+   [system {:keys [body]}]
+@@ -218,6 +221,9 @@
+    :cart/invalid-quantity 422
+    :cart/unknown-sku 422
+    :config/unknown-tax-rate 422
++   :coupon/unknown 422
++   :coupon/not-applicable 422
++   :coupon/expired 410
+    :pricing/unknown-discount 422
+    :shipping/unknown-region 422})
+ 
+diff --git a/src/shop/orders.clj b/src/shop/orders.clj
+index c16a9b9..8d4d768 100644
+--- a/src/shop/orders.clj
++++ b/src/shop/orders.clj
+@@ -8,6 +8,7 @@
+                        :refunded or :returned
+     :order/customer    {:name :email}
+     :order/region      region keyword
++    :order/coupon      coupon code, when the order was placed with one
+     :order/lines       [{:sku :name :category :qty :unit-price :line-total
+                          :net-total}]
+     :order/totals      {:subtotal :discount :tax :shipping :total}
+@@ -123,34 +124,40 @@
+     {:cart      {:items {sku qty}}
+      :customer  {:name … :email …}
+      :region    region keyword, optional
++     :coupon    coupon code, optional, checked at the system clock
+      :discounts discount maps, optional}
+ 
+   The request is validated, the cart is priced and the stock for all of its
+   items is reserved (all or nothing). The new :pending order is stored in the
+   system, an :order/placed event is logged and the order is returned.
+ 
+-  Throws ex-info of :type :schema/invalid, :cart/empty, :cart/unknown-sku or
+-  :inventory/insufficient-stock (with the :shortages per SKU). Nothing is
+-  reserved or stored when placing the order fails."
++  Throws ex-info of :type :schema/invalid, :cart/empty, :cart/unknown-sku,
++  :inventory/insufficient-stock (with the :shortages per SKU) or a coupon
++  error (see `shop.pricing/quote-cart`). Nothing is reserved or stored when
++  placing the order fails."
+   [{:keys [config catalog store orders log clock id-fn]} request]
+-  (let [{:keys [cart customer region discounts]}
++  (let [{:keys [cart customer region coupon discounts]}
+         (schema/assert-valid! schema/OrderRequest request)
+-        region (or region (:default-region config))]
++        region (or region (:default-region config))
++        now (clock)]
+     (when (cart/empty-cart? cart)
+       (throw (ex-info "Cannot place an order for an empty cart"
+                       {:type :cart/empty})))
+     (let [{:keys [lines] :as priced}
+           (pricing/quote-cart config catalog cart {:region region
+-                                                   :discounts discounts})]
++                                                   :coupon coupon
++                                                   :discounts discounts
++                                                   :now now})]
+       (if (inventory/reserve-all! store (:items cart))
+-        (let [order {:order/id (id-fn)
+-                     :order/status :pending
+-                     :order/customer customer
+-                     :order/region region
+-                     :order/lines (mapv order-line lines)
+-                     :order/totals (dissoc priced :lines)
+-                     :order/created-at (clock)
+-                     :order/history []}]
++        (let [order (cond-> {:order/id (id-fn)
++                             :order/status :pending
++                             :order/customer customer
++                             :order/region region
++                             :order/lines (mapv order-line lines)
++                             :order/totals (select-keys priced [:subtotal :discount :tax :shipping :total])
++                             :order/created-at now
++                             :order/history []}
++                      coupon (assoc :order/coupon coupon))]
+           (swap! orders assoc (:order/id order) order)
+           (events/append! log {:event/type :order/placed
+                                :event/at (:order/created-at order)
+diff --git a/src/shop/pricing.clj b/src/shop/pricing.clj
+index a3c5d03..f165c82 100644
+--- a/src/shop/pricing.clj
++++ b/src/shop/pricing.clj
+@@ -8,7 +8,8 @@
+             [shop.config :as config]
+             [shop.money :as money]
+             [shop.shipping :as shipping]
+-            [shop.util :as util]))
++            [shop.util :as util])
++  (:import (java.time Instant)))
+ 
+ (defn subtotal
+   "Sum of the line totals of `lines` in `currency`."
+@@ -79,6 +80,38 @@
+                                 (config/tax-rate config region (:tax-class product)))))
+        (money/sum (:currency config))))
+ 
++(defn- instant
++  "The Instant of `x`, which is an Instant or a java.util.Date (what #inst
++  reads as)."
++  ^Instant [x]
++  (cond
++    (instance? Instant x) x
++    (instance? java.util.Date x) (.toInstant ^java.util.Date x)
++    :else (throw (ex-info "Not a point in time"
++                          {:type :pricing/invalid-instant :value x}))))
++
++(defn- check-coupon
++  "The configured coupon `code` from `config`, checked at `now` against the
++  cart's subtotal `goods`. Throws ex-info of :type :coupon/unknown,
++  :coupon/expired (when `now` is at or after :expires-at) or
++  :coupon/not-applicable (when `goods` is below :min-subtotal)."
++  [config ^Instant now code goods]
++  (let [coupon (get-in config [:coupons code])]
++    (when-not coupon
++      (throw (ex-info (str "Unknown coupon code: " code)
++                      {:type :coupon/unknown :coupon code})))
++    (when-let [expires-at (:expires-at coupon)]
++      (when-not (.isBefore now ^Instant (instant expires-at))
++        (throw (ex-info (str "Coupon code " code " has expired")
++                        {:type :coupon/expired :coupon code}))))
++    (when-let [min-subtotal (:min-subtotal coupon)]
++      (when (< (:amount goods) min-subtotal)
++        (throw (ex-info (str "Coupon code " code " needs a subtotal of at least " min-subtotal)
++                        {:type :coupon/not-applicable
++                         :coupon code
++                         :min-subtotal min-subtotal}))))
++    coupon))
++
+ (defn quote-cart
+   "Prices `cart` against `catalog`. Returns
+ 
+@@ -88,25 +121,38 @@
+      :discount combined value of the discounts
+      :tax      tax on the net totals, at the rates of the region
+      :shipping shipping cost
+-     :total    subtotal - discount + tax + shipping}
++     :total    subtotal - discount + tax + shipping
+ 
+-  Options: :region (defaults to the configured :default-region) and
+-  :discounts (a seq of discount maps, see `apply-discount`)."
++  Options: :region (defaults to the configured :default-region), :discounts
++  (a seq of discount maps, see `apply-discount`), :coupon (a coupon code from
++  the configured :coupons, checked at :now, defaults to the current instant)
++  and :now (a java.time.Instant). The coupon's discount counts as one more
++  entry of :discounts; a usable coupon makes the quote carry its code as
++  :coupon. Throws ex-info of :type :coupon/unknown, :coupon/expired or
++  :coupon/not-applicable when the coupon cannot be used."
+   ([config catalog cart]
+    (quote-cart config catalog cart {}))
+-  ([config catalog cart {:keys [region discounts]}]
++  ([config catalog cart {:keys [region discounts coupon now]}]
+    (let [currency (:currency config)
+          region (or region (:default-region config))
+          lines (cart/lines catalog cart)
+          goods (subtotal currency lines)
+-         discount (discount-total discounts currency lines)
++         coupon-config (when coupon
++                         (check-coupon config
++                                       (instant (or now (Instant/now)))
++                                       coupon
++                                       goods))
++         discount (discount-total (cond-> discounts
++                                    coupon-config (conj (:discount coupon-config)))
++                                  currency lines)
+          merchandise (money/subtract goods discount)
+          net-lines (with-net-totals lines discount)
+          tax-due (tax config region net-lines)
+          shipping-cost (shipping/cost config region net-lines merchandise)]
+-     {:lines net-lines
+-      :subtotal goods
+-      :discount discount
+-      :tax tax-due
+-      :shipping shipping-cost
+-      :total (money/add merchandise tax-due shipping-cost)})))
++     (cond-> {:lines net-lines
++              :subtotal goods
++              :discount discount
++              :tax tax-due
++              :shipping shipping-cost
++              :total (money/add merchandise tax-due shipping-cost)}
++       coupon (assoc :coupon coupon)))))
+diff --git a/src/shop/schema.clj b/src/shop/schema.clj
+index c28e7e0..c5dd495 100644
+--- a/src/shop/schema.clj
++++ b/src/shop/schema.clj
+@@ -23,6 +23,10 @@
+   "A number of units: at least one."
+   [:int {:min 1}])
+ 
++(def Coupon
++  "A coupon code: a non-empty string."
++  [:string {:min 1}])
++
+ (def Product
+   "A catalog entry."
+   [:map
+@@ -77,6 +81,7 @@
+    [:cart Cart]
+    [:customer Customer]
+    [:region {:optional true} :keyword]
++   [:coupon {:optional true} Coupon]
+    [:discounts {:optional true} [:sequential Discount]]])
+ 
+ (def LineItem
+@@ -90,6 +95,7 @@
+   [:map
+    [:items [:vector LineItem]]
+    [:region {:optional true} :keyword]
++   [:coupon {:optional true} Coupon]
+    [:discounts {:optional true} [:vector Discount]]])
+ 
+ (def OrderBody
+@@ -98,6 +104,7 @@
+    [:items [:vector {:min 1} LineItem]]
+    [:customer Customer]
+    [:region {:optional true} :keyword]
++   [:coupon {:optional true} Coupon]
+    [:discounts {:optional true} [:vector Discount]]])
+ 
+ (def OrderEventBody
+diff --git a/test/shop/config_test.clj b/test/shop/config_test.clj
+index 7d20f72..8f1e7f5 100644
+--- a/test/shop/config_test.clj
++++ b/test/shop/config_test.clj
+@@ -9,6 +9,13 @@
+     (is (= :nl (:default-region config)))
+     (is (= #{:domestic :eu :world} (set (keys (get-in config [:shipping :zones])))))
+     (is (= 40 (get-in config [:inventory "TSHIRT-M"]))))
++  (testing "coupons are configured with a discount and optional conditions"
++    (let [coupons (:coupons (config/load-config))]
++      (is (= #{"WELCOME10" "BOOKWORM" "SPRING5"} (set (keys coupons))))
++      (is (= {:discount {:discount/type :discount/percentage :percent 10}} (get coupons "WELCOME10")))
++      (is (= 5000 (get-in coupons ["BOOKWORM" :min-subtotal])))
++      (is (= #inst "2026-06-01T00:00:00Z" (get-in coupons ["SPRING5" :expires-at])))
++      (is (instance? java.util.Date (get-in coupons ["SPRING5" :expires-at])))))
+   (testing "overrides are merged deeply"
+     (let [config (config/load-config {:tax-rates {:nl {:standard 22}}})]
+       (is (= 22 (get-in config [:tax-rates :nl :standard])))
+diff --git a/test/shop/http_test.clj b/test/shop/http_test.clj
+index 9ff725e..dba33a7 100644
+--- a/test/shop/http_test.clj
++++ b/test/shop/http_test.clj
+@@ -98,6 +98,30 @@
+         (is (= 9028 (get-in body [:total :amount])))))
+     (testing "quoting reserves nothing"
+       (is (= 40 (inventory/available (:store system) "TSHIRT-M"))))
++    (testing "a coupon arrives as a JSON string"
++      (let [{:keys [status body]}
++            (POST app "/cart/quote" (assoc order-body :coupon "WELCOME10"))]
++        (is (= 200 status))
++        (is (= "WELCOME10" (:coupon body)))
++        (is (= 800 (get-in body [:discount :amount])))
++        (is (= 8772 (get-in body [:total :amount])))))
++    (testing "coupons that cannot be used are refused"
++      (let [app-now (http/app (support/test-system {:clock (constantly (java.time.Instant/parse "2026-07-01T00:00:00Z"))}))]
++        (is (= [422 "coupon/unknown"]
++               (status-and-type (POST app "/cart/quote" (assoc order-body :coupon "NOPE")))))
++        (is (= [422 "coupon/not-applicable"]
++               (status-and-type (POST app "/cart/quote"
++                                      (-> order-body
++                                          (update :items (fn [_] [{:sku "BOOK-SICP" :qty 1}]))
++                                          (assoc :coupon "BOOKWORM"))))))
++        (is (= [410 "coupon/expired"]
++               (status-and-type (POST app-now "/cart/quote"
++                                      (-> order-body
++                                          (update :items (fn [_] [{:sku "BOOK-SICP" :qty 2}]))
++                                          (assoc :coupon "SPRING5"))))))))
++    (testing "a coupon that is not a string is unprocessable"
++      (is (= [422 "schema/invalid"]
++             (status-and-type (POST app "/cart/quote" (assoc order-body :coupon ""))))))
+     (testing "what cannot be priced is unprocessable"
+       (is (= [422 "cart/unknown-sku"]
+              (status-and-type (POST app "/cart/quote" {:items [{:sku "NOPE" :qty 1}]}))))
+@@ -142,6 +166,26 @@
+       (is (= [422 "schema/invalid"]
+              (status-and-type (POST app "/orders/ORD-000001/events" {:type "teleport"})))))))
+ 
++(deftest orders-with-coupon-test
++  (let [system (support/test-system)
++        app (http/app system)]
++    (testing "POST /orders accepts a coupon"
++      (let [{:keys [status body]} (POST app "/orders" (assoc order-body :coupon "WELCOME10"))]
++        (is (= 201 status))
++        (is (= "WELCOME10" (get-in body [:order/coupon])))
++        (is (= 800 (get-in body [:order/totals :discount :amount])))
++        (is (= #{:subtotal :discount :tax :shipping :total}
++               (set (keys (get-in body [:order/totals])))))))
++    (testing "an unknown coupon is unprocessable and nothing is reserved"
++      (let [fresh (support/test-system)]
++        (is (= [422 "coupon/unknown"]
++               (status-and-type (POST (http/app fresh) (assoc order-body :coupon "NOPE")))))
++        (is (= 40 (inventory/available (:store fresh) "TSHIRT-M")))))
++    (testing "an expired coupon is gone"
++      (let [later (http/app (support/test-system {:clock (constantly (java.time.Instant/parse "2026-07-01T00:00:00Z"))}))]
++        (is (= [410 "coupon/expired"]
++               (status-and-type (POST later "/orders" (assoc order-body :coupon "SPRING5")))))))))
++
+ (deftest order-failures-test
+   (let [app (http/app (support/test-system))]
+     (testing "not enough stock"
+diff --git a/test/shop/orders_test.clj b/test/shop/orders_test.clj
+index 3372540..12bd9f2 100644
+--- a/test/shop/orders_test.clj
++++ b/test/shop/orders_test.clj
+@@ -59,6 +59,32 @@
+     (is (= (eur 9028) (get-in order [:order/totals :total])))
+     (is (= [(eur 3599) (eur 3598)] (mapv :net-total (:order/lines order))))))
+ 
++(deftest place-order-coupon-test
++  (let [system (support/test-system)
++        order (orders/place-order system (assoc request :coupon "WELCOME10"))]
++    (testing "the coupon is checked at the system clock and stored on the order"
++      (is (= "WELCOME10" (:order/coupon order)))
++      (is (= support/now (:order/created-at order)))
++      (is (= {:subtotal (eur 7997)
++              :discount (eur 800)
++              :tax (eur 1080)
++              :shipping (eur 495)
++              :total (eur 8772)}
++             (:order/totals order)))
++      (is (= ["BOOK-CLJ" "TSHIRT-M"] (mapv :sku (:order/lines order)))))
++    (testing "without a coupon the order carries no :order/coupon"
++      (is (not (contains? (orders/place-order (support/test-system) request) :order/coupon)))))
++  (testing "an unusable coupon refuses the order without a trace"
++    (let [system (support/test-system)]
++      (is (= :coupon/unknown
++             (thrown-type (orders/place-order system (assoc request :coupon "NOPE")))))
++      (is (= :coupon/not-applicable
++             (thrown-type (orders/place-order system
++                                              (-> request
++                                                  (assoc-in [:cart :items] {"BOOK-SICP" 1})
++                                                  (assoc :coupon "BOOKWORM"))))))
++      (is (= [] (orders/all-orders system))))))
++
+ (deftest place-order-failures-test
+   (let [system (support/test-system)
+         stock-before (inventory/snapshot (:store system))]
+diff --git a/test/shop/pricing_test.clj b/test/shop/pricing_test.clj
+index 198f68f..52e1116 100644
+--- a/test/shop/pricing_test.clj
++++ b/test/shop/pricing_test.clj
+@@ -4,7 +4,8 @@
+             [shop.catalog :as catalog]
+             [shop.config :as config]
+             [shop.pricing :as pricing]
+-            [shop.test-support :refer [eur thrown-type]]))
++            [shop.test-support :refer [eur thrown-type]])
++  (:import (java.time Instant)))
+ 
+ (def shop-config (config/load-config))
+ (def shop-catalog (catalog/load-catalog))
+@@ -90,3 +91,56 @@
+     (is (= (eur 0) (:total (pricing/quote-cart shop-config shop-catalog cart/empty-cart)))))
+   (is (= :cart/unknown-sku
+          (thrown-type (pricing/quote-cart shop-config shop-catalog {:items {"NOPE" 1}})))))
++
++(def spring
++  "A moment before SPRING5 expires."
++  (Instant/parse "2026-03-02T10:15:30Z"))
++
++(deftest quote-cart-coupon-test
++  (testing "the coupon counts as one more discount and names itself in the quote"
++    (let [quoted (pricing/quote-cart shop-config shop-catalog a-cart {:coupon "WELCOME10" :now spring})]
++      (is (= "WELCOME10" (:coupon quoted)))
++      (is (= {:subtotal (eur 7997)
++              :discount (eur 800)
++              :tax (eur 1080)
++              :shipping (eur 495)
++              :total (eur 8772)}
++             (dissoc quoted :lines :coupon)))))
++  (testing "without a coupon there is no :coupon key"
++    (is (not (contains? (pricing/quote-cart shop-config shop-catalog a-cart) :coupon))))
++  (testing "a coupon may restrict its discount to a category and a minimum subtotal"
++    (let [books {:items {"BOOK-SICP" 1 "BOOK-GEB" 1}}]
++      (is (= (eur 1738) (:discount (pricing/quote-cart shop-config shop-catalog books {:coupon "BOOKWORM" :now spring}))))
++      (is (= :coupon/not-applicable
++             (thrown-type (pricing/quote-cart shop-config shop-catalog {:items {"BOOK-SICP" 1}}
++                                              {:coupon "BOOKWORM" :now spring}))))
++      (is (= {:type :coupon/not-applicable :coupon "BOOKWORM" :min-subtotal 5000}
++             (try
++               (pricing/quote-cart shop-config shop-catalog {:items {"BOOK-SICP" 1}}
++                                   {:coupon "BOOKWORM" :now spring})
++               (catch clojure.lang.ExceptionInfo e
++                 (ex-data e)))))))
++  (testing "expired coupons are refused, from their expiry on"
++    (is (= :coupon/expired
++           (thrown-type (pricing/quote-cart shop-config shop-catalog a-cart
++                                            {:coupon "SPRING5"
++                                             :now (Instant/parse "2026-06-01T00:00:00Z")}))))
++    (testing "expiry is checked before the minimum subtotal"
++      (is (= :coupon/expired
++             (thrown-type (pricing/quote-cart shop-config shop-catalog {:items {"TEA-100" 1}}
++                                              {:coupon "SPRING5"
++                                               :now (Instant/parse "2026-07-01T00:00:00Z")})))))
++    (is (= (eur 500) (:discount (pricing/quote-cart shop-config shop-catalog a-cart {:coupon "SPRING5" :now spring})))))
++  (testing "unknown coupons are refused"
++    (is (= {:type :coupon/unknown :coupon "NOPE"}
++           (try
++             (pricing/quote-cart shop-config shop-catalog a-cart {:coupon "NOPE" :now spring})
++             (catch clojure.lang.ExceptionInfo e
++               (ex-data e))))))
++  (testing "the coupon discount still counts towards the cap at the subtotal"
++    (is (= (eur 7997)
++         (:discount (pricing/quote-cart shop-config shop-catalog a-cart
++                                        {:coupon "WELCOME10"
++                                         :now spring
++                                         :discounts [{:discount/type :discount/percentage :percent 60}
++                                                     {:discount/type :discount/percentage :percent 60}]}))))))
+diff --git a/test/shop/schema_test.clj b/test/shop/schema_test.clj
+index 6e6d674..56db215 100644
+--- a/test/shop/schema_test.clj
++++ b/test/shop/schema_test.clj
+@@ -37,7 +37,11 @@
+   (is (nil? (schema/validate schema/OrderRequest
+                              (assoc request
+                                     :region :de
++                                    :coupon "WELCOME10"
+                                     :discounts [{:discount/type :discount/fixed :amount 500}]))))
++  (testing "the coupon is an optional non-empty string"
++    (is (some? (schema/validate schema/OrderRequest (assoc request :coupon ""))))
++    (is (some? (schema/validate schema/OrderRequest (assoc request :coupon 42)))))
+   (testing "the customer needs a name and a plausible e-mail address"
+     (is (some? (schema/validate schema/OrderRequest (assoc-in request [:customer :email] "ada.example.com"))))
+     (is (= {:customer ["missing required key"]}

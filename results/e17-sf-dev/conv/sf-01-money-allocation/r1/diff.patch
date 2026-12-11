@@ -1,0 +1,215 @@
+diff --git a/src/shop/money.clj b/src/shop/money.clj
+index da95182..828b255 100644
+--- a/src/shop/money.clj
++++ b/src/shop/money.clj
+@@ -43,36 +43,61 @@
+   [currency amounts]
+   (reduce add (zero currency) amounts))
+ 
+-(defn- round-half-up
+-  "Rounds a rational number to the nearest long, ties away from zero."
++(defn- round-half-away-from-zero
++  "Rounds a rational number to the nearest long, ties away from zero: 2.5
++  becomes 3 and -2.5 becomes -3."
+   [x]
+-  (if (ratio? x)
+-    (let [n (numerator x)
+-          d (denominator x)
+-          fraction (mod n d)
+-          floor (quot (- n fraction) d)]
+-      (long (if (< (* 2 fraction) d)
+-              floor
+-              (inc floor))))
+-    (long x)))
++  (let [sign (if (neg? x) -1 1)
++        magnitude (abs x)]
++    (if (ratio? magnitude)
++      (let [n (numerator magnitude)
++            d (denominator magnitude)
++            fraction (mod n d)
++            floor (quot (- n fraction) d)]
++        ;; below the midpoint the magnitude rounds down, on and above it up
++        (* sign (if (< (* 2 fraction) d) floor (inc floor))))
++      (* sign (long magnitude)))))
+ 
+ (defn multiply
+   "Multiplies `m` by `factor` (any number), rounding half away from zero."
+   [m factor]
+-  (update m :amount #(round-half-up (* % (rationalize factor)))))
++  (update m :amount #(round-half-away-from-zero (* % (rationalize factor)))))
+ 
+ (defn percentage
+   "`percent` percent of `m`, e.g. (percentage m 21) for 21%."
+   [m percent]
+   (multiply m (/ (rationalize percent) 100)))
+ 
++(defn- lucky-indices
++  "The indices of the `leftover` parts among `shares` that get an extra minor
++  unit: the parts with the largest remainder of the division by `total`,
++  earlier parts first when remainders are equal. Every index is considered on
++  its own, so parts that happen to have the same remainder all rank by their
++  position."
++  [shares total leftover]
++  (->> shares
++       (map-indexed (fn [i share] [i (rem share total)]))
++       (sort (fn [[i remaining] [j other-remaining]]
++               (if (= remaining other-remaining)
++                 (< i j)
++                 (> remaining other-remaining))))
++       (take leftover)
++       (map first)
++       set))
++
+ (defn allocate
+   "Splits `m` into one part per ratio, proportional to `ratios` (non-negative
+-  integers), without losing a minor unit: every part is first rounded towards
+-  zero and the minor units left over go, one each, to the parts with the
+-  largest remainders (earlier parts first when remainders tie).
++  integers), without losing a minor unit: every part is first rounded down and
++  the minor units left over go, one each, to the parts with the largest
++  remainders (earlier parts first when remainders tie).
++
++    (allocate (money 100 :EUR) [1 1 1]) ;=> amounts 34, 33 and 33
++
++  A negative amount splits into the parts of its absolute value with the sign
++  flipped, so that reversing an allocation and adding the two parts up again
++  comes out at zero:
+ 
+-    (allocate (money 100 :EUR) [1 1 1]) ;=> amounts 34, 33 and 33"
++    (allocate (money -100 :EUR) [1 1 1]) ;=> amounts -34, -33 and -33"
+   [{:keys [amount currency]} ratios]
+   (let [total (reduce + ratios)]
+     (when-not (pos? total)
+@@ -81,13 +106,7 @@
+     (let [sign (if (neg? amount) -1 1)
+           shares (mapv #(* (abs amount) %) ratios)
+           bases (mapv #(quot % total) shares)
+-          leftover (- (abs amount) (reduce + bases))
+-          largest-first (fn [[_ a] [_ b]] (compare b a))
+-          lucky (->> shares
+-                     (map-indexed (fn [i share] [i (rem share total)]))
+-                     (into (sorted-set-by largest-first))
+-                     (take leftover)
+-                     (into #{} (map first)))]
++          lucky (lucky-indices shares total (- (abs amount) (reduce + bases)))]
+       (vec (map-indexed (fn [i base]
+                           (money (* sign (cond-> base (lucky i) inc)) currency))
+                         bases)))))
+diff --git a/test/shop/money_test.clj b/test/shop/money_test.clj
+index 7130b69..26a7064 100644
+--- a/test/shop/money_test.clj
++++ b/test/shop/money_test.clj
+@@ -21,18 +21,45 @@
+     (is (= (eur 420) (money/multiply (eur 1999) 0.21)))
+     (is (= (eur 333) (money/multiply (eur 1000) 1/3)))
+     (is (= (eur 667) (money/multiply (eur 1000) 2/3))))
+-  (testing "half a cent is rounded up"
+-    (is (= (eur 3) (money/multiply (eur 5) 1/2)))))
++  (testing "half a cent is rounded away from zero"
++    (is (= (eur 3) (money/multiply (eur 5) 1/2)))
++    (is (= (eur -3) (money/multiply (eur -5) 1/2)))
++    (is (= (eur -167) (money/multiply (eur -1850) 9/100)))
++    (is (= (eur -166) (money/multiply (eur -1840) 9/100)))
++    (testing "and negative amounts mirror their positive counterparts"
++      (is (= (money/subtract (eur 0) (money/multiply (eur 1850) 9/100))
++             (money/multiply (eur -1850) 9/100))))))
+ 
+ (deftest percentage-test
+   (is (= (eur 2100) (money/percentage (eur 10000) 21)))
+   (is (= (eur 420) (money/percentage (eur 1999) 21)))
+-  (is (= (eur 31) (money/percentage (eur 250) 12.5))))
++  (is (= (eur 31) (money/percentage (eur 250) 12.5)))
++  (testing "negative amounts, so that a credit note mirrors the invoice"
++    (is (= (eur -2100) (money/percentage (eur -10000) 21)))
++    (is (= (eur -420) (money/percentage (eur -1999) 21)))
++    (is (= (eur -31) (money/percentage (eur -250) 12.5)))))
+ 
+ (deftest allocate-test
+   (testing "no cent is lost"
+     (is (= [(eur 34) (eur 33) (eur 33)] (money/allocate (eur 100) [1 1 1])))
+     (is (= [(eur 667) (eur 333)] (money/allocate (eur 1000) [2 1]))))
++  (testing "every share is rounded down and the leftovers go to the largest remainders"
++    (is (= [(eur 495) (eur 200) (eur 200)] (money/allocate (eur 895) [4950 1999 1999])))
++    (is (= [(eur 327) (eur 247) (eur 426)] (money/allocate (eur 1000) [4900 3700 6400]))))
++  (testing "equal remainders are settled by position, not collapsed into one"
++    ;; three equal remainders and one leftover cent: the first part wins
++    (is (= [(eur 334) (eur 333) (eur 333)] (money/allocate (eur 1000) [1 1 1])))
++    ;; the three shares below all have the same remainder of 10000
++    (is (= [(eur 327) (eur 247) (eur 426)] (money/allocate (eur 1000) [4900 3700 6400]))))
++  (testing "whatever the ratios and the amount, the parts add up to the whole"
++    (doseq [ratios [[1 1 1 1 1] [1 2 3 4 5 6 7] [10 10 10 10 10 10 10 10 10 10]]
++            amount (range 1 300)]
++      (is (= amount (reduce + (map :amount (money/allocate (eur amount) ratios))))
++          (str (money/allocate (eur amount) ratios) " from " amount " over " ratios))))
++  (testing "a negative amount splits into the positive parts with the sign flipped"
++    (is (= [(eur -34) (eur -33) (eur -33)] (money/allocate (eur -100) [1 1 1])))
++    (is (= [(eur -495) (eur -200) (eur -200)] (money/allocate (eur -895) [4950 1999 1999])))
++    (is (= [(eur -327) (eur -247) (eur -426)] (money/allocate (eur -1000) [4900 3700 6400]))))
+   (testing "a zero ratio gets nothing"
+     (is (= [(eur 100) (eur 0)] (money/allocate (eur 100) [1 0]))))
+   (testing "ratios must add up to something"
+diff --git a/test/shop/pricing_test.clj b/test/shop/pricing_test.clj
+index 198f68f..58cdec2 100644
+--- a/test/shop/pricing_test.clj
++++ b/test/shop/pricing_test.clj
+@@ -3,6 +3,7 @@
+             [shop.cart :as cart]
+             [shop.catalog :as catalog]
+             [shop.config :as config]
++            [shop.money :as money]
+             [shop.pricing :as pricing]
+             [shop.test-support :refer [eur thrown-type]]))
+ 
+@@ -90,3 +91,52 @@
+     (is (= (eur 0) (:total (pricing/quote-cart shop-config shop-catalog cart/empty-cart)))))
+   (is (= :cart/unknown-sku
+          (thrown-type (pricing/quote-cart shop-config shop-catalog {:items {"NOPE" 1}})))))
++
++(defn- line-shares
++  "What every line of `quoted` had taken off it by the discount."
++  [quoted]
++  (mapv (fn [line] (money/subtract (:line-total line) (:net-total line))) (:lines quoted)))
++
++(deftest discount-spreading-test
++  (testing "identical lines are treated alike and no cent is lost"
++    (let [cart {:items {"HOODIE-M" 1 "TSHIRT-L" 1 "TSHIRT-M" 1}}
++          quoted (pricing/quote-cart shop-config shop-catalog cart
++                                     {:discounts [{:discount/type :discount/percentage :percent 10}]})
++          shares (line-shares quoted)]
++      ;; 89.48 of goods, 8.95 off, spread 4.95 / 2.00 / 2.00
++      (is (= (eur 895) (:discount quoted)))
++      (is (= [(eur 495) (eur 200) (eur 200)] shares))
++      (is (= [(eur 4455) (eur 1799) (eur 1799)] (mapv :net-total (:lines quoted))))
++      (is (= (eur 10240) (:total quoted)))))
++  (testing "all-equal remainders still add up to the discount"
++    (let [cart {:items {"BOOK-GEB" 2 "COFFEE-1KG" 2 "KETTLE" 1}}
++          quoted (pricing/quote-cart shop-config shop-catalog cart
++                                     {:discounts [{:discount/type :discount/fixed :amount 1000}]})
++          shares (line-shares quoted)]
++      (is (= (eur 1000) (:discount quoted)))
++      (is (= [(eur 4573) (eur 3453) (eur 5974)] (mapv :net-total (:lines quoted))))
++      (is (= [(eur 327) (eur 247) (eur 426)] shares))
++      (is (= (eur 1000) (money/sum :EUR shares)))))
++  (testing "the spread shares always add up to the discount"
++    (doseq [items [{:items {"HOODIE-M" 1 "TSHIRT-L" 1 "TSHIRT-M" 1}}
++                   {:items {"BOOK-GEB" 2 "COFFEE-1KG" 2 "KETTLE" 1}}
++                   {:items {"TSHIRT-M" 1 "TSHIRT-L" 1 "SOCKS-3PK" 3 "TEA-100" 7 "CHOC-BAR" 11}}]
++            percent [10 12.5 21 33 3]
++            :let [quoted (pricing/quote-cart shop-config shop-catalog items
++                                             {:discounts [{:discount/type :discount/percentage
++                                                           :percent percent}]})]]
++      (is (= (money/sum :EUR (line-shares quoted)) (:discount quoted))
++          (str percent "% off " items)))))
++
++(deftest credit-notes-mirror-invoices-test
++  (testing "tax on a negative amount is the invoice tax with the sign flipped"
++    (let [invoice-line {:product {:tax-class :reduced}
++                        :line-total (eur 1850)
++                        :net-total (eur 1850)}
++          credit-line (assoc invoice-line
++                             :line-total (money/subtract (eur 0) (eur 1850))
++                             :net-total (money/subtract (eur 0) (eur 1850)))]
++      (is (= (eur 167) (money/percentage (:net-total invoice-line) 9)))
++      (is (= (eur -167) (money/percentage (:net-total credit-line) 9)))
++      (is (= (eur 0) (money/add (pricing/tax shop-config :nl [invoice-line])
++                                (pricing/tax shop-config :nl [credit-line])))))))
