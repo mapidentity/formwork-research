@@ -21,6 +21,9 @@
      bb -m bench.editbench run --exp NAME --ifaces write,edit,form,sexp,patch,lines --variants none,high [--items GLOB] [--reps N] [--workers N]
                                [--one-response true]   tell the model that it gets one response only (system prompt)
                                [--worker-base N]       first sandbox user id (default 131)
+                               [--context src|all]     add the other project files to the prompt (sources and
+                                                       resources, or these and the tests)
+                               [--context-position before|after]   where they stand relative to the file to change
      bb -m bench.editbench summary --exp NAME"
   (:require [babashka.fs :as fs]
             [bench.llm :as llm]
@@ -175,11 +178,39 @@
 (def system-prompt
   "You are an expert Clojure developer making one precise change to one file. Make the change with the provided tool; do not reply with code in your message. Change only what the task requires and keep everything else exactly as it is.")
 
-(defn- user-prompt [item text iface]
-  (str "File `" (:file item) "`:\n\n```clojure\n"
-       (if (:numbered? iface) (numbered text) text)
-       (when-not (str/ends-with? text "\n") "\n")
-       "```\n\nTask: " (:instruction item)))
+(defn context-files
+  "Other files of the project that are put into the prompt as context: level \"src\" = sources
+   and resources, \"all\" = these and the tests; never the file the item changes."
+  [level target]
+  (when-let [dirs (case level "src" ["src" "resources"] "all" ["src" "resources" "test"] nil)]
+    (->> dirs
+         (mapcat #(fs/glob (str base-dir "/" %) "**"))
+         (filter fs/regular-file?)
+         (map #(str (fs/relativize base-dir %)))
+         (remove #{target})
+         sort)))
+
+(defn- context-block [level target]
+  (when-let [files (seq (context-files level target))]
+    (str "Other files of the project, for reference only (they must not be changed):\n\n"
+         (str/join "\n"
+                   (for [f files :let [t (slurp (str base-dir "/" f))]]
+                     (str "File `" f "`:\n\n```clojure\n" t (when-not (str/ends-with? t "\n") "\n") "```\n"))))))
+
+(defn- user-prompt
+  "The file and the change request. With a context level, the other project files are added
+   before the file (position \"before\": the file to change stands directly above the task) or
+   between the file and the task (\"after\")."
+  [item text iface & [{:keys [context position]}]]
+  (let [file-part (str "File `" (:file item) "`:\n\n```clojure\n"
+                       (if (:numbered? iface) (numbered text) text)
+                       (when-not (str/ends-with? text "\n") "\n")
+                       "```\n\n")
+        ctx (context-block context (:file item))]
+    (cond
+      (nil? ctx) (str file-part "Task: " (:instruction item))
+      (= "after" position) (str file-part ctx "\nTask (the change goes into `" (:file item) "`, shown first): " (:instruction item))
+      :else (str ctx "\n" file-part "Task (the change goes into `" (:file item) "`): " (:instruction item)))))
 
 ;; ------------------------------------------------------------------ checking
 
@@ -270,12 +301,12 @@
 (def one-response-note
   "You have this one response: make every tool call the change needs now; you will not see the results and cannot continue afterwards.")
 
-(defn run-trial! [{:keys [worker classpath item iface-id variant-id one-response?]}]
+(defn run-trial! [{:keys [worker classpath item iface-id variant-id one-response? context position]}]
   (let [iface (get interfaces iface-id)
         text (slurp (str base-dir "/" (:file item)))
         tools (mapv (fn [t] {:type "function" :function t}) (:tools iface))
         resp (llm/chat (merge {:messages [{:role "system" :content (cond-> system-prompt one-response? (str " " one-response-note))}
-                                          {:role "user" :content (user-prompt item text iface)}]
+                                          {:role "user" :content (user-prompt item text iface {:context context :position position})}]
                                :tools tools
                                :tool_choice "required"
                                :max_tokens 16384}
@@ -289,6 +320,7 @@
               :arg-chars (reduce + (map #(count (get-in % [:function :arguments] "")) (get-in resp [:message :tool_calls])))
               :file-chars (count text)
               :one-response (boolean one-response?)
+              :context context :context-position (when context (or position "before"))
               ;; the calls as the model made them, for reading failures afterwards
               :tool-calls (mapv (fn [c] {:name (get-in c [:function :name]) :arguments (get-in c [:function :arguments])})
                                 (get-in resp [:message :tool_calls]))}]
@@ -329,7 +361,7 @@
                    :check (select-keys result [:check :tests])
                    :diff-chars (Math/abs (- (count new-text) (count text))))))))))
 
-(defn run! [{:keys [exp items ifaces variants-sel reps workers one-response? worker-base]
+(defn run! [{:keys [exp items ifaces variants-sel reps workers one-response? worker-base context position]
              :or {worker-base 131}}]
   (let [out-file (str results-root "/" exp "/trials.jsonl")
         done (if (fs/exists? out-file)
@@ -338,7 +370,8 @@
                #{})
         jobs (shuffle (for [rep (range 1 (inc reps)) item items iface ifaces v variants-sel
                             :when (not (done [(:id item) iface v rep]))]
-                        {:item item :iface-id iface :variant-id v :rep rep :one-response? one-response?}))
+                        {:item item :iface-id iface :variant-id v :rep rep :one-response? one-response?
+                         :context context :position position}))
         queue (java.util.concurrent.LinkedBlockingQueue. ^java.util.Collection (vec jobs))
         lock (Object.)
         n (atom 0)]
@@ -401,6 +434,8 @@
                    :reps (parse-long (get opts "--reps" "1"))
                    :workers (parse-long (get opts "--workers" "3"))
                    :worker-base (parse-long (get opts "--worker-base" "131"))
-                   :one-response? (= "true" (get opts "--one-response"))})
+                   :one-response? (= "true" (get opts "--one-response"))
+                   :context (#{"src" "all"} (get opts "--context"))
+                   :position (#{"before" "after"} (get opts "--context-position"))})
       "summary" (summary (get opts "--exp")))
     (shutdown-agents)))
