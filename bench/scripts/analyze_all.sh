@@ -129,6 +129,7 @@ if have e17-sf-dev; then
   run e17-notes-effect python3 scripts/notes_effect.py e17-sf-dev:check e17-sf-dev:auto e17-sf-dev:auto-repl e17-sf-dev:auto-repl+map e17-sf-dev:conv
   run e17-reader-where python3 scripts/reader_where.py $S
   run e17-select    python3 scripts/select_e18.py e17-sf-dev
+  run e17-failures  python3 scripts/failures.py e17-sf-dev
   run e17-compare-tooling bb -m bench.compare e17-sf-dev:conv tooling=e17-sf-dev:check,e17-sf-dev:auto,e17-sf-dev:auto-repl,e17-sf-dev:auto-repl+map
   run e17-compare-map bb -m bench.compare e17-sf-dev:auto-repl e17-sf-dev:auto-repl+map
   run e17-compare-cmcp bb -m bench.compare e17-sf-dev:cmcp-repl e17-sf-dev:conv e17-sf-dev:auto-repl
@@ -155,5 +156,6 @@ EOF
   run e18-reader-where python3 scripts/reader_where.py $H
   run e18-final-code python3 scripts/final_code.py $H
   run e18-patterns python3 scripts/patterns.py $H
+  run e18-failures python3 scripts/failures.py e18-sf-heldout
 fi
 echo "tables in $OUT"
