@@ -17,6 +17,7 @@ BASE="e02-baseline:conv"
 have e08-st && BASE="e02-baseline:conv,e08-st:conv"
 run baseline-taxonomy   python3 scripts/taxonomy.py $(echo $BASE | tr ',' ' ')
 run baseline-phases     bb -m bench.analyze phases --exp e02-baseline
+run baseline-episodes   bb -m bench.analyze episodes --exp e02-baseline
 run baseline-behaviour  python3 scripts/behaviour.py "$BASE"
 run baseline-final-code python3 scripts/final_code.py "$BASE"
 run baseline-combined   python3 scripts/combined.py "conv=$BASE"
@@ -31,6 +32,8 @@ if have e08-st && have e08b-st-auto; then
         "repl-1=e08-st:repl#d560a53" "repl-2=e08-st:repl#7b04b84" "full-1=e08-st:full#d560a53" "full-2=e08-st:full#7b04b84"
   run e08-phases        bb -m bench.analyze phases --exp e08-st
   run e08b-phases       bb -m bench.analyze phases --exp e08b-st-auto
+  run e08-episodes      bb -m bench.analyze episodes --exp e08-st
+  run e08b-episodes     bb -m bench.analyze episodes --exp e08b-st-auto
   run e08-events        python3 scripts/events.py e08-st --failures
   run e08b-events       python3 scripts/events.py e08b-st-auto --failures --verify-notes
   run e08-taxonomy      sh -c 'for c in "$@"; do echo "== $c"; python3 scripts/taxonomy.py "$c"; echo; done' sh $A

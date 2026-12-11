@@ -115,10 +115,13 @@
                            (update-in [state :ms] (fnil + 0) ms)))
                      {} steps)
      :tags (frequencies (mapcat :tags steps))
-     :episodes (->> (partition-by :state steps)
-                    (remove #(#{:build :task-tests} (:state (first %))))
-                    (mapv (fn [ep] {:class (:state (first ep)) :from (:turn (first ep))
-                                    :turns (count ep) :out-tokens (reduce + (map :out-tokens ep))})))}))
+     ;; an episode still running at the last turn was never cleared: :open?
+     :episodes (let [parts (vec (partition-by :state steps))]
+                 (->> (map-indexed vector parts)
+                      (remove #(#{:build :task-tests} (:state (first (second %)))))
+                      (mapv (fn [[i ep]] {:class (:state (first ep)) :from (:turn (first ep))
+                                          :turns (count ep) :out-tokens (reduce + (map :out-tokens ep))
+                                          :open? (= i (dec (count parts)))}))))}))
 
 (defn load-analysed [exp config]
   (for [r (report/load-runs exp)
@@ -145,6 +148,23 @@
                          (name p) turns (* 100.0 (/ turns (max 1 total-turns)))
                          out (* 100.0 (/ out (max 1 total-out))) with n (/ (double turns) (max 1 n))))))))
 
+(defn episodes-report
+  "How long does it take to get out of an error? Fix episodes (consecutive turns with the same
+   unresolved error class) per configuration: count, length in turns, and the episodes that
+   were still open when the run ended."
+  [exp config]
+  (doseq [[cfg rs] (sort-by key (group-by :config (load-analysed exp config)))
+          :let [eps (for [r rs e (:episodes r)] (assoc e :pass (boolean (:pass r))))]]
+    (println (format "\n== %s  (%d runs, %d fix episodes)" cfg (count rs) (count eps)))
+    (println (format "%-20s %8s %8s %8s %8s %10s %18s" "class" "episodes" "median" "p90" "max" "> 5 turns" "open at the end"))
+    (doseq [[cls es] (sort-by #(.indexOf ^java.util.List phase-order (key %)) (group-by :class eps))
+            :let [ts (vec (sort (map :turns es)))
+                  q (fn [p] (ts (min (dec (count ts)) (int (* p (count ts))))))
+                  open (filter :open? es)]]
+      (println (format "%-20s %8d %8d %8d %8d %10d %18s" (name cls) (count es) (q 0.5) (q 0.9) (peek ts)
+                       (count (filter #(> % 5) ts))
+                       (str (count open) " (" (count (remove :pass open)) " in failed runs)"))))))
+
 (defn runs-report [exp config]
   (println (format "%-12s %-30s %3s %5s %5s | %s" "config" "task" "rep" "pass" "turns" "turns by phase (build / task tests / reader / compile / exec / test)   episodes"))
   (doseq [r (sort-by (juxt :config :task :rep) (load-analysed exp config))]
@@ -168,5 +188,6 @@
         config (get opts "--config")]
     (case cmd
       "phases" (phases-report exp config)
+      "episodes" (episodes-report exp config)
       "runs" (runs-report exp config)
       "tags" (tags-report exp config))))

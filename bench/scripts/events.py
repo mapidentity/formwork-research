@@ -48,7 +48,7 @@ for cfg in sorted(by_cfg):
     checks = collections.Counter(); verify = collections.Counter(); verify_ms = []
     verify_chars = 0; own_after_verify = 0
     repairs = []; examples = {}
-    repl = collections.Counter(); green_in_repl_red_fresh = 0
+    repl = collections.Counter(); green_in_repl_red_fresh = 0; fresh_kind = collections.Counter()
     for r in rs:
         seen = set()
         for e in trace(r):
@@ -91,6 +91,17 @@ for cfg in sorted(by_cfg):
         if last_repl_test is not None and not r.get("pass"):
             if TL.test_outcome(last_repl_test.get("result")) == "pass":
                 green_in_repl_red_fresh += 1
+                # what did the fresh JVM say? Code that no longer loads there is the signature of
+                # state that only existed in the REPL; failing assertions are a gap in the visible tests
+                ev = r.get("eval") or {}
+                ef = f"{root}/{r['config']}/{r['task']}/r{r['rep']}/eval.txt"
+                etext = open(ef, errors="replace").read() if os.path.exists(ef) else ""
+                if ev.get("timed-out") or (not etext.strip() and not ev.get("summary")):
+                    fresh_kind["hidden tests did not finish"] += 1
+                elif re.search(r"Syntax error|Could not locate|Unable to resolve|No such var|No such namespace|CompilerException", etext) and not ev.get("summary"):
+                    fresh_kind["does not load in a fresh JVM (state that only the REPL had)"] += 1
+                else:
+                    fresh_kind["loads, hidden assertions fail (not covered by the visible tests)"] += 1
     print(f"\n== {cfg}: {n} runs, {sum(1 for r in rs if r.get('pass'))} passed")
     print("  tools per run: " + ", ".join(f"{t} {c / n:.1f} ({runs_with[t]}/{n} runs)" for t, c in tools.most_common()))
     print("  tests started through: " + (", ".join(f"{k} {v / n:.2f}/run" for k, v in tests.most_common()) or "-"))
@@ -99,7 +110,8 @@ for cfg in sorted(by_cfg):
         print("  checks: " + ", ".join(f"{k} {v}" for k, v in sorted(checks.items())))
     if repl:
         print("  REPL: " + ", ".join(f"{k} {v}" for k, v in repl.most_common()) +
-              f"; runs whose last clj_test run was green but whose hidden tests failed: {green_in_repl_red_fresh}")
+              f"; runs whose last clj_test run was green but whose hidden tests failed: {green_in_repl_red_fresh}"
+              + (" (" + ", ".join(f"{k}: {v}" for k, v in fresh_kind.items()) + ")" if fresh_kind else ""))
     if verify:
         print(f"  verify: {sum(verify.values()) / n:.1f} automatic test runs per run ({dict(verify)}), mean {sum(verify_ms) / max(1, len(verify_ms)) / 1000:.1f} s, {verify_chars / n:.0f} note characters per run")
     if "--verify-notes" in flags:
