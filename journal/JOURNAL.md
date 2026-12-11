@@ -1326,3 +1326,11 @@ Already corrected before the report arrived: the split of the unclosed-string ep
 **Not independently checked:** Sections 5, 6 and 10, the appendices, the two embedding rows of 7.9, and the corrections of this last check themselves.
 
 **What I would do next with more time [J]:** find the cause of the batch difference before any further single-request experiment (a plain replicate every hour for a day, with the server's timings and seed logged); the unclosed-string note; then roadmap items 1 and 2 of Section 11.2.
+
+## 20:2x — Full-access key received; read-only discovery
+
+[M] The user placed a full-access key in `/workspace/unsloth-full-access.key` (git-ignored). It was world-readable; made root-only (`chmod 600`) before use, since the sandbox users run model-written code. Only GET requests were made; nothing on the server was changed.
+
+- Every route that answered 403 to the inference key answers 200: `/slots`, `/metrics`, `/v1/fine_tuning/jobs` (none), `/api/models/loras` (none), `/api/train/status` (idle, "Ready to train"), `/api/train/runs` (none), `/api/models/checkpoints` (none), `/openapi.json` (667 routes, Unsloth backend 2026.12.4).
+- Hardware: one NVIDIA RTX 4090, 24 GB, of which 23.4 GB are in use by the loaded inference model (0.12 GB free); CUDA 12.8, torch 2.11, transformers 5.5.4; disk 371 GB free of 884.
+- Consequence [J]: any training run needs the GPU the served model occupies, so it means unloading the model (stopping inference for everyone using the server). Not done; needs the user's decision.
