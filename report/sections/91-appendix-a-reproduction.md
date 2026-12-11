@@ -69,6 +69,7 @@ The experiments stopped early (E04–E07, Appendix C) used the same runner with 
 | Turns and calls before the first change, two arms compared by task (Section 7.7) | `python3 scripts/explore_compare.py EXP:BASE EXP:OTHER` |
 | Turns per phase, two arms compared by task; experiments pooled with `+` (Section 7.8) | `python3 scripts/phase_compare.py EXP[+EXP]:BASE EXP[+EXP]:OTHER` |
 | Two arms over several experiments pooled (Section 7.8, all 17 storefront tasks) | `bb -m bench.compare conv=e17-sf-dev:conv,e18-sf-heldout:conv check=e17-sf-dev:check,e18-sf-heldout:check` |
+| The checks alone against the baseline over all three task sets (Section 7.8, last table) | `bb -m bench.compare conv=e08-st:conv,e17-sf-dev:conv,e18-sf-heldout:conv check=e08-st:check,e17-sf-dev:check,e18-sf-heldout:check` |
 | Repairs that reversed the edit before them (Section 7.2) | `python3 scripts/repair_undo_replay.py EXP …` |
 | Tools called, per configuration (Section 7.6) | `python3 scripts/tool_usage.py EXP[:CONFIG] …` |
 | Failed runs with what the hidden tests reported | `python3 scripts/failures.py EXP` |

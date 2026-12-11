@@ -197,6 +197,7 @@ EOF
   run e18-phase-compare sh -c 'python3 scripts/phase_compare.py e18-sf-heldout:conv e18-sf-heldout:check; echo; python3 scripts/phase_compare.py e17-sf-dev:conv e17-sf-dev:check; echo; python3 scripts/phase_compare.py e17-sf-dev+e18-sf-heldout:conv e17-sf-dev+e18-sf-heldout:check'
   run e18-pooled-17   bb -m bench.compare conv=e17-sf-dev:conv,e18-sf-heldout:conv check=e17-sf-dev:check,e18-sf-heldout:check
   run repair-undo     python3 scripts/repair_undo_replay.py e08-st e08b-st-auto e17-sf-dev e18-sf-heldout
+  run check-vs-conv-all bb -m bench.compare conv=e08-st:conv,e17-sf-dev:conv,e18-sf-heldout:conv check=e08-st:check,e17-sf-dev:check,e18-sf-heldout:check
 fi
 # ---- State of the programme, totals, and the token counts of result formats (if measured)
 run status-table python3 scripts/status_table.py

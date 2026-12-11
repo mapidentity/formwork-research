@@ -1715,6 +1715,19 @@ One failure at the turn limit and one unnoticed change of behaviour in each arm.
 - *What does not hold as a general statement.* That a run with checks needs fewer turns or less output as a whole. The development tasks showed 14% fewer turns and 24% fewer output tokens; the eight new tasks show neither, and neither did this configuration on the standalone tasks (−6% turns, +7% output tokens, Section 7.1). The two task sets differ in how much there was to save: the baseline spent 4.6 turns per run on unreadable files on the development tasks and 2.3 here, and was stopped by the turn limit in 8 of 18 runs there and in 3 of 24 here. The size of the saving therefore depends on how much nested code a task makes the model write, and on the tasks of this evaluation it disappears in the variation between runs.
 - *What was never shown.* A higher pass rate. The baseline passes 22 of 24 here and 18 of 18 on the development tasks; none of the tools examined in this report moved that number in either direction by an amount that the sample sizes could establish.
 
+**Everything there is on the checks alone against the baseline** [M]: the three experiments in which both arms ran interleaved, and their sum. The sum describes all 132 runs; it is not a confirmation, since two of the three task sets were used for development.
+
+| `check` against `conv` | Standalone tasks (7.1) | Storefront, development (7.7) | Storefront, held-out (here) | All three |
+|---|---|---|---|---|
+| Tasks; runs per arm | 8; 24 | 9; 18 | 8; 24 | 25; 66 |
+| Runs passed, baseline / checks | 20 / 23 (p = 0.34) | 18 / 17 (p = 1.0) | 22 / 22 (p = 1.0) | 60 / 62 (p = 0.74) |
+| Turns repairing an unreadable file | −51% (p = 0.31) | −73% (p = 0.021) | −66% (p = 0.12) | −67% (p = 0.001) |
+| Turns per run | −6% (p = 0.62) | −14% (p = 0.088) | +6% (p = 0.49) | −7% (p = 0.22) |
+| Output tokens per run | +7% (p = 0.66) | −24% (p = 0.019) | +5% (p = 0.58) | −11% (p = 0.10) |
+| Compute seconds per run | 0% (p = 0.99) | +10% (p = 0.76) | +8% (p = 0.41) | +6% (p = 0.75) |
+
+One row is the same in every column. The rows for turns and output tokens are a saving in one task set and none in the two others, and over everything a difference that 66 runs per arm do not establish.
+
 The consequence for the recommendation (Section 11) is one of wording, not of content: the checks are worth having because they remove a failure that is specific to Clojure, costs turns in a third to a half of the baseline's runs and occasionally costs the run — not because they make development measurably cheaper overall, which on new tasks they did not.
 
 
@@ -2045,7 +2058,7 @@ It does not solve what the remaining failures are made of: semantics of laziness
 - On the nine development tasks of the larger project (18 baseline runs against 72 with checks): turns repairing unreadable files −87% (4.6 → 0.6 per run, p < 0.001), turns per run −19% (33.1 → 26.9, p = 0.004), output tokens per run −24% (16.7k → 12.7k, p = 0.002), prompt tokens per run −33%. Section 7.7.
 - On eight held-out tasks of the same project (the configuration with the checks alone against the baseline, 24 runs each, design and reading rule fixed in advance, run once): turns repairing unreadable files −66% (2.3 → 0.8 per run; p = 0.12, the same direction and size as before, not established by this experiment alone; over all 17 tasks of the project −71%, p = 0.004). Section 7.8.
 - **Not demonstrated: a higher pass rate**, anywhere. On the standalone tasks all arms lie between 20 and 23 of 24; on the development tasks of the larger project the baseline passed 18 of 18 and the arms with checks 68 of 72 (p = 0.56); on the held-out tasks both arms passed 22 of 24.
-- **Not demonstrated as a general result: a lower total cost of a task.** The 19% fewer turns and 24% fewer output tokens of the development tasks did not reappear on the held-out tasks (+6% and +5% for the checks alone; the intervals, −8% to +21% and −15% to +24%, exclude a saving of the size seen before), and with the checks alone they were not there on the standalone tasks either (−6% turns, +7% output tokens). What is established is the removal of one kind of work, not a shorter run.
+- **Not demonstrated as a general result: a lower total cost of a task.** The 19% fewer turns and 24% fewer output tokens of the development tasks did not reappear on the held-out tasks (+6% and +5% for the checks alone; the intervals, −8% to +21% and −15% to +24%, exclude a saving of the size seen before), and with the checks alone they were not there on the standalone tasks either (−6% turns, +7% output tokens). Over all three task sets, for the checks alone against the baseline (25 tasks, 66 runs per arm; table at the end of Section 7.8): 62 against 60 runs passed, turns on unreadable files −67% (p = 0.001), turns −7% (p = 0.22), output tokens −11% (p = 0.10). What is established is the removal of one kind of work, not a shorter run.
 
 **4. Which improvements remain hypothetical?** [H] In order of expected value:
 
@@ -2392,6 +2405,7 @@ The experiments stopped early (E04–E07, Appendix C) used the same runner with 
 | Turns and calls before the first change, two arms compared by task (Section 7.7) | `python3 scripts/explore_compare.py EXP:BASE EXP:OTHER` |
 | Turns per phase, two arms compared by task; experiments pooled with `+` (Section 7.8) | `python3 scripts/phase_compare.py EXP[+EXP]:BASE EXP[+EXP]:OTHER` |
 | Two arms over several experiments pooled (Section 7.8, all 17 storefront tasks) | `bb -m bench.compare conv=e17-sf-dev:conv,e18-sf-heldout:conv check=e17-sf-dev:check,e18-sf-heldout:check` |
+| The checks alone against the baseline over all three task sets (Section 7.8, last table) | `bb -m bench.compare conv=e08-st:conv,e17-sf-dev:conv,e18-sf-heldout:conv check=e08-st:check,e17-sf-dev:check,e18-sf-heldout:check` |
 | Repairs that reversed the edit before them (Section 7.2) | `python3 scripts/repair_undo_replay.py EXP …` |
 | Tools called, per configuration (Section 7.6) | `python3 scripts/tool_usage.py EXP[:CONFIG] …` |
 | Failed runs with what the hidden tests reported | `python3 scripts/failures.py EXP` |

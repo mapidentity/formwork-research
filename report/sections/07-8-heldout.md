@@ -80,4 +80,17 @@ One failure at the turn limit and one unnoticed change of behaviour in each arm.
 - *What does not hold as a general statement.* That a run with checks needs fewer turns or less output as a whole. The development tasks showed 14% fewer turns and 24% fewer output tokens; the eight new tasks show neither, and neither did this configuration on the standalone tasks (−6% turns, +7% output tokens, Section 7.1). The two task sets differ in how much there was to save: the baseline spent 4.6 turns per run on unreadable files on the development tasks and 2.3 here, and was stopped by the turn limit in 8 of 18 runs there and in 3 of 24 here. The size of the saving therefore depends on how much nested code a task makes the model write, and on the tasks of this evaluation it disappears in the variation between runs.
 - *What was never shown.* A higher pass rate. The baseline passes 22 of 24 here and 18 of 18 on the development tasks; none of the tools examined in this report moved that number in either direction by an amount that the sample sizes could establish.
 
+**Everything there is on the checks alone against the baseline** [M]: the three experiments in which both arms ran interleaved, and their sum. The sum describes all 132 runs; it is not a confirmation, since two of the three task sets were used for development.
+
+| `check` against `conv` | Standalone tasks (7.1) | Storefront, development (7.7) | Storefront, held-out (here) | All three |
+|---|---|---|---|---|
+| Tasks; runs per arm | 8; 24 | 9; 18 | 8; 24 | 25; 66 |
+| Runs passed, baseline / checks | 20 / 23 (p = 0.34) | 18 / 17 (p = 1.0) | 22 / 22 (p = 1.0) | 60 / 62 (p = 0.74) |
+| Turns repairing an unreadable file | −51% (p = 0.31) | −73% (p = 0.021) | −66% (p = 0.12) | −67% (p = 0.001) |
+| Turns per run | −6% (p = 0.62) | −14% (p = 0.088) | +6% (p = 0.49) | −7% (p = 0.22) |
+| Output tokens per run | +7% (p = 0.66) | −24% (p = 0.019) | +5% (p = 0.58) | −11% (p = 0.10) |
+| Compute seconds per run | 0% (p = 0.99) | +10% (p = 0.76) | +8% (p = 0.41) | +6% (p = 0.75) |
+
+One row is the same in every column. The rows for turns and output tokens are a saving in one task set and none in the two others, and over everything a difference that 66 runs per arm do not establish.
+
 The consequence for the recommendation (Section 11) is one of wording, not of content: the checks are worth having because they remove a failure that is specific to Clojure, costs turns in a third to a half of the baseline's runs and occasionally costs the run — not because they make development measurably cheaper overall, which on new tasks they did not.
