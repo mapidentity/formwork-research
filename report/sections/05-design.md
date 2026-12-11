@@ -189,7 +189,7 @@ The brief lists prototypes worth trying and asks that those without sufficient v
 | Hook adapter | one command for hook-based harnesses, with settings for Qwen Code and Claude Code | Qwen Code 0.29.9: scripted sessions for every note type and one session with the model; Claude Code: synthetic events only | kept; the Claude Code settings are marked unverified |
 | MCP server | the optional tools over MCP, pending checks riding on the next call | scripted protocol session | experimental |
 | Clojure MCP extension; Psi extension | not built; clojure-mcp was measured as it is (7.6, 7.7) | — | not built |
-| Idiomatic Clojure skill | a page of guidance and four worked examples, as prompt variants | single-request experiment (7.5) | ⟨E14⟩ |
+| Idiomatic Clojure skill | seven lines of guidance and five before/after pairs, as prompt variants | single-request experiment (7.5) | ⟨E14⟩ |
 | Benchmark execution framework | tasks, sandbox, runners, analysis (`bench/`) | task validation; every experiment of this report | deliverable |
 | Training trajectory generator | selection and export of verified trajectories; repair episodes; tasks from seeded faults | run on this study's own data (Section 10) | kept as a pipeline |
 | Unsloth fine-tuning pipeline | a training script following the vendor's recipe | **not executed** (no training access, no GPU) | specification only |
