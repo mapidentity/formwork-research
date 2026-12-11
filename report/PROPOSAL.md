@@ -260,10 +260,11 @@ information gained per unit of effort. Items marked [H] rest on hypotheses, not 
 
 Small items that the reading of all 147 repairs suggests (report, Section 7.2), each a matter of
 hours plus a replay of those repairs as a regression set: when the edit that left a file
-unreadable deleted a line that opens a form, report that instead of repairing (5 of the 12 wrong
-repairs); let the note for a *removed* closer name the form it would have ended, and say that a
-missing opener would look the same (one right repair was disputed for ten turns); treat a line
-of clj-kondo output without a position as not reportable.
+unreadable deleted a line that opens a form, name that line in the repair note (5 of the 12
+wrong repairs follow such an edit; refusing to repair instead was replayed and would have
+refused more right repairs than wrong ones); let the note for a *removed* closer name the form
+it would have ended (one right repair was disputed for ten turns); treat a line of clj-kondo
+output without a position as not reportable.
 
 ## 13. Maintenance strategy
 

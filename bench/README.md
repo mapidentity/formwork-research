@@ -118,6 +118,7 @@ results (about half a minute; no model calls). The pieces:
 | `scripts/format_tokens.clj` | characters and tokens of the same tool result as compact text, JSON and EDN (the server's token counter; no generation) |
 | `scripts/compare_md.py`, `task_matrix.py`, `failures_md.py`, `exp_status.py`, `status_table.py` | Markdown renderings that the report includes as they are (`report/build.sh`): a `bench.compare` output as a table, passes per task and configuration, the failed runs, how complete an experiment's data is |
 | `scripts/programme.sh`, `after_programme.sh`, `after_tables.sh` | the unattended chain of the last experiments with its fixed rules; regeneration of the tables and of the report when each ends |
+| `scripts/repair_rule_replay.py` | replays a candidate rule ("do not repair after an edit that deleted an opening line") on the repairs that were read one by one (`results/repair-audit/`) |
 | `scripts/tmp_collisions.py` | runs in which a sandbox user met another user's file in the shared `/tmp` ("Permission denied" on a path there), with what the run did next |
 | `scripts/explore_compare.py` | turns and calls before the first change, two configurations compared by task (the project-map comparison of 7.7) |
 | `scripts/tmp_private.sh` | keeps sandbox users' files in the shared `/tmp` private to their owner (see Sandbox) |
