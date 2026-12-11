@@ -789,3 +789,8 @@ Question: is E09 biased against interfaces that need several calls, because a tr
 - `sexp` is not rescued: 12 → 7 of 35; 28 of its 35 trials still fail to apply, 27 of them because `old` is not a complete expression.
 
 [J] Reading for the report: the ranking of E09 stands; E09's protocol understates the text-based interfaces by a few points; the expression interface fails for a reason the instruction cannot touch.
+
+*15:37 — analysis plan for E17, written at 39 of 108 runs.* What I have already seen of E17 at this point: the pass/fail lines of the log as they arrive; every failed run (three, read to exclude harness defects); the dry run of the selection script (pass counts and output tokens per run of the four candidate arms at 26 and 35 runs); and, in a dry run of the analysis pipeline at 15:28 on 31 runs to check that the scripts work, the behaviour summary of four arms (turns per run, exploration turns, largest prompt). No paired comparison has been looked at.
+- Primary comparisons, as in E08 and as implied by the design: each arm against `conv`, paired by task (t-interval over the nine tasks, permutation test within tasks), for passes, turns, output tokens, compute seconds, tool seconds and turns spent on unreadable files. `auto-repl` against `auto-repl+map` for the map. `cmcp-repl` against `conv` and against `auto-repl`.
+- Secondary, declared now and therefore not blind: the four tooling arms pooled against `conv` (72 runs against 18). It will be labelled as such.
+- The selection for E18 is mechanical (script of 15:12) and not affected by any of this.
