@@ -15,6 +15,9 @@ repair that is not "kept in a passing run", `--show all` of every repair.
 """
 import collections, json, os, re, shutil, subprocess, sys, tempfile
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tracelib as TL
+
 TASKS = "/workspace/bench/tasks"
 RESULTS = "/workspace/results"
 
@@ -66,17 +69,16 @@ def is_test_run(ev):
     if ev["name"] in ("clj_test", "run_tests"):
         return True
     cmd = (ev.get("args") or {}).get("command") if isinstance(ev.get("args"), dict) else None
-    return bool(cmd and re.search(r"clojure\s+-[MX]:?\S*test|bb test|lein test", cmd))
+    return bool(cmd and TL.is_test_command(cmd))
 
 
 def test_status(ev):
-    res = ev.get("result") or ""
-    m = re.search(r"(\d+) failures?, (\d+) errors?", res)
-    if m:
-        return "pass" if m.group(1) == "0" and m.group(2) == "0" else f"fail ({m.group(1)}F {m.group(2)}E)"
-    if re.search(r"all \d+ pass|All \d+ tests pass", res):
-        return "pass"
-    return "no summary"
+    res = str(ev.get("result") or "")
+    outcome = TL.test_outcome(res)
+    if outcome == "fail":
+        m = re.search(r"(\d+) failures?, (\d+) errors?", res)
+        return f"fail ({m.group(1)}F {m.group(2)}E)" if m else "fail (did not finish or did not load)"
+    return outcome or "no summary"
 
 
 show = "open"
@@ -95,7 +97,11 @@ by_kind = collections.Counter()
 for spec in specs:
     exp, _, only = spec.partition(":")
     root = f"{RESULTS}/{exp}"
-    recs = [json.loads(l) for l in open(f"{root}/runs.jsonl")]
+    latest = {}
+    for l in open(f"{root}/runs.jsonl"):
+        rec = json.loads(l)
+        latest[(rec["config"], rec["task"], rec["rep"])] = rec       # a re-run replaces the earlier record
+    recs = list(latest.values())
     for r in recs:
         cfg, task, rep = r["config"], r["task"], r["rep"]
         if only and cfg != only:

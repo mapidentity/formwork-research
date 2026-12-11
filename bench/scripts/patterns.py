@@ -28,33 +28,11 @@ if "--ngrams" in args:
 if not args:
     sys.exit(__doc__)
 
-ROOT = "/workspace/results"
-TEST_CMD = re.compile(r"(?:^|[\s;&|(])(?:clojure|clj)\s+-[MX]:\S*test|bb\s+test\b")
-EVAL_CMD = re.compile(r"(?:^|[\s;&|(])(?:clojure|clj|bb)\s+(?:-M\s+)?-e\b|(?:clojure|clj)\s+-M\s+\S+\.clj|\bbb\s+\S+\.clj")
-WRITE_CMD = re.compile(r"(?<![0-9&>])>{1,2}(?![&>])\s*[^\s&]|\bsed\s+(-\w+\s+)*-i|\btee\b|<<\s*['\"]?\w+|\b(mv|cp|rm|mkdir|touch)\s|python3?\s+(-c|-\s)|perl\s+-[\w]*[pi]|git\s+(checkout|stash|apply|restore)")
-EDIT_TOOLS = {"edit", "write", "clj_replace_form", "clj_insert_form", "file_edit", "file_write",
-              "clojure_edit", "clojure_edit_replace_sexp", "replace_sexp"}
-TEST_TOOLS = {"clj_test"}
-EVAL_TOOLS = {"clj_eval", "clojure_eval"}
-LOOK_TOOLS = {"read", "read_file", "clj_outline", "grep", "glob_files", "LS", "list_nrepl_ports", "clojure_inspect_project"}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tracelib as TL
 
-
-def kind(ev):
-    name = ev.get("name")
-    meta = ev.get("meta") or {}
-    if name in EDIT_TOOLS: return "edit"
-    if name in TEST_TOOLS or meta.get("test-run"): return "test"
-    if name in EVAL_TOOLS: return "eval"
-    if name in LOOK_TOOLS: return "look"
-    if name == "bash":
-        cmd = (ev.get("args") or {}).get("command") or ""
-        if TEST_CMD.search(cmd): return "test"
-        if WRITE_CMD.search(cmd): return "edit"
-        if EVAL_CMD.search(cmd): return "eval"
-        if re.match(r"\s*(cd\s+\S+\s*(&&|;)\s*)?(ls|cat|grep|rg|find|head|tail|wc|sed\s+-n|tree|file|stat|pwd|echo|git\s+(status|diff|log|show))\b", cmd):
-            return "look"
-        return "shell"
-    return "shell"
+ROOT = TL.ROOT
+kind = TL.call_kind          # one definition of the call kinds for all scripts
 
 
 def turns_of(path):

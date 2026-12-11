@@ -14,6 +14,9 @@ Default output, per configuration:
 """
 import collections, glob, json, os, re, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tracelib as TL
+
 args = sys.argv[1:]
 flags = {a for a in args if a.startswith("--") and a != "--config"}
 config = None
@@ -27,8 +30,6 @@ for line in open(f"{root}/runs.jsonl"):
     r = json.loads(line)
     runs[(r["config"], r["task"], r["rep"])] = r          # latest record wins
 
-TEST_CMD = re.compile(r"(?:^|[\s;&|(])(?:clojure|clj)\s+-[MX]:\S*test")
-EVAL_CMD = re.compile(r"(?:^|[\s;&|(])(?:clojure|clj|bb)\s+(?:-M\s+)?-e\b|clojure\s+-M\s+\S+\.clj|<<")
 
 def trace(r):
     f = f"{root}/{r['config']}/{r['task']}/r{r['rep']}/trace.jsonl"
@@ -57,8 +58,8 @@ for cfg in sorted(by_cfg):
             res = str(e.get("result"))
             tools[name] += 1; seen.add(name)
             cmd = str(a.get("command", "")) if name == "bash" else ""
-            if name == "bash" and TEST_CMD.search(cmd): tests["bash"] += 1
-            elif name == "bash" and re.search(r"(?:^|[\s;&|(])(?:clojure|clj|bb|java)\s", cmd): evals["bash (clojure/bb …)"] += 1
+            if name == "bash" and TL.is_test_command(cmd): tests["bash"] += 1
+            elif name == "bash" and TL.runs_code(cmd): evals["bash (clojure/bb …)"] += 1
             if name == "clj_test": tests["clj_test"] += 1
             if name in ("clj_eval", "clojure_eval"): evals[name] += 1
             if meta.get("repl"):
@@ -71,6 +72,8 @@ for cfg in sorted(by_cfg):
             st = meta.get("check-status")
             for s in (st if isinstance(st, list) else [st]):
                 if s: checks[f"{name}:{s}"] += 1
+            if meta.get("code-repaired") and not meta.get("repl"):
+                checks[f"{name}:new code repaired"] += 1       # form tools repair their `code` argument
             if "clj-kondo found" in res: checks["lint note"] += 1
             if "is indented as part of" in res: checks["nesting note"] += 1
             if "fixed automatically" in res:
@@ -86,8 +89,7 @@ for cfg in sorted(by_cfg):
             if e.get("type") == "tool" and e.get("name") == "clj_test":
                 last_repl_test = e
         if last_repl_test is not None and not r.get("pass"):
-            m = re.search(r"(\d+) failures?, (\d+) errors?", str(last_repl_test.get("result")))
-            if (m and m.group(1) == "0" and m.group(2) == "0") or re.search(r"[Aa]ll \d+ (?:tests )?pass", str(last_repl_test.get("result"))):
+            if TL.test_outcome(last_repl_test.get("result")) == "pass":
                 green_in_repl_red_fresh += 1
     print(f"\n== {cfg}: {n} runs, {sum(1 for r in rs if r.get('pass'))} passed")
     print("  tools per run: " + ", ".join(f"{t} {c / n:.1f} ({runs_with[t]}/{n} runs)" for t, c in tools.most_common()))

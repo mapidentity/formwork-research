@@ -16,6 +16,7 @@ run() { name=$1; shift; echo "  $name"; "$@" > "$OUT/$name.txt" 2>&1 || echo "  
 BASE="e02-baseline:conv"
 have e08-st && BASE="e02-baseline:conv,e08-st:conv"
 run baseline-taxonomy   python3 scripts/taxonomy.py $(echo $BASE | tr ',' ' ')
+run baseline-phases     bb -m bench.analyze phases --exp e02-baseline
 run baseline-behaviour  python3 scripts/behaviour.py "$BASE"
 run baseline-final-code python3 scripts/final_code.py "$BASE"
 run baseline-combined   python3 scripts/combined.py "conv=$BASE"
@@ -32,7 +33,7 @@ if have e08-st && have e08b-st-auto; then
   run e08b-phases       bb -m bench.analyze phases --exp e08b-st-auto
   run e08-events        python3 scripts/events.py e08-st --failures
   run e08b-events       python3 scripts/events.py e08b-st-auto --failures --verify-notes
-  run e08-taxonomy      python3 scripts/taxonomy.py $A
+  run e08-taxonomy      sh -c 'for c in "$@"; do echo "== $c"; python3 scripts/taxonomy.py "$c"; echo; done' sh $A
   run e08-behaviour     python3 scripts/behaviour.py $A
   run e08-final-code    python3 scripts/final_code.py $A
   run e08-idiom         bb scripts/idiom.clj e08-st e08b-st-auto
@@ -53,10 +54,24 @@ EOF
 )
 have e16-effort && run e16-events python3 scripts/events.py e16-effort --failures
 
-# ---- Section 7.4: edit interfaces
-for e in e09-edit e09b-edit-oneresponse e09c-edit-sampling; do
+# single-shot experiments (sampling, idiom interventions): paired statistics on the 161 problems
+oneshot() { exp=$1; shift; [ -d "$R/$exp/humaneval-clj-fixed" ] || return 0
+  vs=""; for v in "$@"; do case "$v" in */*) [ -f "$R/${v%%/*}/humaneval-clj-fixed/${v#*/}/items.jsonl" ] && vs="$vs $v";;
+                                        *)   [ -f "$R/$exp/humaneval-clj-fixed/$v/items.jsonl" ] && vs="$vs $v";; esac; done
+  [ -n "$vs" ] && run "$exp-stats" bb scripts/oneshot_stats.clj "$exp" humaneval-clj-fixed $vs; }
+oneshot e19-sampling none none+t07 none+nt low+t06 e01/none e01/low
+oneshot e14-idiom low low+skill low+examples low+lint low+review
+if [ -d "$R/e14-idiom/humaneval-clj-fixed" ]; then
+  V=""; for v in low low+skill low+examples low+lint low+review; do
+    [ -f "$R/e14-idiom/humaneval-clj-fixed/$v/items.jsonl" ] && V="$V e14-idiom/humaneval-clj-fixed/$v"; done
+  [ -n "$V" ] && run e14-idiom-metrics bb scripts/idiom_oneshot.clj $V --only-common-pass
+fi
+
+# ---- Section 7.4: edit interfaces (and 7.3: sampling and added context on one-request edits)
+for e in e09-edit e09b-edit-oneresponse e09c-edit-sampling e20-ctx-src-before e20-ctx-all-before e20-ctx-all-after; do
   [ -f "$R/$e/trials.jsonl" ] && run "$e-summary" bb -m bench.editbench summary --exp "$e"
 done
+[ -f "$R/e09c-edit-sampling/trials.jsonl" ] && run e09c-collateral python3 scripts/collateral.py e09c-edit-sampling
 
 # ---- Section 7.6: existing tools
 if have e11-cmcp-st; then
@@ -75,7 +90,7 @@ if have e17-sf-dev; then
   run e17-combined  python3 scripts/combined.py $S
   run e17-events    python3 scripts/events.py e17-sf-dev --failures --verify-notes
   run e17-behaviour python3 scripts/behaviour.py $S
-  run e17-taxonomy  python3 scripts/taxonomy.py $S
+  run e17-taxonomy  sh -c 'for c in "$@"; do echo "== $c"; python3 scripts/taxonomy.py "$c"; echo; done' sh $S
   run e17-patterns  python3 scripts/patterns.py $S
   run e17-lint-findings python3 scripts/lint_findings.py e17-sf-dev
 fi

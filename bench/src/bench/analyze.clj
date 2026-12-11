@@ -3,8 +3,11 @@
 
    Every tool result is tagged with what it revealed (reader error, compile error, runtime
    exception, test failure, clean run, failed edit, shell error). Turns are then attributed to
-   a phase: `build` (exploring / implementing, nothing known to be broken) or `fix-<class>`
-   (the last verification showed a problem of that class and it has not been cleared yet).
+   a phase: `build` (exploring / implementing, nothing known to be broken), `task-tests` (tests
+   that already failed before the agent changed anything - the task itself - have not passed
+   yet) or `fix-<class>` (the last verification showed a problem of that class and it has not
+   been cleared: by a passing test run, or - except for failing tests - by code that ran to its
+   end without an error).
 
    Usage:
      bb -m bench.analyze phases --exp NAME [--config C]     ; aggregate per config
@@ -17,7 +20,9 @@
   "Ordered: the first matching class wins when a result is reduced to a single status."
   [[:reader-error #"(?i)EOF while reading|Unmatched delimiter|Syntax error reading source|Invalid token|Unsupported character|Invalid number:|Map literal must contain an even number|Unsupported escape character|does not read as Clojure"]
    [:compile-error #"Syntax error (?:\([^)]*\) )?(?:compiling|macroexpanding)|Unable to resolve symbol|No such var:|No such namespace:|Could not locate \S+ on classpath|did not conform to spec|Can only recur from tail|requires an even number of forms|CompilerException"]
-   [:exec-error #"Execution error|ERROR in \(|Exception in thread|Uncaught exception|TEST STALLED in|TEST TIMED OUT in|Evaluation (?:timed out|stalled)|did not finish"]
+   ;; "Command timed out" is the shell tool's own limit; "Full report at:" is all that is left of
+   ;; an error message when the agent pipes the output through tail
+   [:exec-error #"Execution error|ERROR in \(|Exception in thread|Uncaught exception|TEST STALLED in|TEST TIMED OUT in|Evaluation (?:timed out|stalled)|did not finish|Command timed out after|Full report at:"]
    [:test-fail #"FAIL in \(|[1-9]\d* failures, \d+ errors|\d+ failures, [1-9]\d* errors"]
    ;; the condensed reports of clj_test ("… assertions: all passed.") and of the automatic
    ;; verification ("all 6 pass (10 assertions)") are a clean result like the raw summary line
@@ -28,7 +33,11 @@
   #{"clj_eval" "clj_test" "clojure_eval"})
 
 (def shell-error #"(?m)^(?:bash|sh): .*(?:command not found|No such file or directory|syntax error|unexpected EOF)|unexpected EOF while looking for matching")
-(def jvm-command #"(?:^|[\s;&|(])(?:clojure|clj|bb|java|lein)\s")
+(def jvm-command
+  "A shell command that executes Clojure code (not `java -version` or `clojure -Spath`); the same
+   rule as scripts/tracelib.py `runs_code`."
+  #"(?:^|[\s;&|(])(?:clojure|clj)\s+(?:\S+\s+)*?(?:-e\b|-M\S*|-X\S*|-T\S*|-m\b|-i\b|\S+\.clj\b)|(?:^|[\s;&|(])bb\s+(?!--version|--help|-h\b)\S|\blein\s+(?:test|run|repl)\b|\bjava\s+(?:\S+\s+)*(?:-cp|-classpath|-jar)\s")
+(def test-report #"(?:FAIL|ERROR) in \(|\d+ failures?, \d+ errors?")
 (def bash-edit #"(?:cat|tee)\s*>>?\s*\S+|<<-?\s*['\"]?\w+['\"]?|sed\s+-i|perl\s+-p?i|>>?\s*\S+\.(?:cljc?|cljs|edn)\b|python3?\s+-c|\bmv\s|\bcp\s|git (?:checkout|restore|stash|mv)")
 
 (defn result-tags [{:keys [name args result meta]}]
@@ -37,11 +46,18 @@
     (cond-> (into #{} (keep (fn [[tag re]] (when (re-find re text) tag))) patterns)
       (:edit-failed meta) (conj (keyword (str "edit-" (clojure.core/name (:edit-failed meta)))))
       (and (= "bash" name) (re-find shell-error text)) (conj :shell-error)
-      (and (= "bash" name) (re-find jvm-command cmd)) (conj :jvm)
-      (evaluating-tools name) (conj :jvm)
+      ;; code ran to its end: only then can the absence of an error message mean anything
+      (and (= "bash" name) (re-find jvm-command cmd) (= 0 (:exit meta)) (not (:timed-out meta))) (conj :jvm)
+      (and (evaluating-tools name) (not (:stopped meta))) (conj :jvm)
+      (re-find test-report text) (conj :test-report)
+      (or (and (#{"edit" "write" "clj_replace_form" "clj_insert_form" "file_edit" "file_write" "clojure_edit" "clojure_edit_replace_sexp"} name)
+               (not (:edit-failed meta)))
+          (and (= "bash" name) (or (:check-status meta) (re-find bash-edit cmd)))) (conj :change)
       (re-find #"TEST STALLED in|TEST TIMED OUT in|Evaluation (?:timed out|stalled)|Command timed out after|did not finish" text) (conj :hang)
       (and (= "bash" name) (re-find bash-edit cmd)) (conj :bash-edit)
-      (#{:repaired} (keyword (str (:check-status meta)))) (conj :auto-repaired)
+      ;; :check-status is one status for edit tools and a list (one per changed file) for the shell
+      (or (some #{"repaired"} (let [st (:check-status meta)] (if (coll? st) (map str st) [(str st)])))
+          (:code-repaired meta)) (conj :auto-repaired)
       (seq (:check-findings meta)) (conj :diagnostics))))
 
 (defn status
@@ -53,8 +69,9 @@
         (:exec-error tags) :exec-error
         (:test-fail tags) :test-fail
         (:tests-pass tags) :ok
-        ;; a JVM command that ran without any error signature counts as a clean verification
-        (and (:jvm tags) (not (:shell-error tags))) :ok))
+        ;; code that ran to its end without any error signature clears an error, but not a
+        ;; failing test: only a passing test run does that
+        (and (:jvm tags) (not (:shell-error tags))) :ran-clean))
 
 (defn analyse-run
   "Returns {:phases {phase {:turns n :out-tokens n :ms n}}
@@ -63,20 +80,29 @@
    A turn's cost is attributed to the state the agent was in when it produced that turn."
   [events]
   (let [by-turn (group-by :turn events)
-        steps (loop [ts (sort (keys by-turn)), state :build, acc []]
+        ;; changed?: has the agent changed a file yet; start?: the task's own failing tests
+        ;; (seen before any change) have not passed yet - they are the task, not an error
+        steps (loop [ts (sort (keys by-turn)), state :build, changed? false, start? false, acc []]
                 (if-let [t (first ts)]
                   (let [evs (get by-turn t)
                         resp (first (filter #(= "response" (:type %)) evs))
                         tools (filter #(= "tool" (:type %)) evs)
                         tool-tags (map result-tags tools)
                         statuses (set (keep status tool-tags))
+                        failing-report? (boolean (some #(and (:test-report %) (#{:exec-error :test-fail} (status %))) tool-tags))
+                        change-now? (boolean (some :change tool-tags))
+                        start? (cond (:ok statuses) false
+                                     (and failing-report? (not changed?) (not change-now?)) true
+                                     :else start?)
                         ;; within one turn the worst status wins
-                        new-status (some statuses [:reader-error :compile-error :exec-error :test-fail :ok])
-                        next-state (case new-status
-                                     nil state
-                                     :ok :build
-                                     (keyword (str "fix-" (name new-status))))]
-                    (recur (rest ts) next-state
+                        new-status (some statuses [:reader-error :compile-error :exec-error :test-fail :ok :ran-clean])
+                        next-state (cond
+                                     (nil? new-status) state
+                                     (= :ok new-status) :build
+                                     (= :ran-clean new-status) (if (#{:fix-test-fail :task-tests} state) state :build)
+                                     (and start? failing-report? (#{:exec-error :test-fail} new-status)) :task-tests
+                                     :else (keyword (str "fix-" (name new-status))))]
+                    (recur (rest ts) next-state (or changed? change-now?) start?
                            (conj acc {:turn t :state state
                                       :out-tokens (or (get-in resp [:usage :completion]) 0)
                                       :ms (+ (or (:wall-ms resp) 0) (reduce + 0 (keep :ms tools)))
@@ -90,7 +116,7 @@
                      {} steps)
      :tags (frequencies (mapcat :tags steps))
      :episodes (->> (partition-by :state steps)
-                    (remove #(= :build (:state (first %))))
+                    (remove #(#{:build :task-tests} (:state (first %))))
                     (mapv (fn [ep] {:class (:state (first ep)) :from (:turn (first ep))
                                     :turns (count ep) :out-tokens (reduce + (map :out-tokens ep))})))}))
 
@@ -101,7 +127,7 @@
         :when events]
     (merge r (analyse-run events))))
 
-(def phase-order [:build :fix-reader-error :fix-compile-error :fix-exec-error :fix-test-fail])
+(def phase-order [:build :task-tests :fix-reader-error :fix-compile-error :fix-exec-error :fix-test-fail])
 
 (defn phases-report [exp config]
   (let [runs (load-analysed exp config)]
@@ -120,7 +146,7 @@
                          out (* 100.0 (/ out (max 1 total-out))) with n (/ (double turns) (max 1 n))))))))
 
 (defn runs-report [exp config]
-  (println (format "%-12s %-30s %3s %5s %5s | %s" "config" "task" "rep" "pass" "turns" "turns by phase (build / reader / compile / exec / test)   episodes"))
+  (println (format "%-12s %-30s %3s %5s %5s | %s" "config" "task" "rep" "pass" "turns" "turns by phase (build / task tests / reader / compile / exec / test)   episodes"))
   (doseq [r (sort-by (juxt :config :task :rep) (load-analysed exp config))]
     (println (format "%-12s %-30s %3d %5s %5d | %s   %s"
                      (:config r) (:task r) (:rep r) (boolean (:pass r)) (get-in r [:totals :turns] 0)

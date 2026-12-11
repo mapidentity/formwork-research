@@ -11,20 +11,20 @@ Each argument is one group (a comma-separated list is pooled). Output per group:
   verification  runs that ended without a passing test run after their last change; turns after
                 the last passing run; visible tests green but hidden tests failing
   context       largest prompt, characters of tool results by kind
-  invalid calls calls rejected by the harness (unknown tool, malformed arguments), failed edits
+  refused calls calls rejected by the harness, by reason (malformed or unknown call; a path
+                outside the project, typically a scratch file under /tmp), failed edits
 
-"File change" = successful edit/write/form tool, or a shell command that looks like it writes
-(redirection, sed -i, tee, heredoc into a file, mv/cp/rm, python/perl one-liners, git checkout/stash/apply).
+"File change" = an edit/write/form tool that applied, or a shell command that changes files
+outside /tmp (tracelib.shell_writes: redirections outside quoted code, sed -i, mv/cp/rm, scripts
+that write; configurations with checks record changed Clojure files exactly).
 """
 import collections, json, os, re, sys
 
-TEST_CMD = re.compile(r"(?:^|[\s;&|(])(?:clojure|clj)\s+-[MX]:\S*test|bb\s+test\b")
-PASS = re.compile(r"0 failures, 0 errors|assertions: all passed\.|: all \d+ pass \(")
-FAILS = re.compile(r"[1-9]\d* failures|[1-9]\d* errors|FAIL in|ERROR in")
-WRITES = re.compile(r"(?<![0-9&])>{1,2}\s*[^&\s]|\bsed\s+(?:-[a-zA-Z]*\s+)*-i|\btee\b|\b(?:mv|cp|rm|patch|touch|mkdir)\s|\bgit\s+(?:checkout|stash|apply|restore|reset)\b|\b(?:python3?|perl)\b.*(?:open\(|-i\b|-pi\b|write)", re.S)
-DEVNULL = re.compile(r"[0-9]?>{1,2}\s*/dev/null|2>&1")
-EDIT_TOOLS = {"edit", "write", "clj_replace_form", "clj_insert_form", "file_edit", "file_write", "clojure_edit", "clojure_edit_replace_sexp"}
-TEST_TOOLS = {"clj_test"}
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import tracelib as TL
+
+EDIT_TOOLS = TL.EDIT_TOOLS
+TEST_TOOLS = TL.TEST_TOOLS
 READ_TOOLS = {"read", "read_file", "clj_outline"}
 
 def load(spec):
@@ -43,20 +43,11 @@ def load(spec):
     return out
 
 def is_change(e):
-    name = e.get("name"); meta = e.get("meta") or {}
-    if name in EDIT_TOOLS:
-        return not e.get("error?")
-    if name == "bash":
-        cmd = DEVNULL.sub("", str((e.get("args") or {}).get("command", "")))
-        st = meta.get("check-status")
-        if st:                       # configurations with checks know exactly
-            return True
-        return bool(WRITES.search(cmd))
-    return False
+    return TL.changes_files(e)
 
 def kind(e):
     name = e.get("name"); cmd = str((e.get("args") or {}).get("command", ""))
-    if name in TEST_TOOLS or (name == "bash" and TEST_CMD.search(cmd)): return "test run"
+    if name in TEST_TOOLS or (name == "bash" and TL.is_test_command(cmd)): return "test run"
     if name in READ_TOOLS: return "read"
     if name in EDIT_TOOLS: return "edit/write"
     if name == "bash" and re.match(r"\s*(?:cat|sed -n|head|tail|grep|rg|ls|find|wc|tree|awk)\b", cmd): return "shell look"
@@ -103,14 +94,20 @@ for group in sys.argv[1:]:
                 tests += 1
                 cmd = str(a.get("command", ""))
                 if re.search(r"\|\s*(?:tail|head)\b", cmd): piped += 1
-                if PASS.search(res) and not FAILS.search(res):
+                outcome = TL.test_outcome(res)
+                if outcome == "pass":
                     last_pass_i = i; last_pass_turn = e.get("turn"); last_visible = True
-                elif FAILS.search(res):
+                elif outcome == "fail":
                     last_visible = False
             v = (e.get("meta") or {}).get("verify")
             if v:
                 if v.get("status") == "pass": last_pass_i = i; last_pass_turn = e.get("turn"); last_visible = True
-                elif v.get("status") in ("fail", "load-error", "timeout"): last_visible = False
+                elif v.get("status") in ("fail", "load-error", "timeout", "stopped"): last_visible = False
+            if e.get("error?") and (e.get("meta") or {}).get("failure"):
+                why = ("path outside the project (scratch file under /tmp)" if "outside the project directory" in res
+                       else "malformed or unknown call" if re.search(r"(?i)missing required|unknown tool|invalid (?:argument|json)|not valid json", res)
+                       else "other")
+                C["refused: " + why] += 1
             if is_change(e):
                 version += 1; last_change_i = i
                 if e.get("name") == "write": last_written[a.get("path")] = version
@@ -146,4 +143,5 @@ for group in sys.argv[1:]:
     print(f"  verification: finished {C['finished']}/{n}; without a passing test run after the last change {C['finished without a passing test run after the last change']} (of which failed hidden tests: {C['… of which failed the hidden tests']}); visible green but hidden fail {C['visible tests green at the end, hidden tests fail']}; turns after the last passing run: mean {mean(S['turns_after_green']):.1f}, median {med(S['turns_after_green'])}, >3 in {sum(1 for x in S['turns_after_green'] if x > 3)} runs")
     tot = sum(chars.values())
     print(f"  context: largest prompt mean {mean(S['max_prompt']):.0f} tokens (max {max(S['max_prompt'])}); tool-result characters per run {tot / n:.0f}: " + ", ".join(f"{k} {100 * v / max(1, tot):.0f}%" for k, v in chars.most_common()))
-    print(f"  invalid calls: {sum(S['invalid'])} rejected by the harness in {sum(1 for x in S['invalid'] if x)} runs; failed edits {mean(S['failed_edits']):.2f} per run")
+    refused = ", ".join(f"{k[9:]} {v}" for k, v in sorted(C.items()) if k.startswith("refused: ")) or "none"
+    print(f"  calls refused by the harness: {sum(S['invalid'])} in {sum(1 for x in S['invalid'] if x)} runs ({refused}); failed edits {mean(S['failed_edits']):.2f} per run")
