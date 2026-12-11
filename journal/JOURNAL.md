@@ -721,3 +721,21 @@ Automatic verification [M]: 5.0 automatic test runs per run in `auto` (73 pass, 
 **Limitations.** Eight tasks written by the supervisor; three runs per cell; two code versions inside E08 and a third in E08b (the differences are in the repair implementation and where verification lives, not in what the model sees); E08b was not interleaved with E08's arms, though it ran at the same time; the pooled comparison is post hoc.
 
 *14:53.* E09b (one-response edit follow-up) paused at 146 of 320 trials for the same reason as E14 at 14:40: E17 had finished 7 of 108 runs in 26 minutes while sharing the slot with five other queues. The slot now serves E17 (four workers) and E16 (two workers) only; E09b and E14 resume when E16 has finished.
+
+### 15:05 — the storefront experiment gets the slot to itself; the rest of the programme is cut to fit (decided before any further result) [M] + [J]
+
+[M] E17 has finished 12 of 108 runs in 38 minutes. Slot accounting from the traces (five-minute windows, the server's own prompt and generation times): until 14:40, while the single-shot queues ran next to it, E17 received 15–40% of the slot; since E14 and E09b were paused, 70–75% (E16's two workers 10–18%), the slot is 85–89% busy, 88–91% of prompt tokens come from the cache, and a request waits 10–15 s for its turn. A storefront run needs about 90 s of slot time (25 turns × about 3 s, most of it generation). The remaining 96 runs are therefore about 2.4 hours of slot time, E18 (48 runs) another 1.2 — the two experiments the recommendation rests on cannot end before about 19:15 even with the slot to themselves.
+
+[J] Decisions, taken now; what I have seen of the experiments they concern: E16 6 runs (5 passed), E13 9 runs (all passed), E11 3 runs (all passed), E14 nothing (56 answers stored, not scored), E09b the partial table of 12:50, E20 nothing.
+
+1. **E16 paused at 15:04** (6 of 64 runs; the two runs in flight are discarded and will be run again). E17 and then E18 run alone with four workers. Order afterwards: E16 → E11 → E13 → E14 → E20, with at most four workers together.
+2. **E13 is reduced** to one repetition per task and arm (`pi` and `pi` with the current extension): it can show that the extension works inside Pi with the model and give a rough comparison; sixteen runs per arm would not have had the power for more either.
+3. **E14 is reduced** to the first 81 problems of the dataset (its order; the 56 problems answered so far are the first 56) × the five variants.
+4. **E20 is reduced** to the largest context: the whole project before the task, default effort (40 trials), then thinking off if time remains. The reading rule of 14:22 is unchanged.
+5. **E09b is not resumed.** What it recorded (146 of 320 trials) is reported as an incomplete experiment.
+6. **E11 unchanged** (two repetitions; 29 runs to go): it is the only run of clojure-mcp's full tool set, and the brief asks the question directly.
+7. **Hard stop:** no run is started after 21:00, whatever is unfinished then is reported as such.
+
+No rule about E17 or E18 changes: six arms, the selection rule of 14:22, E18 once.
+
+[M] One observation while checking the first failed storefront runs for harness defects (none found): `check` sf-04 r2 ended at the compute limit after two shell commands of 300 and 240 seconds. The model had written a script under `/tmp` to reproduce a race; the script waits on a promise that is never delivered because `(.count latch)` throws inside the futures. The stall watchdog only watches test runs (it starts when `clojure.test` is loaded), so a plain script that hangs is not stopped in the arms without `clj_eval`. This is the gap the 14:55 entry already names for `check` on the standalone tasks ("bounded, explained execution"); it is not changed during the evaluation.

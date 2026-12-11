@@ -8,8 +8,8 @@ The brief lists sixteen inference settings to examine (§17). The key gives acce
 | Temperature, top-p, top-k, presence penalty | varied with thinking off (the case where the server's defaults differ from the model card) | E19, E09c below |
 | Context length, "effective" context | probed by adding up to the whole project to a one-request edit task | E20 below |
 | Few-shot examples, prompt content | varied for idiom (skill text, examples) | 7.5 |
-| Native function calling, tool-call parsing | measured: ⟨final count: 2,796⟩ tool calls in the three agentic experiments on the standalone tasks, none malformed, none emitted as text; ⟨five⟩ calls refused by the harness, all for writing outside the project | section 4 |
-| Maximum output tokens | measured: limit 16,384 per response as in the supplied configuration; no response of ⟨final count: 2,494⟩ was cut off; the longest was ⟨8,645⟩ tokens | — |
+| Native function calling, tool-call parsing | measured: 3,040 tool calls in the three agentic experiments on the standalone tasks (168 runs), none malformed, none emitted as text; six calls refused by the harness, all for a file path outside the project | section 4 |
+| Maximum output tokens | measured: limit 16,384 per response as in the supplied configuration; none of the 2,703 responses in those runs was cut off; the longest was 8,645 tokens | — |
 | Prefix caching | measured: works per conversation, survives a few interleaved conversations, is switched off by `seed`, and is lost when too many conversations share the single slot | section 2, appendix on method |
 | Structured output, grammar-constrained decoding | measured once: JSON schema and GBNF grammars are accepted; with thinking on, the grammar is applied to the thinking block and the visible answer stays empty, so constrained output needs thinking off. Not used further: tool calls were already well-formed without it | section 2 |
 | Stop conditions | not varied; every agent turn ends in tool calls or a final answer | — |
