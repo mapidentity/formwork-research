@@ -19,6 +19,16 @@ expensive — and authors of agent harnesses who want Clojure support without wr
 not a replacement for clojure-mcp's REPL integration or for clojure-lsp. It has no opinion on
 which model or harness is used.
 
+**What it has been shown to do, and what not** (report, Sections 7.1, 7.2, 7.7, 7.8; one
+model, one day of experiments). With the checks, the turns an agent spends making a file
+readable again fell by two thirds to four fifths in each of three experiments, and no run with
+checks ended with code that does not read; with the watched REPL, compute time per run fell by
+half or more where shell experiments used to hang. It has **not** been shown to raise the share
+of tasks solved, which was the same with and without it in every experiment. And the shorter,
+cheaper runs seen on the tasks it was developed on (a fifth fewer turns, a quarter less output)
+did not appear on eight held-out tasks. Whoever adopts it should expect one kind of friction to
+go away, not a more capable agent.
+
 ## 2. Scope
 
 In scope — each item is implemented in the prototype and was exercised in the experiments
@@ -258,13 +268,16 @@ information gained per unit of effort. Items marked [H] rest on hypotheses, not 
 | 8 | Leiningen, Kaocha, shadow-cljs/ClojureScript test commands; Windows | reach | weeks |
 | 9 | [H] Fine-tuning study (data pipeline exists; needs hundreds of verified tasks and a GPU) | efficiency, not capability | weeks |
 
-Small items that the reading of all 147 repairs suggests (report, Section 7.2), each a matter of
+Small items that the reading of all 173 repairs suggests (report, Section 7.2), each a matter of
 hours plus a replay of those repairs as a regression set: when the edit that left a file
-unreadable deleted a line that opens a form, name that line in the repair note (5 of the 12
+unreadable deleted a line that opens a form, name that line in the repair note (6 of the 14
 wrong repairs follow such an edit; refusing to repair instead was replayed and would have
-refused more right repairs than wrong ones); let the note for a *removed* closer name the form
-it would have ended (one right repair was disputed for ten turns); treat a line of clj-kondo
-output without a position as not reportable.
+refused more right repairs than wrong ones); when a repair puts back exactly what the edit
+changed, say so and name the line whose indentation contradicts the edit (4 repairs, one of
+them wrong); let the note for a *removed* closer name the form it would have ended (four right
+repairs were disputed, one for ten turns); treat a line of clj-kondo output without a position
+as not reportable. The measure for all of them is the share of repairs after which the model
+looks at the file again, now 57%.
 
 ## 13. Maintenance strategy
 

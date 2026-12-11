@@ -1,6 +1,6 @@
 ## 8. Trajectory analysis
 
-The traces of every run are kept in full: each request with its token counts and timings, each tool call with its result. This section reads them for the eight things the brief asks about and for the patterns that recur. Material: the 168 runs on the standalone tasks (E02, E08, E08b; 2,703 turns) and the 108 runs on the storefront development tasks (E17; 3,131 turns) ⟨and E18⟩, classified by the scripts of Appendix A.4; every failed run was read to its end, and the runs quoted were read in full.
+The traces of every run are kept in full: each request with its token counts and timings, each tool call with its result. This section reads them for the eight things the brief asks about and for the patterns that recur. Material: the 168 runs on the standalone tasks (E02, E08, E08b; 2,703 turns) and the 108 runs on the storefront development tasks (E17; 3,131 turns), classified by the scripts of Appendix A.4; every failed run was read to its end, and the runs quoted were read in full. The 48 runs on the held-out tasks (E18; 1,050 turns) are described in Section 7.8 and compared in 8.11.
 
 ### 8.1 The shape of a run
 
@@ -93,19 +93,21 @@ One kind of feedback made things worse before it was changed: a repair note that
 
 ### 8.11 The larger project: what changes
 
-[M] The same model with the same four tools on the storefront development tasks (E17; baseline, 18 runs), against the standalone tasks (baseline, 48 runs):
+[M] The same model with the same four tools on the standalone tasks (baseline, 48 runs), on the storefront development tasks (E17; baseline, 18 runs) and on the storefront held-out tasks (E18; baseline, 24 runs):
 
-| Per baseline run | Standalone tasks | Storefront |
-|---|---|---|
-| Turns | 17.8 | 33.1 |
-| Runs ended by the turn limit | 5 of 48 (3 of them failed) | 8 of 18 (all passed) |
-| Output tokens | 7,700 | 16,700 |
-| Turns before the first change | 2.1 (12% of all turns) | 4.8 (15%) |
-| Changes to files | 7.9 | 14.5 |
-| of which through the shell (redirection, `sed -i`, scripts) | 15%, in 19 of 48 runs | 22%, in 11 of 18 runs |
-| Test runs | 4.2, 74% of them piped through `head` or `tail` | 6.9, 91% piped |
-| Turns making a file readable again | 2.3 (13.0% of all turns), in 16 of 48 runs | 4.6 (13.9%), in 11 of 18 runs |
-| Largest prompt, tokens | 12,800 | 31,900 |
+| Per baseline run | Standalone tasks | Storefront, development tasks | Storefront, held-out tasks |
+|---|---|---|---|
+| Turns | 17.8 | 33.1 | 21.2 |
+| Runs ended by the turn limit | 5 of 48 (3 of them failed) | 8 of 18 (all passed) | 3 of 24 (1 failed) |
+| Output tokens | 7,700 | 16,700 | 7,700 |
+| Turns before the first change | 2.1 (12% of all turns) | 4.8 (15%) | 4.3 (20%) |
+| Changes to files | 7.9 | 14.5 | 8.7 |
+| of which through the shell (redirection, `sed -i`, scripts) | 15%, in 19 of 48 runs | 22%, in 11 of 18 runs | 9%, in 11 of 24 runs |
+| Test runs | 4.2, 74% of them piped through `head` or `tail` | 6.9, 91% piped | 3.2, 87% piped |
+| Turns making a file readable again | 2.3 (13.0% of all turns), in 16 of 48 runs | 4.6 (13.9%), in 11 of 18 runs | 2.3 (11.0%), in 9 of 24 runs |
+| Largest prompt, tokens | 12,800 | 31,900 | 16,700 |
+
+The bullets compare the first two columns; the third is taken up below them.
 
 - **Everything doubles except the share lost to syntax, which stays at a seventh** — but it now reaches most runs (11 of 18 against a third), because every task touches several files and edits a test file more than once. Of the 80 delimiter repairs made in the arms with checks, 49 are in test files: long `deftest` forms with nested `testing`, `is` and literal data are where closers go wrong.
 - **The turn limit becomes the main way a baseline run ends** (8 of 18). A budget of 40 turns that the standalone tasks hardly touch is tight here; the arms with checks reach it in 12 of 72 runs.
@@ -113,7 +115,7 @@ One kind of feedback made things worse before it was changed: a repair note that
 - **More changes go around the edit tool** (22% through the shell), which is why a check bound to the edit tool alone would miss a fifth of the changes on this project; the checks here follow the files.
 - **The failures change kind.** On the standalone tasks failed runs are about laziness, concurrency and requirements the visible tests do not check (8.6). On the storefront, with checks, they are requirements read wrongly and confirmed by the model's own tests (two runs), a behaviour the visible tests do not pin down (one) and a budget lost to hanging experiments (one); without checks but with tools on offer (`cmcp-repl`), two runs were lost to a single stray delimiter in an `ns` form that the loader reported as a missing class (7.7).
 
-⟨8.11: held-out tasks (E18).⟩
+[M] **The held-out tasks are smaller than the development tasks.** The split into development, validation and test tasks was made when the tasks were written, before any was run, and it turned out uneven: the baseline needs 21 turns on the held-out tasks against 33 on the development tasks, makes 8.7 changes against 14.5 and reaches the turn limit in 3 of 24 runs against 8 of 18. It looks around as long before the first change (4.3 turns) and loses a slightly smaller share of its turns to unreadable files (11%, in 9 of 24 runs). In size of the work the held-out tasks resemble the standalone tasks; in what has to be found first, the development tasks. This matters for reading Section 7.8: there were half as many reader-repair turns to remove per run (2.3 against 4.6), and the saving over the whole run that the development tasks showed did not appear.
 
 ### 8.12 What each recurring pattern should become
 

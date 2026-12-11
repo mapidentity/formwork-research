@@ -8,7 +8,18 @@
 
 **What can be concluded from it.** With eight tasks and three runs, a difference in pass rate below roughly 20 points cannot be established (Section 3.6); differences in cost of a quarter or more can. The tasks are new, the application is not: this measures generalization to new tasks in a known code base.
 
-**Tasks.** ⟨E18: table of the eight tasks, written after the runs.⟩
+**Tasks.** Read by the supervisor only after the last run had ended:
+
+| Task | Group | Kind | What is asked |
+|---|---|---|---|
+| sf-03 | validation | rename | Rename `shop.util/index-by` to `keyed-by` in six namespaces (alias and `:refer` call sites), in its tests and in `AGENTS.md`, leaving no alias behind |
+| sf-05 | validation | laziness | The CSV export overflows the stack on large exports and has stopped streaming: make `csv-lines` lazy again without breaking its `:separator` option |
+| sf-09 | validation | refactoring | Extract a reduce that is written out by hand in three places into `shop.util/tally-by`; what the three callers return, including the kind of map, must not change |
+| sf-14 | validation | feature | A richer `:order/placed` event (line details, a summary) and the projection that consumes it, events of the old shape included |
+| sf-07 | test | feature | Coupon codes end to end: configuration table, pricing, schema, orders and HTTP, with expiry and a minimum subtotal |
+| sf-11 | test | macro | Fix double evaluation and variable capture in the `with-timing` macro and add a run-time options map |
+| sf-15 | test | configuration | Free-shipping thresholds per zone, a new shipping zone and a zone surcharge, in `config.edn` and `shop.shipping` |
+| sf-17 | test | debugging | A bug report that gives symptoms only: discounted orders with several lines are a cent off in tax, total and sales report |
 
 **Results.**
 
@@ -28,12 +39,45 @@ By task:
 
 {{table e18-task-matrix.txt}}
 
-⟨E18 results: reading of the tables above.⟩
+What the tables say:
+
+- **The pass rate is the same: 22 of 24 in both arms.** The interval of the difference is −14.9 to +14.9 points, so a difference of fewer than about fifteen points in either direction is not excluded.
+- **Turns spent repairing an unreadable file fall by two thirds, as on the development tasks, and the difference is not established here by itself** (2.33 to 0.79 per run, p = 0.12; 56 such turns in 9 of the 24 baseline runs, 19 in 4 of the 24 runs with checks). With the checks no project file was found unreadable when it was loaded; in the baseline that happened 15 times in 8 runs. The eight reader errors that remain with the checks are five in scratch files that the model wrote under `/tmp` through the shell, which lie outside the project and are not checked, and three map literals with an odd number of forms, which the check reported in the result of the edit and cannot repair.
+- **Turns per run and output tokens per run are not lower: +6% and +5%.** The intervals (−8% to +21% of the baseline's turns, −15% to +24% of its output tokens) exclude a saving as large as on the development tasks (−4.8 turns, −4,082 tokens) and include what the removal of the reader-repair turns alone would give (−1.5 turns, a few hundred tokens).
+- **Compute time is the same** (51 and 55 s per run, p = 0.41). No hanging command is involved this time: the longest tool time of any run is 78 s.
+- **The repairs behave as before, and they are not free.** 26 repairs in 11 of the 24 runs with checks, each read (Section 7.2): 24 gave the structure the model meant and 2 did not; both of those were corrected within two turns and neither is in final code. Three right repairs were disputed by the model, for six or seven turns in all, and after 20 of the 26 the model looked at the file again in its next turn. Looks, disputes and recoveries together are about 26 turns in the 24 runs, against the 37 turns on unreadable files that these runs saved in comparison with the baseline (56 against 19). The table below shows the looks from the other side, as 0.8 more turns per run with no error pending.
+
+*Where the turns went* (`scripts/phase_compare.py`; these comparisons were made after seeing the result and are exploratory):
+
+| Turns per run | `conv` | `check` | Difference over tasks | p |
+|---|---|---|---|---|
+| after an unreadable file or a compile error | 3.21 | 0.96 | −2.25 | 0.027 |
+| after a runtime error or a failing test | 3.29 | 6.08 | +2.79 | 0.035 |
+| with no error pending | 14.7 | 15.5 | +0.79 | 0.63 |
+| all | 21.2 | 22.5 | +1.33 | 0.49 |
+
+The runs with checks lost in the later kinds of repair what they gained in the early ones; on the development tasks the same two rows were −4.11 (p = 0.044) and −0.44 (p = 0.79). Nine comparisons of this kind were looked at, so a p of 0.03 is weak evidence, and the rule of attribution has a part in it: a turn belongs to the most recent failure and a reader error takes precedence, so a baseline run that has both problems at once counts the turn as reader repair. The turns connected with repairs (previous bullet) account for the third row and for none of the second. What was read of the surplus in the second row is the model's own verification going wrong: in one run six turns of ad hoc checks in the shell that failed on their own inputs ("I keep swapping key-fn/val-fn in my ad-hoc tests"), in others longer episodes of adjusting tests. The simplest explanation is variation between runs in how the model verifies its work. The data cannot exclude a second one: that a model relieved of reader errors spends the turns elsewhere when the task is near the limit (on sf-07 all three runs with checks ran to the 40th turn, and passed).
+
+*All 17 tasks of the larger project together* (the nine development tasks and these eight; 42 runs per arm; a description of all the runs there are, not an independent confirmation, because the development tasks were used to select the configuration): turns on unreadable files −71% (−2.52 per run, interval −4.18 to −0.86, p = 0.004); output tokens −16% (p = 0.033; −24% and +5% in the two halves); turns −7% (p = 0.28); 39 against 40 of 42 runs passed.
 
 **Failures.**
 
 {{table e18-failures-md.txt}}
 
-⟨E18 failures: the cause of each, from the traces.⟩
+The cause of each, from the traces:
 
-**Reading.** ⟨E18 reading.⟩
+| Run | What happened |
+|---|---|
+| `conv`, sf-07 r3, stopped at the turn limit | The edit of turn 13 that rewrote the central pricing function (3,091 characters) ended one `)` short. The model executed nothing for the next 17 turns while it wrote the rest of the feature and its tests. The first test run, at turn 30, stopped at a compile error in a test file; the second, at turn 33, at "EOF while reading, starting at line 110". The seven turns that were left went into reading the file and counting parentheses with awk and Python scripts; both scripts reported one unclosed form at the end of the file, which was true, the model distrusted them because their line numbers were off, and the run ended with the source file unreadable |
+| `check`, sf-15 r1, stopped at the turn limit | At turn 37 the work was done: lint clean, all 78 tests pass. Turn 38 was a cosmetic simplification ("`(number? ...)` twice is a bit redundant") that used a local name without binding it. The linter's "Unresolved symbol: threshold" arrived with the result of that edit; the correcting edit of turn 39 did not match the file, turn 40 read it, and the limit ended the run with a file that does not compile |
+| `conv`, sf-09 r2, and `check`, sf-09 r1, both finished by themselves | The same slip in both arms. `daily-revenue` used to reduce into a sorted map and now calls the new function without a starting map, so it returns a plain map. The task says that the kind of map must stay; the project's own tests pass, because their few days happen to come out in order; the hidden test asks whether the result is sorted. In the run with checks the docstring that the model wrote for the new function says that without a starting map "the result is a plain map" |
+
+One failure at the turn limit and one unnoticed change of behaviour in each arm. The baseline's failure at the limit is the delimiter failure itself, in its most expensive form: a large edit, nothing executed for many turns, and the model unable to find one missing parenthesis in the turns that remain. With the checks the same mistake is repaired, or reported, in the result of the edit that makes it. The failure of the arm with checks at the limit is a cosmetic edit after the work was finished, a pattern that the development tasks showed as well (Section 7.7); there the check reported the error at once and no turn was left to use the report.
+
+**Reading.** By the rule fixed before the runs, the held-out tasks confirm one thing in direction, and do not confirm the two others.
+
+- *What holds.* The checks take away most of the turns that go into files that do not read: by 73% on the development tasks, by 66% here, by 71% over all 17 tasks (p = 0.004); on the standalone tasks by 51% for this configuration (p = 0.31) and by 81% for the five configurations with checks together (p < 0.001, Section 7.1). In no experiment did they cost anything that could be measured in pass rate or time. The delimiter failure in its worst form, a run that ends with an unreadable source file, occurred once in these 48 runs, in the baseline.
+- *What does not hold as a general statement.* That a run with checks needs fewer turns or less output as a whole. The development tasks showed 14% fewer turns and 24% fewer output tokens; the eight new tasks show neither, and neither did this configuration on the standalone tasks (−6% turns, +7% output tokens, Section 7.1). The two task sets differ in how much there was to save: the baseline spent 4.6 turns per run on unreadable files on the development tasks and 2.3 here, and was stopped by the turn limit in 8 of 18 runs there and in 3 of 24 here. The size of the saving therefore depends on how much nested code a task makes the model write, and on the tasks of this evaluation it disappears in the variation between runs.
+- *What was never shown.* A higher pass rate. The baseline passes 22 of 24 here and 18 of 18 on the development tasks; none of the tools examined in this report moved that number in either direction by an amount that the sample sizes could establish.
+
+The consequence for the recommendation (Section 11) is one of wording, not of content: the checks are worth having because they remove a failure that is specific to Clojure, costs turns in a third to a half of the baseline's runs and occasionally costs the run — not because they make development measurably cheaper overall, which on new tasks they did not.
