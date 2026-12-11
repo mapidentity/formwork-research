@@ -11,6 +11,8 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [formwork.check :as check]
+            [formwork.config :as config]
+            [formwork.format :as fmt]
             [formwork.forms :as forms]
             [formwork.guard :as guard]
             [formwork.kondo :as kondo]
@@ -96,16 +98,14 @@ Common options: --project DIR (default: nearest project root above the current d
   (or (:exit result) (if (#{:unreadable :error :failed} status) 1 0)))
 
 (defn- project-root
-  "--project wins; otherwise the project root above the current directory - unless the file
-   being worked on lies outside it, then the root above that file."
+  "The project a command works on. With a file: the module the file belongs to (in a
+   monorepo, the nearest directory with a project file above the file). Otherwise --project,
+   else the project above the current directory."
   [opts & [path]]
-  (if-let [p (:project opts)]
-    (project/root p)
-    (let [here (project/root ".")
-          file (some-> path fs/absolutize fs/normalize)]
-      (if (or (nil? file) (fs/starts-with? file (fs/canonicalize here)) (fs/starts-with? file here))
-        here
-        (project/root (if (fs/directory? file) file (fs/parent file)))))))
+  (cond
+    path (project/root (fs/absolutize path))
+    (:project opts) (project/root (:project opts))
+    :else (project/root ".")))
 
 (defn- rel [root path]
   (str (fs/relativize (fs/canonicalize root) (fs/canonicalize path))))
@@ -146,7 +146,7 @@ Common options: --project DIR (default: nearest project root above the current d
 
 (defn snapshot [[dir] opts]
   (let [root (project-root (cond-> opts dir (assoc :project dir)))
-        cp (when (:deps opts) (:classpath (project/classpath root)))
+        cp (when (:deps opts) (:classpath (project/classpath root (project/runtime root opts))))
         n (project/snapshot! root {:classpath cp})]
     {:status :ok :text (str "formwork: watching " n " Clojure files in " root) :files n}))
 
@@ -157,7 +157,7 @@ Common options: --project DIR (default: nearest project root above the current d
                         :let [text (slurp f)
                               root (project-root opts f)
                               r (check/change {:path (rel root f) :old-text nil :new-text text :repair? false
-                                               :project (project/kondo-project root) :tiers #{:broken}})]]
+                                               :project (project/kondo-project root) :levels #{:error}})]]
                     {:path f :status (:status r) :note (:note r)})
           bad (filter :note results)]
       {:status (if (some #(= :unreadable (:status %)) results) :unreadable (if (seq bad) :failed :ok))
@@ -263,7 +263,7 @@ Common options: --project DIR (default: nearest project root above the current d
       (= :failed (:status fix))
       {:status :failed :text (str "The code was not evaluated: " (repair/describe (:error fix)) ".")}
       :else
-      (let [daemon (project/ensure-daemon! root (project/runtime root (:runtime opts)))]
+      (let [daemon (project/ensure-daemon! root (project/runtime root opts))]
         (if (:error daemon)
           {:status :error :text (:error daemon)}
           (let [timeout-s (min (or (some-> (:timeout opts) parse-long) 30) 600)
@@ -294,7 +294,7 @@ Common options: --project DIR (default: nearest project root above the current d
 (defn run-tests [[target] opts]
   (let [root (project-root opts)
         timeout-s (min (or (some-> (:timeout opts) parse-long) 300) 1800)
-        plan (project/test-command root (or target "all") (project/runtime root (:runtime opts)))
+        plan (project/test-command (project/context root opts) (or target "all"))
         ;; stdin is closed: a command that falls back to an interactive REPL must not hang
         proc (when-let [cmd (:command plan)]
                (apply p/process {:dir root :out :string :err :out :in ""
@@ -308,7 +308,7 @@ Common options: --project DIR (default: nearest project root above the current d
       (do (p/destroy-tree proc)
           {:status :failed :text (str "The test run timed out after " timeout-s " seconds.")})
       :else
-      (let [{:keys [text pass?]} (testout/compact (:out result))]
+      (let [{:keys [text pass?]} (testout/compact (:out result) {:exit (:exit result)})]
         ;; a whole-suite result is what `formwork verify` would have told the agent
         (when (contains? #{"" "all"} (str/lower-case (str/trim (str target))))
           (when-let [seen (verify/seen-run text)]
@@ -318,30 +318,33 @@ Common options: --project DIR (default: nearest project root above the current d
 
 (defn- remember-seen-run!
   "The agent has just seen `output` of a test run it started itself: when that was the whole
-   suite (with `command` given: only if the command says so), it is what `verify` would have
-   told the agent, so the tests need not run again for the same files."
+   suite (with `command` given: only if the command says so — `clojure -M:test`, `bb test` or
+   the project's own test command), it is what `verify` would have told the agent, so the
+   tests need not run again for the same files."
   [root output command]
-  (when (or (nil? command) (verify/full-suite-command? command))
+  (when (or (nil? command)
+            (verify/full-suite-command? command
+                                        [(str/join " " (config/value (:config (project/context root)) :test/command))]))
     (when-let [seen (verify/seen-run output)]
       (project/write-verify-state! root (merge (select-keys (project/read-verify-state root) [:disabled :budget-exceeded])
                                                {:tested (project/test-stamps root)} seen)))))
 
 (def ^:private verify-too-slow-ms 45000)
 
-(defn verify-cmd
-  "Runs the tests when Clojure files changed since the agent last saw a whole test run, and
-   reports what is new (formwork.verify). Meant for the end of an agent turn."
-  [_ opts]
-  (let [root (project-root opts)
-        state (project/read-verify-state root)
+(defn- verify-module
+  "verify for one module (see verify-cmd)."
+  [root opts]
+  (let [state (project/read-verify-state root)
         now (project/test-stamps root)
         deadline-s (min (or (some-> (:deadline opts) parse-long) 60) 1800)
         ;; --budget S: the caller (a hook with a time limit) can wait S seconds at most. A run
         ;; that needs longer is abandoned WITHOUT being recorded, and budgeted runs are not
         ;; tried again; an unbudgeted call (end of the turn) still runs the tests.
         budget-s (some-> (:budget opts) parse-long)
-        plan (delay (project/test-command root "all" (project/runtime root (:runtime opts))))
-        changed (for [[rel st] now :when (and (not= st (get (:tested state) rel)) (not= rel "deps.edn"))] rel)
+        plan (delay (project/test-command (project/context root opts) "all"))
+        changed (for [[rel st] now :when (and (not= st (get (:tested state) rel))
+                                              (not (some #{rel} project/config-file-names)))]
+                  rel)
         unreadable (delay (vec (for [rel changed
                                      :let [f (fs/path root rel)
                                            err (when (and (check/clojure-file? rel) (fs/exists? f))
@@ -351,10 +354,6 @@ Common options: --project DIR (default: nearest project root above the current d
                                         (and (:row err) (not (re-find #" at \[\d+,\d+\]" (str (:message err)))))
                                         (str " (line " (:row err) ")"))])))]
     (cond
-      (:seen opts)
-      (do (remember-seen-run! root (slurp *in*) (:command opts))
-          {:status :ok})
-
       ;; no tests, or no runtime for them: nothing to verify (`formwork doctor` says why)
       (:error @plan) {:status :skipped :reason (:error @plan)}
       (and (:disabled state) (not (:force opts))) {:status :skipped}
@@ -379,7 +378,8 @@ Common options: --project DIR (default: nearest project root above the current d
                :text (str "(The tests take longer than " budget-s " s, so they are not run after every change here. "
                           "Run them yourself when you need them; they are run once more when you finish.)")})
           (let [slow? (or timed-out? (> ms verify-too-slow-ms))
-                r (verify/report (if timed-out? "" (:out result)) state {:timed-out? timed-out? :deadline-s deadline-s})]
+                r (verify/report (if timed-out? "" (:out result)) state
+                                 {:timed-out? timed-out? :deadline-s deadline-s :exit (:exit result)})]
             (project/write-verify-state! root (merge (select-keys state [:names :keys :shown :budget-exceeded])
                                                      {:tested now}
                                                      (when slow? {:disabled :slow})
@@ -389,6 +389,32 @@ Common options: --project DIR (default: nearest project root above the current d
              :ms (Math/round (double ms))
              :text (str (:note r)
                         (when slow? "\n(The test suite takes too long to be run automatically; from now on run it yourself when needed.)"))}))))))
+
+(defn verify-cmd
+  "Runs the tests when Clojure files changed since the agent last saw a whole test run, and
+   reports what is new (formwork.verify). Meant for the end of an agent turn. In a monorepo
+   every module with changes runs its own test command."
+  [_ opts]
+  (let [root (project-root opts)]
+    (if (:seen opts)
+      (do (remember-seen-run! root (slurp *in*) (:command opts))
+          {:status :ok})
+      (let [mods (if (:project opts) [root] (project/modules root))
+            all (vec (for [m mods] (assoc (verify-module m opts) :module m)))
+            ran (filterv #(not= :skipped (:status %)) all)
+            label (fn [{:keys [module text]}]
+                    (if (and (> (count mods) 1) (seq text))
+                      (str "[" (let [r (str (fs/relativize root module))] (if (= "" r) "." r)) "] " text)
+                      text))]
+        (if (seq ran)
+          {:status (if (some #(= :failed (:status %)) ran) :failed :ok)
+           :verify (:verify (first ran))
+           :ms (reduce + (keep :ms ran))
+           :text (str/join "\n\n" (keep #(not-empty (label %)) ran))}
+          (cond-> {:status :skipped}
+            (some :unreadable all) (assoc :unreadable (vec (mapcat :unreadable all)))
+            (some :budget-exceeded all) (assoc :budget-exceeded true
+                                               :text (some #(when (:budget-exceeded %) (:text %)) all))))))))
 
 (defn guard-cmd [[action] _opts]
   (case action
@@ -401,24 +427,182 @@ Common options: --project DIR (default: nearest project root above the current d
                {:status :ok :text (if installed? (str "on: " deps-file " -> " dir) (str "off (" deps-file ")"))})
     {:text "usage: formwork guard on | off | status" :exit 2}))
 
+(defn- effective
+  "The settings of a context with their sources, for doctor and config."
+  [{:keys [config]}]
+  (into (sorted-map)
+        (for [[k {:keys [value source file]}] config]
+          [(str (when (namespace k) (str (namespace k) "/")) (name k))
+           (cond-> {:value (cond (set? value) (vec (sort value))
+                                 (keyword? value) (name value)
+                                 :else value)
+                    :source (name source)}
+             file (assoc :file file))])))
+
+(defn- formatter-status
+  "{:formatter :available? :why :config :command :source} for a context."
+  [{:keys [inventory config]}]
+  (let [formatter (config/value config :format/formatter)
+        found (get-in inventory [:formatters formatter])
+        avail (when (#{:cljfmt :zprint} formatter) (fmt/available? formatter))]
+    {:formatter formatter
+     :available? (boolean (:ok avail))
+     :why (:error avail)
+     :config (:config found)
+     :evidence (:evidence found)
+     :command (config/value config :format/command)
+     :source (get-in config [:format/formatter :source])}))
+
 (defn doctor
-  "What formwork found on this machine and for this project."
+  "What formwork found for this project and on this machine, and what it will do."
   [_ opts]
   (let [root (project-root opts)
-        rt (project/runtime root (:runtime opts))
-        kondo (kondo/locate)
-        lines [(str "formwork " (str/trim (slurp (io/resource "formwork/VERSION")))
-                    " on Babashka " (System/getProperty "babashka.version"))
-               (cond (:disabled kondo) (str "clj-kondo: off (" (:source kondo) ")")
-                     kondo (str "clj-kondo: " (or (kondo/version (:path kondo)) "?") " — " (:path kondo)
-                                " (" (:source kondo) ")")
-                     :else (str "clj-kondo: not installed; fetched through Babashka's pod registry on first use"
-                                " (or now with `formwork setup`); without it there are no diagnostics"))
-               (str "project: " root)
-               (runtime/describe root rt)]]
+        {:keys [inventory config runtime] :as ctx} (project/context root opts)
+        rel (fn [p] (when p (let [r (str (fs/relativize root p))] (if (str/starts-with? r "..") (str p) r))))
+        src (fn [k] (let [{:keys [source file]} (get config k)]
+                      (str (name source) (when file (str " (" (rel file) ")")))))
+        kondo-found (kondo/locate)
+        kondo-dir (get-in inventory [:kondo :config-dir])
+        f (formatter-status ctx)
+        test-plan (project/test-command ctx "all")
+        rt-missing (when-not (= :none (:id runtime)) (runtime/missing runtime))
+        lint? (and (config/value config :lint/enabled) (not (:disabled kondo-found)))
+        on-off #(if % "enabled" "disabled")
+        lines
+        (concat
+         [(str "Project: " (:name inventory))
+          (str "Root: " root
+               (when (and (:repo-root inventory) (not= (:repo-root inventory) root))
+                 (str " (module of " (:repo-root inventory) ")")))
+          ""
+          (str "Runtime: " (runtime/labels (:id runtime)) " — " (:why runtime))
+          (str "  " (or (runtime/tools-line root runtime) "nothing is run"))]
+         (when rt-missing [(str "  unavailable: " rt-missing)])
+         [""
+          "Linter: clj-kondo"
+          (str "  Config: " (if kondo-dir
+                              (str (rel (or (get-in inventory [:kondo :config-file]) kondo-dir))
+                                   (when (seq (get-in inventory [:kondo :imports]))
+                                     (str " + " (count (get-in inventory [:kondo :imports])) " imported")))
+                              "none (clj-kondo's defaults)"))
+          (str "  Source: " (if kondo-dir "project" "default"))
+          (str "  Executable: " (cond (:disabled kondo-found) (str "off (" (:source kondo-found) ")")
+                                      kondo-found (str (:path kondo-found) " (" (:source kondo-found) ")")
+                                      :else "not installed — fetched on first use, or now with `formwork setup`"))
+          ""
+          (str "Formatter: " (name (:formatter f)))
+          (str "  Config: " (or (rel (:config f)) (when (seq (:evidence f)) (str/join ", " (:evidence f))) "none (standard settings)"))]
+         (when (:command f) [(str "  Command: " (str/join " " (:command f)) " (whole project, on request)")])
+         [(str "  Source: " (src :format/formatter))
+          (str "  Available: " (if (:available? f) "yes" (str "no — " (:why f))))
+          ""
+          "Verification:"
+          (str "  Command: " (if (:command test-plan)
+                               (str/join " " (map #(if (str/includes? % (str (project/state-dir root))) (str "…/" (fs/file-name %)) %)
+                                                  (:command test-plan)))
+                               (str "none — " (:error test-plan))))]
+         (when (:source test-plan) [(str "  Source: " (:source test-plan))])
+         [""
+          "Formwork:"
+          "  Delimiter repair: enabled"
+          (str "  Incremental diagnostics: " (on-off lint?)
+               (when lint? (str " (pushed: " (str/join ", " (map name (sort (config/value config :lint/report)))) ")")))
+          (str "  Formatter available: " (if (:available? f) "yes" "no"))
+          (str "  Automatic formatting: " (let [a (config/value config :format/auto)] (if (= :off a) "disabled" (name a)))
+               " (" (src :format/auto) ")")
+          (str "  Automatic verification: " (let [a (config/value config :verify/auto)] (if (= :off a) "disabled" (name a)))
+               " (" (src :verify/auto) ")")
+          (str "  Execution safeguards: " (case (:id runtime)
+                                            :jvm "enabled (deadline, stall report, bounded printing) for formwork's runs and `clojure -M:test`"
+                                            :bb "enabled (deadline, bounded printing)"
+                                            :lein "deadline only (no guard inside Leiningen's JVM)"
+                                            "not applicable"))
+          (str "  Agent tools: " (let [t (config/value config :tools)] (if (seq t) (str/join ", " (map name (sort t))) "none")))]
+         (when (seq (config/ambiguities inventory))
+           (concat ["" "Decided by rule:"] (map #(str "  " %) (config/ambiguities inventory))))
+         (when (seq (:docs inventory))
+           ["" (str "Documentation found (read by people and agents, never run): " (str/join ", " (:docs inventory)))])
+         (when (seq (:unreadable inventory))
+           ["" (str "Could not read: " (str/join ", " (:unreadable inventory)))])
+         [""
+          (str "Status: " (cond (and lint? (not kondo-found)) "ready (clj-kondo will be fetched on first use)"
+                                :else "ready"))])]
     {:status :ok
-     :runtime (name (:id rt))
+     :runtime (name (:id runtime))
+     :settings (effective ctx)
      :text (str/join "\n" lines)}))
+
+(defn config-cmd
+  "The effective configuration as data (for adapters): settings with their sources."
+  [_ opts]
+  (let [root (project-root opts)
+        ctx (project/context root opts)]
+    {:status :ok
+     :root root
+     :clojure-project (boolean (seq (get-in ctx [:inventory :markers])))
+     :runtime (name (get-in ctx [:runtime :id]))
+     :settings (effective ctx)
+     :text (str/join "\n" (for [[k {:keys [value source file]}] (effective ctx)]
+                             (str k " = " (pr-str value) "   (" source (when file (str ": " file)) ")")))}))
+
+(defn format-cmd
+  "Formats changed top-level forms with the project's formatter (formwork.format)."
+  [files opts]
+  (let [root (project-root opts)
+        ctx (project/context root opts)
+        formatter (config/value (:config ctx) :format/formatter)]
+    (if (:project-command opts)
+      ;; the project's own whole-project command, only when asked for explicitly
+      (if-let [cmd (config/value (:config ctx) :format/command)]
+        (let [proc (apply p/process {:dir root :out :string :err :out :in ""} cmd)
+              r (deref proc 120000 ::timeout)]
+          (if (= ::timeout r)
+            (do (p/destroy-tree proc) {:status :failed :text (str "`" (str/join " " cmd) "` did not finish within 120 s.")})
+            {:status (if (zero? (:exit r)) :ok :failed)
+             :text (str "Ran `" (str/join " " cmd) "` (exit " (:exit r) ")"
+                        (when-let [out (not-empty (str/trim (:out r)))]
+                          (str ":\n" (str/join "\n" (take-last 20 (str/split-lines out))))))}))
+        {:status :error :text "The project declares no formatting command (bb.edn task, Makefile target or package.json script)."})
+      (let [avail (fmt/available? formatter)
+            targets (if (seq files)
+                      (map #(rel root (fs/absolutize %)) files)
+                      (for [{:keys [path]} (project/changes-since-baseline root)] path))]
+        (cond
+          (:error avail) {:status :error :text (:error avail)}
+          (empty? targets) {:status :ok :text "Nothing to format: no Clojure file changed in this session."}
+          :else
+          (let [results
+                (for [path targets
+                      :let [f (fs/path root path)]
+                      :when (and (fs/exists? f) (check/clojure-file? path) (not= "edn" (fs/extension f)))
+                      :let [text (slurp (str f))
+                            module (project/root f)
+                            base (project/baseline root path)
+                            r (if (repair/check text path)
+                                {:unreadable true}
+                                (fmt/format-text text {:formatter formatter
+                                                       :root module
+                                                       :formatter-config (get-in (project/inventory module) [:formatters formatter :config])
+                                                       :baseline (if (or (:all opts) (= ::project/none base)) nil base)}))]]
+                  (do (when (and (:text r) (not= text (:text r)))
+                        (spit (str f) (:text r))
+                        (project/remember! root path))
+                      (assoc r :path path)))
+                lines (for [{:keys [path formatted skipped unreadable]} results
+                            :when (or unreadable (seq formatted) (seq skipped))]
+                        (str path ": "
+                             (cond unreadable "does not read as Clojure; not formatted (fix the delimiters first)"
+                                   (seq formatted) (str "formatted " (count formatted) " form" (when (> (count formatted) 1) "s")
+                                                        " (lines " (str/join ", " (map #(if (= (:line %) (:end-line %)) (str (:line %)) (str (:line %) "–" (:end-line %))) formatted))
+                                                        ")")
+                                   :else "nothing to change")
+                             (when (seq skipped)
+                               (str "; left as they were: " (str/join "; " (map #(str "line " (:line %) " — " (:why %)) skipped))))))]
+            {:status :ok
+             :text (if (seq lines)
+                     (str "With " (fmt/describe-formatter formatter {:formatter-config (get-in (:inventory ctx) [:formatters formatter :config])}) ":\n"
+                          (str/join "\n" lines))
+                     "Already formatted: nothing changed.")}))))))
 
 (defn setup
   "Makes sure clj-kondo is there, fetching it through Babashka's pod registry if needed."
@@ -442,6 +626,28 @@ Common options: --project DIR (default: nearest project root above the current d
 ;; ------------------------------------------------------------------ hook adapter
 
 (def ^:private ran-before-fix "\n(The command ran before this fix; run it again if it loaded that file.)")
+
+(defn- auto-format!
+  "Formats what changed when :format/auto asks for it at `moment` (:edit, :batch, :finish).
+   Returns a note or nil. Never fails the hook: an unavailable formatter is silent here
+   (`formwork doctor` says why)."
+  [root opts moment files]
+  (let [setting (config/value (:config (project/context root opts)) :format/auto)]
+    (when (and (not= :off setting)
+               (or (= setting moment) (and (= :finish moment) (= :batch setting))))
+      (try (let [r (format-cmd files opts)]
+             (when (and (= :ok (:status r)) (str/includes? (str (:text r)) "formatted"))
+               (str (:text r) "\n(Formatting changed only layout. Re-read these lines before an exact-text edit of them.)")))
+           (catch Exception _ nil)))))
+
+(defn- unreadable-changes
+  "Changed Clojure files (since the session started) that do not read, as [rel message]."
+  [root]
+  (vec (for [{:keys [path]} (project/changes-since-baseline root)
+             :let [f (fs/path root path)
+                   err (when (fs/exists? f) (repair/check (slurp (str f)) path))]
+             :when err]
+         [path (str (:message err))])))
 
 (defn- strings
   "All strings inside a JSON value (a tool response may be text or a structure)."
@@ -476,7 +682,7 @@ Common options: --project DIR (default: nearest project root above the current d
         command (when (string? (:command input)) (:command input))
         opts (cond-> opts (not (:project opts)) (assoc :project (str (project/root cwd))))
         root (project-root opts)
-        mode (or (:verify opts) "batch")
+        mode (name (config/value (:config (project/context root opts)) :verify/auto))
         budget (:batch-budget opts)
         verify! (fn [between-calls?]
                   (when-not (= "off" mode)
@@ -494,10 +700,16 @@ Common options: --project DIR (default: nearest project root above the current d
                      (not command) (str/replace ran-before-fix "")))]
         (when command
           (remember-seen-run! root (str/join "\n" (concat (strings (:tool_response event)) (strings (:error event)))) command))
-        (context note (when (= "each" mode) (:text (verify! true)))))
-      "PostToolBatch" (context (:text (verify! true)))
+        (context note
+                 (when file (auto-format! root opts :edit [(str (fs/path cwd file))]))
+                 (when (= "each" mode) (:text (verify! true)))))
+      "PostToolBatch" (context (auto-format! root opts :batch nil)
+                               (:text (verify! true)))
       "Stop" (when-not (:stop_hook_active event)
-               (let [r (verify! false)]
+               (auto-format! root opts :finish nil)
+               (let [r (or (verify! false)
+                           ;; without automatic verification, still: does every changed file read?
+                           (when-let [u (seq (unreadable-changes root))] {:status :skipped :unreadable u}))]
                  (cond
                    (= :failed (:status r)) {:decision "block" :reason (:text r)}
                    (seq (:unreadable r))
@@ -523,7 +735,9 @@ Common options: --project DIR (default: nearest project root above the current d
    "repl-stop" [repl-stop #{}]
    "guard" [guard-cmd #{}]
    "doctor" [doctor #{}]
-   "setup" [setup #{}]})
+   "setup" [setup #{}]
+   "config" [config-cmd #{}]
+   "format" [format-cmd #{"--all" "--project-command"}]})
 
 (defn -main [& args]
   (let [[cmd & more] args]

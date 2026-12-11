@@ -10,17 +10,19 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [formwork.check :as check]
+            [formwork.config :as config]
+            [formwork.discovery :as discovery]
             [formwork.lint :as lint]
             [formwork.repl :as repl]
             [formwork.runtime :as runtime]))
 
 (defn root
-  "The project root for `dir`: the nearest ancestor holding a project file, else `dir`."
-  [dir]
-  (let [start (fs/canonicalize (or dir "."))]
-    (or (some (fn [d] (when (some #(fs/exists? (fs/path d %)) ["deps.edn" "project.clj" "bb.edn" "shadow-cljs.edn"]) (str d)))
-              (take-while some? (iterate fs/parent start)))
-        (str start))))
+  "The project (module) root for `path`: the nearest ancestor holding a project file, else
+   the directory itself. In a monorepo this is the module, not the repository."
+  [path]
+  (or (discovery/module-root (or path "."))
+      (let [p (fs/canonicalize (or path "."))]
+        (str (if (fs/directory? p) p (fs/parent p))))))
 
 (defn- sha1 [s]
   (let [d (.digest (java.security.MessageDigest/getInstance "SHA-1") (.getBytes (str s) "UTF-8"))]
@@ -39,8 +41,43 @@
     (fs/create-dirs dir)
     (str dir)))
 
-(defn kondo-project [project-root]
-  {:root project-root :cache-dir (str (fs/path (state-dir project-root) "kondo"))})
+(defn inventory
+  "What the project has (formwork.discovery), cached in the state dir and read again when one
+   of the files it came from changes."
+  [project-root]
+  (let [f (str (fs/path (state-dir project-root) "discovery.edn"))
+        fp (discovery/fingerprint project-root)
+        cached (when (fs/exists? f) (try (edn/read-string (slurp f)) (catch Exception _ nil)))]
+    (if (and cached (= fp (:fingerprint cached)))
+      (:inventory cached)
+      (let [inv (discovery/inventory project-root)]
+        (try (spit f (binding [*print-length* nil *print-level* nil] (pr-str {:fingerprint fp :inventory inv})))
+             (catch Exception _ nil))
+        inv))))
+
+(defn context
+  "Everything a command needs to know about the project at `project-root`: its inventory, the
+   effective configuration (formwork.config) and its runtime backend. `opts` are the
+   invocation's options."
+  [project-root & [opts]]
+  (let [inv (inventory project-root)
+        cfg (config/resolve-config inv opts)
+        choice (config/value cfg :runtime)]
+    {:root project-root
+     :inventory inv
+     :config cfg
+     :runtime (runtime/select project-root (when-not (= :auto choice) (name choice)))}))
+
+(defn kondo-project
+  "Where clj-kondo finds the project's configuration and keeps its analysis cache: the
+   project's own .clj-kondo directory (the nearest one up to the repository root) and its
+   cache when the project already has one; otherwise a cache in formwork's state dir, so that
+   nothing is written into the project."
+  [project-root]
+  (let [{:keys [config-dir cache-dir]} (:kondo (inventory project-root))]
+    (cond-> {:root project-root
+             :cache-dir (or cache-dir (str (fs/path (state-dir project-root) "kondo")))}
+      config-dir (assoc :config-dir config-dir))))
 
 ;; ------------------------------------------------------------------ snapshot
 
@@ -69,12 +106,39 @@
 
 ;; ------------------------------------------------------------------ verification state
 
-(defn test-stamps
-  "Stamps of everything a test result depends on: the Clojure files, deps.edn and bb.edn."
+(defn- module-of
+  "A function from a file path relative to `project-root` to its module root (memoized by
+   directory)."
   [project-root]
-  (into {} (for [rel (concat ["deps.edn" "bb.edn"] (clojure-files project-root))
-                 :when (fs/exists? (fs/path project-root rel))]
-             [rel (stamp project-root rel)])))
+  (let [by-dir (memoize (fn [dir] (or (discovery/module-root dir) project-root)))]
+    (fn [rel] (by-dir (str (fs/parent (fs/path project-root rel)))))))
+
+(defn modules
+  "The module roots of the Clojure files under `project-root`: in a monorepo every module
+   with files, otherwise just the project."
+  [project-root]
+  (let [of (module-of project-root)
+        root (str (fs/canonicalize project-root))]
+    (->> (clojure-files project-root)
+         (map of)
+         (map #(str (fs/canonicalize %)))
+         (filter #(fs/starts-with? % root))
+         (cons root)
+         distinct
+         vec)))
+
+(def config-file-names ["deps.edn" "bb.edn" "project.clj" "shadow-cljs.edn"])
+
+(defn test-stamps
+  "Stamps of everything a test result of the module at `project-root` depends on: its Clojure
+   files (not those of modules nested in it) and its project files."
+  [project-root]
+  (let [of (module-of project-root)
+        root (str (fs/canonicalize project-root))]
+    (into {} (for [rel (concat config-file-names
+                               (filter #(= root (str (fs/canonicalize (of %)))) (clojure-files project-root)))
+                   :when (fs/exists? (fs/path project-root rel))]
+               [rel (stamp project-root rel)]))))
 
 (defn- verify-file [project-root] (str (fs/path (state-dir project-root) "verify.edn")))
 
@@ -99,9 +163,35 @@
     (when classpath (lint/prime! project {:classpath classpath :source-paths []}))
     (lint/prime! project)
     (write-snapshot! project-root snap)
+    ;; the files as the session found them: what "changed" means for formatting
+    (spit (str (fs/path (state-dir project-root) "baseline.edn"))
+          (binding [*print-length* nil *print-level* nil] (pr-str (update-vals snap :text))))
     ;; a session starts here: nothing has changed yet, so there is nothing to verify
-    (write-verify-state! project-root {:tested (test-stamps project-root)})
+    (doseq [m (modules project-root)]
+      (write-verify-state! m (merge (select-keys (read-verify-state m) [:names :keys :shown :disabled])
+                                    {:tested (test-stamps m)})))
     (count snap)))
+
+(defn changes-since-baseline
+  "Clojure files whose text differs from the session baseline (new files included), or nil
+   without a baseline."
+  [project-root]
+  (let [f (fs/path (state-dir project-root) "baseline.edn")]
+    (when (fs/exists? f)
+      (let [base (try (edn/read-string (slurp (str f))) (catch Exception _ {}))]
+        (vec (for [rel (clojure-files project-root)
+                   :let [text (slurp (str (fs/path project-root rel)))]
+                   :when (not= text (get base rel))]
+               {:path rel}))))))
+
+(defn baseline
+  "The text of `rel` when the session started (nil for a file the session created), or
+   ::none when there is no session baseline."
+  [project-root rel]
+  (let [f (fs/path (state-dir project-root) "baseline.edn")]
+    (if (fs/exists? f)
+      (get (try (edn/read-string (slurp (str f))) (catch Exception _ {})) rel)
+      ::none)))
 
 (defn changes!
   "Clojure files created or modified since the snapshot: [{:path rel :old text|nil :new text}].
@@ -154,9 +244,9 @@
 (defn deps-edn [project-root] (runtime/deps-edn project-root))
 
 (defn runtime
-  "The runtime backend for the project (see formwork.runtime); `choice` is --runtime."
-  [project-root & [choice]]
-  (runtime/select project-root choice))
+  "The runtime backend for the project (see formwork.runtime), as configured."
+  [project-root & [opts]]
+  (:runtime (context project-root opts)))
 
 (defn classpath
   "The project's classpath, {:classpath s} or {:error message}."
@@ -166,7 +256,7 @@
 (def project-side-resources
   "Code that runs inside the project's own process, not in formwork's."
   ["formwork/hang.clj" "formwork/test_guard.clj" "formwork/repl_server.clj"      ; JVM
-   "formwork/bb_test_runner.clj" "formwork/bb_repl_server.clj"])                 ; Babashka
+   "formwork/bb_test_guard.clj" "formwork/bb_test_runner.clj" "formwork/bb_repl_server.clj"]) ; Babashka
 
 (defn- materialize-resources!
   "Copies the project-side files into the state dir (the project's process needs them as
@@ -181,11 +271,10 @@
             [r target]))))
 
 (defn test-command
-  "How to run the project's tests (`target`: all | a namespace | ns/var): {:command [...]}
-   or {:error message}, :no-tests true when the project has no tests to run."
-  [project-root target & [rt]]
-  (runtime/test-command project-root (or rt (runtime project-root)) target
-                        (materialize-resources! project-root)))
+  "How to run the project's tests (`target`: all | a namespace | ns/var): {:command [...]
+   :source s} or {:error message}, :no-tests true when the project has no tests to run."
+  [{:keys [root runtime config]} target]
+  (runtime/test-command root runtime target (materialize-resources! root) (:test/command config)))
 
 ;; ------------------------------------------------------------------ REPL daemon
 

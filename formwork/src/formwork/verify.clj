@@ -34,12 +34,20 @@
   #"(?:^|\s)(?:-n|-v|-i|-e|-r|--namespace|--var|--include|--exclude|--namespace-regex)(?:\s|$)")
 
 (defn full-suite-command?
-  "Is this shell command a run of the whole test suite (`clojure -M:test` or `bb test` with
-   nothing that selects a part of it)?"
-  [command]
+  "Is this shell command a run of the whole test suite (`clojure -M:test`, `bb test` or one of
+   the project's own test commands, with nothing that selects a part of it)?"
+  [command & [project-commands]]
   (let [command (str command)]
     (boolean
-     (or (when-let [[_ rest-of-command] (re-find #"clojure\s+-[MX]:\S*test\S*([^|;&\n]*)" command)]
+     (or (some (fn [pc]
+                 (when-not (str/blank? pc)
+                   (when-let [i (str/index-of command pc)]
+                     (let [after (subs command (+ i (count pc)))
+                           args (first (str/split after #"[|;&\n]"))]
+                       (and (not (re-find subset-flag args))
+                            (not (re-find #"^\S" args)))))))
+               project-commands)
+         (when-let [[_ rest-of-command] (re-find #"clojure\s+-[MX]:\S*test\S*([^|;&\n]*)" command)]
            (not (re-find subset-flag rest-of-command)))
          (when-let [[_ rest-of-command] (re-find #"(?:^|[\s;&|(])bb\s+(?:run\s+)?test\b([^|;&\n]*)" command)]
            (and (not (re-find subset-flag rest-of-command))
@@ -70,8 +78,8 @@
   "Builds the note for the agent from the runner output and what it already knows (`prev`:
    :names :keys :shown of the last completed run it saw). Returns {:status :note} plus the new
    :names :keys :shown when the run completed. opts: :timed-out? :deadline-s"
-  [out prev {:keys [timed-out? deadline-s]}]
-  (let [{:keys [text summary pass? stopped? blocks stop-report]} (testout/compact out {:max-blocks max-details})
+  [out prev {:keys [timed-out? deadline-s exit]}]
+  (let [{:keys [text summary pass? stopped? blocks stop-report]} (testout/compact out {:max-blocks max-details :exit exit})
         names (vec (distinct (keep testout/block-name blocks)))
         fresh (remove #(contains? (:keys prev) (block-key %)) blocks)       ; new or changed failures
         unseen (remove #(contains? (:shown prev) (block-key %)) blocks)     ; details never shown
@@ -93,6 +101,14 @@
       timed-out?
       {:status :timeout
        :note (str intro " and did not finish" (when deadline-s (str " within " deadline-s " seconds")) ".")}
+
+      (and pass? (nil? summary))
+      {:status :pass :names [] :keys #{} :shown #{}
+       :note (str intro ": the test command passed.")}
+
+      (and (nil? summary) (seq blocks))
+      {:status :fail :names names :keys (set (map block-key blocks)) :shown (set (map block-key details))
+       :note (str intro ": the test command failed." detail-text)}
 
       (nil? summary)
       {:status :load-error

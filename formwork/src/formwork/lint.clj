@@ -1,41 +1,26 @@
 (ns formwork.lint
-  "Static diagnostics via clj-kondo, reduced to what an agent can act on.
+  "Static diagnostics through clj-kondo, as the project configured it.
 
-   clj-kondo reports ~200 kinds of finding. Most are style; an agent that gets all of them after
-   every edit drowns in noise. We keep two tiers:
-     :broken      the code will not read, compile or run (unresolved symbols, wrong arity, …)
-     :suspicious  very likely a logic bug (discarded lazy value, unused binding, inline def, …)
-   and report, after an edit, only findings that the edit introduced."
+   formwork adds no lint policy of its own: the project's .clj-kondo configuration (with its
+   hooks, imported library configurations, exclusions and levels) decides what is found and
+   how severe it is, and without one clj-kondo's own defaults apply. formwork only decides
+   what to *push* to the agent after an edit: findings the edit introduced, at the levels
+   the :lint/report setting names (default: errors and warnings; `:info` findings are style
+   suggestions and are not pushed)."
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
             [cheshire.core :as json]
             [clojure.string :as str]
             [formwork.kondo :as kondo]))
 
-(def broken-types
-  #{:syntax :unresolved-symbol :unresolved-namespace :unresolved-var :unresolved-protocol-method
-    :invalid-arity :type-mismatch :private-call :not-a-function
-    :duplicate-map-key :duplicate-set-key :missing-map-value :unsupported-binding-form
-    :namespace-name-mismatch :conflicting-alias :unknown-require-option :duplicate-case-test-constant
-    :missing-body-in-when :missing-clause-in-try :unbound-destructuring-default
-    :conflicting-fn-arity :unexpected-recur})
-
-(def suspicious-types
-  #{:unused-value :unused-binding :inline-def :redefined-var :misplaced-docstring
-    :unreachable-code :unused-namespace :unused-referred-var :unused-private-var
-    :redundant-call :duplicate-require :def-fn :condition-always-true})
-
-(defn tier [finding]
-  (let [t (keyword (:type finding))]
-    (cond (or (broken-types t) (= "error" (:level finding))) :broken
-          (suspicious-types t) :suspicious
-          :else :style)))
+(defn level
+  "A finding's level as clj-kondo reports it: :error, :warning or :info."
+  [finding]
+  (keyword (str (:level finding))))
 
 (def ^:private base-config
-  ;; Linters that are off by default in clj-kondo but valuable as agent feedback.
-  "{:output {:format :json}
-    :linters {:unused-value {:level :warning}
-              :unresolved-var {:level :error}}}")
+  ;; only the output format: lint rules come from the project or clj-kondo's defaults
+  "{:output {:format :json}}")
 
 (defn available?
   "Is there a clj-kondo to run (see formwork.kondo)? Without one, every lint call returns no
@@ -43,9 +28,10 @@
   []
   (boolean (kondo/executable)))
 
-(defn- run-kondo [args stdin]
+(defn- run-kondo [dir args stdin]
   (if-let [exe (kondo/executable)]
-    (let [{:keys [out exit err]} @(apply p/process {:out :string :err :string :in (or stdin "")}
+    (let [{:keys [out exit err]} @(apply p/process (cond-> {:out :string :err :string :in (or stdin "")}
+                                                     dir (assoc :dir dir))
                                          exe args)]
       (if (#{0 2 3} exit)
         (try (:findings (json/parse-string out true))
@@ -53,35 +39,44 @@
         (throw (ex-info "clj-kondo failed" {:exit exit :err err}))))
     []))
 
-(defn- cache-args
-  "`project` is a project root path, or a map {:root r :cache-dir d} when the analysis cache
-   should live outside the project."
+(defn- context
+  "`project` is a project root path, or a map {:root r :config-dir d :cache-dir c} (see
+   formwork.project/kondo-project). Returns [working-directory args]: clj-kondo runs in the
+   project root, with the project's configuration directory when it has one."
   [project]
-  (let [{:keys [root cache-dir]} (if (map? project) project {:root project})
-        cache (some-> (or cache-dir (when root (fs/path root ".clj-kondo" ".cache"))) str)
-        project-config (when root (fs/path root ".clj-kondo"))
+  (let [{:keys [root cache-dir config-dir]} (if (map? project) project {:root project})
+        project-config (or config-dir (when root (let [d (fs/path root ".clj-kondo")] (when (fs/directory? d) (str d)))))
+        ;; a bare root (library use): clj-kondo's usual place, .clj-kondo/.cache in the root
+        cache (some-> (or cache-dir
+                          (when project-config (fs/path project-config ".cache"))
+                          (when root (fs/path root ".clj-kondo" ".cache")))
+                      str)
         ;; clj-kondo (v2026.12.07) throws an NPE when a cache dir is given without a config
-        ;; dir, so there always is one: the project's, or an empty one next to the cache.
-        config (cond (and project-config (fs/exists? project-config)) (str project-config)
-                     cache (str (fs/create-dirs (fs/path cache ".." (str (fs/file-name cache) "-config")))))]
-    (cond-> []
-      cache (into ["--cache-dir" cache])
-      config (into ["--config-dir" (str (fs/normalize config))]))))
+        ;; dir; a project without configuration gets an empty one next to formwork's cache,
+        ;; which means clj-kondo's defaults
+        config (or project-config
+                   (when cache (str (fs/create-dirs (fs/path cache ".." (str (fs/file-name cache) "-config"))))))]
+    [(some-> root str)
+     (cond-> []
+       cache (into ["--cache-dir" cache])
+       config (into ["--config-dir" (str (fs/normalize config))]))]))
+
+(defn- cache-args [project] (second (context project)))
 
 (defn lint-text
-  "Lints source text as if it were the file `filename`. With a `project` (root path or
-   {:root :cache-dir}), the project's clj-kondo config and analysis cache are used, which
-   enables cross-namespace diagnostics."
+  "Lints source text as if it were the file `filename` (relative to the project root). With a
+   `project` (root path or {:root :config-dir :cache-dir}), the project's configuration and
+   analysis cache are used, which enables cross-namespace diagnostics."
   ([text filename] (lint-text text filename nil))
   ([text filename project]
-   (run-kondo (concat ["--lint" "-" "--filename" (str filename) "--config" base-config]
-                      (cache-args project))
-              text)))
+   (let [[dir args] (context project)]
+     (run-kondo dir (concat ["--lint" "-" "--filename" (str filename) "--config" base-config] args) text))))
 
 (defn lint-paths
   "Lints files/directories on disk. Also refreshes the analysis cache for those namespaces."
   [paths project]
-  (run-kondo (concat ["--lint"] (map str paths) ["--config" base-config] (cache-args project)) nil))
+  (let [[dir args] (context project)]
+    (run-kondo dir (concat ["--lint"] (map str paths) ["--config" base-config] args) nil)))
 
 (defn prime!
   "Populates the analysis cache for a project so that cross-namespace diagnostics (unresolved
@@ -90,7 +85,7 @@
    project's own sources."
   [project & [{:keys [classpath source-paths] :or {source-paths ["src" "test"]}}]]
   (let [root (if (map? project) (:root project) project)
-        cache (second (cache-args project))]
+        cache (second (drop-while #(not= "--cache-dir" %) (cache-args project)))]
     (fs/create-dirs cache)
     (when-let [exe (and (seq classpath) (kondo/executable))]
       (p/shell {:dir (str root) :out :string :err :string :continue true}
@@ -116,16 +111,15 @@
                  after))))
 
 (defn actionable
-  "Keeps :broken and (optionally) :suspicious findings, most severe first, in file order."
-  [findings & [{:keys [tiers] :or {tiers #{:broken :suspicious}}}]]
+  "Keeps the findings at `levels` (default errors and warnings), errors first, in file order."
+  [findings & [{:keys [levels] :or {levels #{:error :warning}}}]]
   (->> findings
-       (map #(assoc % :tier (tier %)))
-       (filter #(tiers (:tier %)))
-       (sort-by (juxt #(if (= :broken (:tier %)) 0 1) :row :col))
+       (filter #(levels (level %)))
+       (sort-by (juxt #(case (level %) :error 0 :warning 1 2) :row :col))
        vec))
 
-(defn format-finding [{:keys [row col message tier]}]
-  (str "  " row ":" col " " (if (= :broken tier) "error" "warning") ": " message))
+(defn format-finding [{:keys [row col message] :as finding}]
+  (str "  " row ":" col " " (case (level finding) :error "error" :warning "warning" "style") ": " message))
 
 (defn format-findings
   "Compact text block for a tool result. Caps the list at `limit` lines."

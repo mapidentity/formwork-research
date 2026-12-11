@@ -13,9 +13,14 @@
 (def ^:private stack-frame
   #"^\s+(?:at )?[\w.$-]+(?:/[\w.$<>-]+)?\.?\w* \(.+:\d+\)\s*$|^\s+\.\.\.\s*$|^\s+\S+\s+- \S.*:\d+(?::\d+)?\s*$")
 
+(def ^:private kaocha-summary-re
+  #"(\d+) tests?, (\d+) assertions?, (?:(\d+) errors?, )?(?:(\d+) pending, )?(\d+) failures?\.")
+
 (defn summary [out]
-  (when-let [[_ t a f e] (re-find summary-re out)]
-    {:tests (parse-long t) :assertions (parse-long a) :failures (parse-long f) :errors (parse-long e)}))
+  (if-let [[_ t a f e] (re-find summary-re out)]
+    {:tests (parse-long t) :assertions (parse-long a) :failures (parse-long f) :errors (parse-long e)}
+    (when-let [[_ t a e _ f] (re-find kaocha-summary-re out)]
+      {:tests (parse-long t) :assertions (parse-long a) :failures (parse-long f) :errors (parse-long (or e "0"))})))
 
 (defn- blocks
   "Splits the report into FAIL/ERROR blocks (vectors of lines)."
@@ -69,8 +74,10 @@
 
 (defn compact
   "Returns {:text condensed-report :summary {...}|nil :pass? bool :blocks [condensed block ...]}
-   (:blocks holds every failing assertion, :text at most :max-blocks of them)."
-  [out & [{:keys [max-blocks] :or {max-blocks 8} :as opts}]]
+   (:blocks holds every failing assertion, :text at most :max-blocks of them). `:exit` is the
+   exit status of the test command when known: a command whose output holds no clojure.test
+   summary (another runner, a wrapper script) is judged by it."
+  [out & [{:keys [max-blocks exit] :or {max-blocks 8} :as opts}]]
   (let [out (str out)
         lines (str/split-lines out)
         s (summary out)
@@ -85,6 +92,14 @@
          :blocks (mapv #(condense-block % opts) (blocks before))
          :stop-report (str/join "\n" (take 40 report))
          :summary nil :pass? false :stopped? true})
+
+      (and (nil? s) (= 0 exit))
+      {:text "The test command succeeded (its output has no clojure.test summary to read)." :summary nil :pass? true}
+
+      (and (nil? s) exit (seq bs))
+      {:text (str "The test command failed (exit " exit "):\n\n"
+                  (str/join "\n\n" (map #(condense-block % opts) (take max-blocks bs))))
+       :blocks (mapv #(condense-block % opts) bs) :summary nil :pass? false}
 
       (nil? s)
       {:text (str "The tests did not run to completion:\n" (load-failure lines)) :summary nil :pass? false}

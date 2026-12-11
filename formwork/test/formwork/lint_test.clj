@@ -10,18 +10,28 @@
 (defn g [xs] (f 1) (map inc xs) (let [q 1] (undefined-fn 2)))
 ")
 
-(deftest tiers-test
+(deftest levels-test
   (let [fs (lint/actionable (lint/lint-text sample "src/x.clj"))
         by-type (group-by (comp keyword :type) fs)]
-    (testing "hallucinated functions, wrong arity and unresolved symbols are :broken"
-      (is (= :broken (:tier (first (:unresolved-var by-type)))))
-      (is (= :broken (:tier (first (:invalid-arity by-type)))))
-      (is (= :broken (:tier (first (:unresolved-symbol by-type))))))
-    (testing "discarded lazy values and unused bindings are :suspicious"
-      (is (= :suspicious (:tier (first (:unused-value by-type)))))
-      (is (= :suspicious (:tier (first (:unused-binding by-type))))))
-    (testing "broken findings sort first"
-      (is (= [:broken :suspicious] (dedupe (map :tier fs)))))))
+    (testing "levels are clj-kondo's own: without project configuration, its defaults"
+      (is (= :error (lint/level (first (:invalid-arity by-type)))))
+      (is (= :error (lint/level (first (:unresolved-symbol by-type)))))
+      (is (= :warning (lint/level (first (:unresolved-var by-type)))))
+      (is (= :warning (lint/level (first (:unused-value by-type)))))
+      (is (= :warning (lint/level (first (:unused-binding by-type))))))
+    (testing "errors sort first"
+      (is (= [:error :warning] (dedupe (map lint/level fs)))))))
+
+(deftest project-configuration-test
+  (fs/with-temp-dir [root {}]
+    (fs/create-dirs (fs/path root ".clj-kondo"))
+    (spit (str (fs/path root ".clj-kondo" "config.edn"))
+          "{:linters {:unresolved-var {:level :error} :unused-binding {:level :off}}}")
+    (let [fs (lint/lint-text sample "src/x.clj" {:root (str root)})
+          by-type (group-by (comp keyword :type) fs)]
+      (is (= :error (lint/level (first (:unresolved-var by-type)))) "the project raised a level")
+      (is (empty? (:unused-binding by-type)) "the project switched a linter off")
+      (is (= :warning (lint/level (first (:unused-value by-type)))) "everything else: clj-kondo's defaults"))))
 
 (deftest new-findings-test
   (let [before (lint/lint-text sample "src/x.clj")
@@ -33,7 +43,7 @@
 
 (deftest format-test
   (let [text (lint/format-findings (lint/actionable (lint/lint-text sample "src/x.clj")) {:limit 3})]
-    (is (str/includes? text "error: Unresolved var: str/upper"))
+    (is (str/includes? text "error: x/f is called with 1 arg but expects 2"))
     (is (str/includes? text "… and "))))
 
 (deftest cross-namespace-test

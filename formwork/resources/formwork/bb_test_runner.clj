@@ -2,16 +2,11 @@
 ;;   bb [--config <project>/bb.edn] bb_test_runner.clj '<edn options>'
 ;; with the options {:root :paths :test-paths :extra-deps :target} (see formwork.runtime).
 ;;
-;; It does for a Babashka project what `clojure -M:test` with formwork's guard
-;; (test_guard.clj) does for a JVM project, and prints the same clojure.test report, so
-;; formwork reads both the same way:
-;;   * values in failure and error reports are printed with limits: an infinite lazy
-;;     sequence in a failing assertion would otherwise print until memory runs out;
-;;   * file names in reports are relative to the project root;
-;;   * FORMWORK_TEST_DEADLINE_S ends a run that takes too long, naming the running test.
-;;     (A JVM run is also stopped when it stalls; Babashka cannot see thread CPU time, so
-;;     here only the deadline applies.)
-;;   * a namespace that does not load is reported with file, line and column.
+;; Used for a Babashka project that declares no test command of its own, and for running a
+;; single namespace or test. It loads the same guard as a project's own task gets
+;; (bb_test_guard.clj), runs the namespaces ending in -test (all of the test directory's
+;; namespaces when none does), prints the plain clojure.test report, and reports a
+;; namespace that does not load with file, line and column.
 (require '[babashka.classpath :as cp]
          '[clojure.edn :as edn]
          '[clojure.java.io :as io]
@@ -51,47 +46,8 @@
     ;; the convention of clojure.test runners: namespaces ending in -test; else all of them
     (vec (if (seq named) named all))))
 
-;; ------------------------------------------------------------------ reporting
-
-;; Babashka's built-in report printer does not see *print-length* bound here, so the values
-;; are rendered with limits first and handed on as symbols that print as they are.
-(defn- bounded [x]
-  (if (instance? Throwable x)
-    x
-    (symbol (binding [*print-length* (or *print-length* 100)
-                      *print-level* (or *print-level* 12)]
-              (pr-str x)))))
-
-;; (defmethod, not .addMethod: Babashka dispatches through the multimethod it defines)
-(doseq [k [:fail :error]]
-  (let [original (get-method t/report k)]
-    (defmethod t/report k [m]
-      (original (cond-> (-> m (update :expected bounded) (update :actual bounded))
-                  (:file m) (update :file relative))))))
-
-(def running (atom {:var nil :since (System/currentTimeMillis)}))
-
-(doseq [[k f] {:begin-test-var (fn [m] (reset! running {:var (:var m) :since (System/currentTimeMillis)}))
-               :end-test-var (fn [_] (swap! running assoc :var nil))}]
-  (let [original (get-method t/report k)]
-    (defmethod t/report k [m] (f m) (original m))))
-
-(when-let [deadline-s (some-> (System/getenv "FORMWORK_TEST_DEADLINE_S") parse-long)]
-  (let [^java.io.PrintStream out System/out]
-    (doto (Thread.
-           ^Runnable
-           (fn []
-             (Thread/sleep (* 1000 deadline-s))
-             (let [{v :var since :since} @running
-                   where (if v
-                           (str (symbol (str (ns-name (:ns (meta v)))) (str (:name (meta v))))
-                                " (running for " (quot (- (System/currentTimeMillis) since) 1000) " s)")
-                           "outside a test (while loading code or in a fixture)")]
-               (.println out (str "\nTEST TIMED OUT in " where ": the run was stopped after " deadline-s " s."))
-               (.flush out)
-               (.halt (Runtime/getRuntime) 3))))
-      (.setDaemon true)
-      (.start))))
+;; the reporting safeguards, shared with project tasks run under `bb --init`
+(load-file (str (.getParent (java.io.File. ^String *file*)) "/bb_test_guard.clj"))
 
 ;; ------------------------------------------------------------------ running
 
