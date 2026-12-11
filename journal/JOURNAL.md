@@ -901,7 +901,7 @@ A failing test run of the baseline traces: 3,021 tokens as the runner prints it,
 
 Compact text costs a fifth to a half fewer tokens than the cheapest structured form of the same content; pretty-printing doubles to triples the cost. Per character, EDN and pretty-printed forms tokenize worse than JSON on this model's tokenizer (2.2–2.7 characters per token against 3.0–3.6 for compact JSON).
 
-## 17:13 — E17 result (storefront development tasks, 108 runs)
+## 17:12 — E17 result (storefront development tasks, 108 runs)
 
 Complete: 6 arms × 9 tasks × 2 runs, no harness error, 3,131 turns. Tables: `results/tables/e17-*.txt` (generated 17:07 by the unattended script); written up in report Section 7.7 and 8.11. Analysis as planned at 15:37.
 
@@ -937,3 +937,5 @@ Complete: 6 arms × 9 tasks × 2 runs, no harness error, 3,131 turns. Tables: `r
 **Reading** [J]: the cost effect of the standalone tasks carries over and is larger (and now includes what the model writes); no pass-rate effect, with the point estimate slightly against the arms with checks; nothing added on top of the checks is separable at 18 runs per arm, although every measure orders the arms the same way. The selection rule therefore picks the simplest arm, and E18 tests that arm.
 
 **What I would not claim**: that `auto-repl+map` is better than `check` (not tested; the ordering is suggestive only); that the checks cost passes (4 of 72 against 0 of 18, p = 0.56; none of the four failures is a consequence of a check or a repair, as far as the traces show — to be confirmed by the repair reading).
+
+*17:16 — `/tmp` collisions, final scan of E17* (`scripts/tmp_collisions.py`, which reproduces the ten cases found by hand at 16:13: 8 on the standalone experiments, 2 in E17 before the fix). After the privacy loop started (16:12) four further E17 runs found their scratch name taken — `auto` sf-01 r2 (turn 4), `conv` sf-08 r2 (turn 4), `conv` sf-08 r1 (turn 5), `check` sf-02 r2 (turn 37): writing and reading were both refused, nothing of the other run was shown, each chose another place in its next turn. One more event is not a collision: `conv` sf-01 r2 (15:15) tidied up with `rm -f /tmp/repro*.clj /tmp/clojure-*.edn` and was refused for 33 files of other users; it saw their names (random numbers) only. The sf-08 task invites the name `/tmp/repro.clj`; a sandbox with a private `/tmp` per run would remove the lost turn too.
