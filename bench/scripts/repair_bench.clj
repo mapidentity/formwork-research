@@ -23,7 +23,7 @@
             [clojure.string :as str]
             [formwork.forms :as forms]
             [formwork.infer :as infer]
-            [formwork.legacy.parinferish-repair :as legacy]
+            [bench.legacy.parinferish-repair :as legacy]
             [formwork.repair :as repair]
             [parinferish.core :as par]))
 

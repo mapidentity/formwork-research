@@ -65,6 +65,8 @@
         ctx (merge {:ws ws :worker worker :task task :state (atom {})} (:ctx config))
         ctx (if-let [init (:init config)] (init ctx) ctx)
         system ((:system config) {:ws ws :tools tools :task task})
+        ;; what the model is offered, next to what it did with it (needed to replay or train)
+        _ (spit (str out-dir "/tools.json") (json/generate-string (agent/tool-schemas tools) {:pretty true}))
         seed (seed-for (:id task) rep)
         t0 (System/nanoTime)
         trace-file (str out-dir "/trace.jsonl")

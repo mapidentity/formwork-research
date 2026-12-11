@@ -13,8 +13,8 @@
      replace-sexp   replace an expression anywhere, matched structurally (whitespace and
                     comments ignored); pattern and replacement must be complete forms"
   (:require [clojure.string :as str]
+            [formwork.infer :as infer]
             [formwork.repair :as repair]
-            [parinferish.core :as par]
             [rewrite-clj.zip :as z]))
 
 ;; ------------------------------------------------------------------ index
@@ -209,25 +209,17 @@
 
 ;; ------------------------------------------------------------------ structural search/replace
 
-(defn- leaves [node]
-  (if (= :collection (first node))
-    (mapcat leaves (rest node))
-    [[(first node) (apply str (rest node))]]))
-
 (defn- tokens
   "Significant tokens of `text` with their offsets: [{:text s :start i :end j}].
-   Whitespace, commas and comments are dropped. nil when the text cannot be tokenized."
+   Whitespace, commas and comments are dropped. nil when the text cannot be tokenized
+   (an unterminated string)."
   [text]
-  (when-let [parsed (try (par/parse text {}) (catch Exception _ nil))]
-    (let [ls (mapcat leaves parsed)]
-      (when (= text (apply str (map second ls)))
-        (loop [ls ls, pos 0, acc []]
-          (if-let [[type s] (first ls)]
-            (recur (rest ls) (+ pos (count s))
-                   (if (or (#{:whitespace :newline-and-indent :comment} type) (str/blank? (str/replace s "," "")))
-                     acc
-                     (conj acc {:text s :start pos :end (+ pos (count s))})))
-            acc))))))
+  (let [toks (infer/lex text)]
+    (when-not (some :unterminated? toks)
+      (into []
+            (comp (remove #(#{:ws :nl :comment} (:t %)))
+                  (map (fn [{:keys [s e]}] {:text (subs text s e) :start s :end e})))
+            toks))))
 
 (defn- find-token-runs [hay needle]
   (let [n (count needle)

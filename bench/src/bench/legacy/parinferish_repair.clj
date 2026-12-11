@@ -1,4 +1,4 @@
-(ns formwork.legacy.parinferish-repair
+(ns bench.legacy.parinferish-repair
   "The first implementation of block-scoped repair, built on parinferish's indent mode.
    Kept only so that benchmarks can compare it with formwork.infer: parinferish also moves
    closing delimiters that sit in the middle of a line (`(let [[a b] c` followed by a line
