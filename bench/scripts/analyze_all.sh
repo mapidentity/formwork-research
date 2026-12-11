@@ -37,6 +37,7 @@ if have e08-st && have e08b-st-auto; then
   run e08-final-code    python3 scripts/final_code.py $A
   run e08-idiom         bb scripts/idiom.clj e08-st e08b-st-auto
   run e08-lint-findings python3 scripts/lint_findings.py e08-st e08b-st-auto
+  run e08-patterns      python3 scripts/patterns.py "conv=$BASE" check=e08-st:check repl=e08-st:repl full=e08-st:full auto=e08b-st-auto:auto auto-repl=e08b-st-auto:auto-repl
   run e08-repair-audit  python3 scripts/repair_audit.py --show none e08-st e08b-st-auto
 fi
 
@@ -75,6 +76,8 @@ if have e17-sf-dev; then
   run e17-events    python3 scripts/events.py e17-sf-dev --failures --verify-notes
   run e17-behaviour python3 scripts/behaviour.py $S
   run e17-taxonomy  python3 scripts/taxonomy.py $S
+  run e17-patterns  python3 scripts/patterns.py $S
+  run e17-lint-findings python3 scripts/lint_findings.py e17-sf-dev
 fi
 if have e18-sf-heldout; then
   H=$(python3 - <<'EOF'
