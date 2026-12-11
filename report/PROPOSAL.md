@@ -281,7 +281,10 @@ changed, say so and name the line whose indentation contradicts the edit (4 repa
 them wrong); let the note for a *removed* closer name the form it would have ended (four right
 repairs were disputed, one for ten turns); treat a line of clj-kondo output without a position
 as not reportable. The measure for all of them is the share of repairs after which the model
-looks at the file again, now 56% (8% after a change without a repair).
+looks at the file again, now 56% (8% after a change without a repair). One more of the same
+kind, from a single run in Pi (Section 7.6): when a change leaves a string open, say on which
+changed line it opens; the reader's own message pointed six lines further down, and the model
+needed 17 turns to find the missing quote.
 
 ## 13. Maintenance strategy
 
