@@ -997,3 +997,56 @@ The checker (Opus sub-agent, 103 tool calls; it recomputed compute seconds, the 
 Also made consistent: the context window is 109,824 tokens wherever it is named (8.4 had "109,000"). Not changed: "about 3,000 lines" (my count: `src` 2,349 + `resources` 640 = 2,989, adapters separate); the 30.5k characters of clojure-mcp's tool definitions (recomputed in the second check).
 
 Three checks so far: about 1,180 claims, 29 corrections (11 + 6 + 12), none of which changes a conclusion; the two that touched a reading are the 8.9 conclusion of the first check and item 4 here (an ordering I had overstated).
+
+## 17:51 — E18 complete: the held-out evaluation does not confirm the saving in turns and tokens
+
+**[M]** The chain ended E18 at 17:41:35 (48 of 48 runs, no harness error; baseline 21 runs finished by themselves and 3 stopped at the turn limit, `check` 20 and 4), regenerated the tables at 17:43 and went on with E16 and E11. Only then did I read the texts of the eight held-out tasks (for the task table and to understand the failures).
+
+| | `conv` | `check` | paired difference over the 8 tasks | p (permutation) |
+|---|---|---|---|---|
+| passed | 22 of 24 | 22 of 24 | 0.0 points [−14.9, +14.9] | 1.0 |
+| turns per run | 21.2 | 22.5 | +1.33 (+6%) [−1.69, +4.35] | 0.49 |
+| output tokens per run | 7,728 | 8,079 | +351 (+5%) [−1,189, +1,891] | 0.58 |
+| compute seconds per run | 51.1 | 55.2 | +4.2 (+8%) [−5.6, +13.9] | 0.41 |
+| turns repairing an unreadable file | 2.33 | 0.79 | −1.54 (−66%) [−3.08, +0.00] | 0.12 |
+| turns on compile errors | 0.88 | 0.17 | −0.71 (−81%) [−1.62, +0.20] | — |
+| largest prompt, tokens | 16,713 | 18,198 | +9% | — |
+
+**The verdict by the rule written down at 16:18** (`scripts/verdict_e18.py`, generated, not edited):
+
+- turns repairing an unreadable file: *same direction, not established* (development tasks −73%, here −66%, p = 0.12);
+- turns per run: ***not confirmed*** (development −14%, here +6%);
+- output tokens per run: ***not confirmed*** (development −24%, here +5%);
+- pass rate: no claim was made; the interval is the result (−14.9 to +14.9 points).
+
+So the one effect that every experiment shows — fewer turns spent on files that do not read — appears again with the same size and is not established at this sample by itself; the saving in total turns and output that the development tasks showed does **not** reappear. The held-out intervals exclude a saving as large as on the development tasks (−4.8 turns, −4,082 tokens) and include what the removal of the reader-repair turns alone would give (−1.5 turns; the baseline spent 571 output tokens per run in those turns, `check` 331).
+
+**[M] The four failed runs, each read:**
+
+| Run | What happened |
+|---|---|
+| `conv` sf-07 (coupon codes) r3, stopped at 40 turns | The edit at turn 13 that rewrote `quote-cart` (3,091 characters) ended one `)` short. The model ran nothing for 17 turns while it wrote the rest of the feature and its tests; the first test run (turn 30) stopped at a compile error in a test file, the second (turn 33) at "EOF while reading, starting at line 110". The seven turns left went into reading the file and counting parentheses with awk and Python scripts. Both scripts reported one unclosed form at the end of the file, which was the truth; the model distrusted them because their line numbers were off, and the run ended with the source file unreadable. This is the failure the checks exist for |
+| `check` sf-15 (shipping zones) r1, stopped at 40 turns | At turn 37 everything was done: lint clean, 78 tests pass. Turn 38 was a cosmetic simplification ("`(number? ...)` twice is a bit redundant") whose edit used a local `threshold` without binding it. The lint note came with the edit's result ("Unresolved symbol: threshold"); the correcting edit at turn 39 did not match the file, turn 40 read it, and the limit ended the run with a file that does not compile |
+| `conv` sf-09 (extract `tally-by`) r2 and `check` sf-09 r1, both finished by themselves | The same slip in both arms: `daily-revenue` used to reduce into `(sorted-map)` and now calls the three-argument `tally-by`, which starts from `{}`. The task says the kind of map must stay. The project's own tests pass (their few days happen to come out in order); the hidden test asks `(sorted? revenue)`. In the `check` run the model's own docstring says "without an explicit `init` … the result is a plain map" |
+
+Two failures at the turn limit, one per arm, and one semantic slip per arm that no check can see: nothing here separates the arms. The baseline's failure at the limit is the delimiter failure itself; the `check` arm's is a late cosmetic edit, of the kind the development tasks also showed (7.7).
+
+**[M] Where the turns went** (`scripts/phase_compare.py`, new, exploratory — these comparisons were not planned):
+
+| turns per run | `conv` | `check` | difference over tasks | p |
+|---|---|---|---|---|
+| unreadable file + compile error | 3.21 | 0.96 | −2.25 | 0.027 |
+| runtime error + failing test | 3.29 | 6.08 | +2.79 | 0.035 |
+| building (no error pending) | 14.7 | 15.5 | +0.79 | 0.63 |
+
+On the development tasks the same split was −4.11 (p = 0.044) and −0.44 (p = 0.79). So on the held-out tasks the `check` runs lost in the later kinds of repair what they gained in the early ones. Nine such comparisons were looked at, so one p near 0.03 is not evidence by itself, and the attribution rule plays a part: a turn belongs to the most recent failure, and a reader error takes precedence, so a baseline run that meets both kinds counts the turn as reader repair. By task the surplus sits in sf-05, sf-07, sf-09, sf-14 and sf-17. What I have read of it are runtime errors of the model's own experiments in the shell (in `check` sf-09 r1 six turns of ad hoc checks that failed on their own inputs: "I keep swapping key-fn/val-fn in my ad-hoc tests") and longer episodes of fixing tests. Whether any of it follows from a repair is part of the reading of the 26 repairs, which is still out. **[H]** Run-to-run variation in how the model verifies is the simplest explanation; the data cannot exclude that the model, relieved of the reader errors, spends the turns elsewhere when a task is near the limit (sf-07: all three `check` runs ran to 40 turns and passed).
+
+**[M] All 17 storefront tasks together** (development and held-out, 42 runs per arm; descriptive, since the development tasks were used to select the arm): turns on unreadable files −2.52 per run (−71%, interval −4.18 to −0.86, p = 0.004); output tokens −16% (p = 0.033; −24% and +5% in the two halves); turns −7% (p = 0.28); passes 39 against 40 of 42.
+
+**[M] What reader errors remain with the checks** (`e18-reader-where`): 8 events in 4 of 24 runs, against 20 in 9 of 24: five in scratch files under `/tmp` written through the shell, which lie outside the project and are not checked (four of them in one run, which tried three times to fix `'[clojure.java.io :as io))` with `sed`), and three where an edit left a test file with a map literal of an odd number of forms — not a delimiter problem, reported in the edit's result, not repairable. No project file was found unreadable when it was loaded; in the baseline 15 such events in 8 runs.
+
+**[M] `/tmp`:** one collision in 48 runs (`check` sf-17 r2, turn 5: writing `/tmp/repro.clj` refused, nothing of the other run shown, one turn lost, run passed). Largest prompt of any run 47,489 tokens; the longest tool time in one run was 78 s.
+
+**Reading.** The held-out evaluation did its job. The claim that survives it: the checks remove most of the turns spent on unreadable files (two thirds to three quarters in each of three experiments; p = 0.004 over all 17 storefront tasks) and they cost nothing that could be measured in pass rate or time. The claims that do not survive it as general statements: that this makes the whole run shorter (−14% turns) or cheaper (−24% output). Those hold for the nine development tasks, where the baseline spent twice as many turns on unreadable files (4.6 against 2.3 per run) and hit the turn limit in 8 of 18 runs; on eight new tasks they are absent. And no configuration has raised the pass rate anywhere. The report's summary, Section 9 and Section 11 have to say this in these words.
+
+Still owed for E18: the reading of the 26 repairs of the `check` arm (an independent reader has them; I verify afterwards).
