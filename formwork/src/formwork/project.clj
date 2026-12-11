@@ -25,6 +25,12 @@
   (let [d (.digest (java.security.MessageDigest/getInstance "SHA-1") (.getBytes (str s) "UTF-8"))]
     (apply str (map #(format "%02x" %) d))))
 
+(defn resolve-path
+  "Absolute path of `path` given relative to the project root (absolute paths stay)."
+  [project-root path]
+  (let [p (str path)]
+    (str (fs/normalize (if (fs/absolute? p) (fs/path p) (fs/path project-root p))))))
+
 (defn state-dir [project-root]
   (let [base (or (System/getenv "FORMWORK_STATE_DIR")
                  (str (or (System/getenv "XDG_CACHE_HOME") (str (System/getProperty "user.home") "/.cache")) "/formwork"))
@@ -60,6 +66,27 @@
 (defn- write-snapshot! [project-root snap]
   (spit (snapshot-file project-root) (binding [*print-length* nil *print-level* nil] (pr-str snap))))
 
+;; ------------------------------------------------------------------ verification state
+
+(defn test-stamps
+  "Stamps of everything a test result depends on: the Clojure files and deps.edn."
+  [project-root]
+  (into {} (for [rel (cons "deps.edn" (clojure-files project-root))
+                 :when (fs/exists? (fs/path project-root rel))]
+             [rel (stamp project-root rel)])))
+
+(defn- verify-file [project-root] (str (fs/path (state-dir project-root) "verify.edn")))
+
+(defn read-verify-state
+  "What the agent knows about the tests: {:tested stamps :names :keys :shown :disabled}
+   (see formwork.verify), or nil before the first snapshot or test run."
+  [project-root]
+  (let [f (verify-file project-root)]
+    (when (fs/exists? f) (try (edn/read-string (slurp f)) (catch Exception _ nil)))))
+
+(defn write-verify-state! [project-root state]
+  (spit (verify-file project-root) (binding [*print-length* nil *print-level* nil] (pr-str state))))
+
 (defn snapshot!
   "Records the current text of every Clojure file and primes the analysis cache (project
    sources; with `deps?` also the dependencies on the classpath, which takes longer)."
@@ -71,6 +98,8 @@
     (when classpath (lint/prime! project {:classpath classpath :source-paths []}))
     (lint/prime! project)
     (write-snapshot! project-root snap)
+    ;; a session starts here: nothing has changed yet, so there is nothing to verify
+    (write-verify-state! project-root {:tested (test-stamps project-root)})
     (count snap)))
 
 (defn changes!

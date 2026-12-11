@@ -11,10 +11,12 @@
             [clojure.string :as str]
             [formwork.check :as check]
             [formwork.forms :as forms]
+            [formwork.guard :as guard]
             [formwork.project :as project]
             [formwork.repair :as repair]
             [formwork.repl :as repl]
-            [formwork.testout :as testout]))
+            [formwork.testout :as testout]
+            [formwork.verify :as verify]))
 
 (def usage
   "formwork — deterministic help for agents (and people) editing Clojure
@@ -24,6 +26,12 @@ Checking changes
                                                 that is safe, report problems the edit introduced
   formwork snapshot [DIR] [--deps]              remember the state of all Clojure files (session start)
   formwork after-command [DIR]                  same check for every file changed since the snapshot
+  formwork verify [--force] [--deadline SEC]    run after the last change of an agent turn: runs the tests if
+                                                files changed since they last ran and reports what is new
+                                                (newly failing / now passing, load errors, hangs)
+  formwork verify --seen [--command CMD]        the agent has just seen a whole test run (its output on stdin):
+                                                remember that instead of running the tests again; with
+                                                --command, only if CMD ran the whole suite
   formwork check FILE...                        report only; changes nothing
   formwork fix FILE...                          only the delimiter repair
 
@@ -38,6 +46,14 @@ Running code
                                                     argument or on stdin); changed files are reloaded first
   formwork test [all | NAMESPACE | NS/VAR]         run tests in a fresh JVM, condensed report
   formwork repl-stop                               stop the project's REPL
+  formwork guard on | off | status                 the JVM guard for every test run of this user, however it
+                                                    is started (`clojure -M:test` in a shell, an editor, CI):
+                                                    short failure reports, and hanging tests are stopped with
+                                                    a report of what each thread waits for
+
+Integration
+  formwork mcp [--tools eval,test,outline,replace-form,insert-form,check]
+                                                    MCP server on stdin/stdout
 
 Common options: --project DIR (default: nearest project root above the current directory), --json")
 
@@ -76,7 +92,8 @@ Common options: --project DIR (default: nearest project root above the current d
   (str (fs/relativize (fs/canonicalize root) (fs/canonicalize path))))
 
 (defn- stdin-or [opts k]
-  (if-let [f (get opts k)] (slurp f) (slurp *in*)))
+  (or (:code opts)                                   ; given directly (MCP server)
+      (if-let [f (get opts k)] (slurp f) (slurp *in*))))
 
 ;; ------------------------------------------------------------------ checks
 
@@ -273,7 +290,70 @@ Common options: --project DIR (default: nearest project root above the current d
           {:status :failed :text (str "The test run timed out after " timeout-s " seconds.")})
       :else
       (let [{:keys [text pass?]} (testout/compact (:out result))]
+        ;; a whole-suite result is what `formwork verify` would have told the agent
+        (when (contains? #{"" "all"} (str/lower-case (str/trim (str target))))
+          (when-let [seen (verify/seen-run text)]
+            (project/write-verify-state! root (merge (select-keys (project/read-verify-state root) [:disabled])
+                                                     {:tested (project/test-stamps root)} seen))))
         {:status (if pass? :ok :failed) :text text}))))
+
+(def ^:private verify-too-slow-ms 45000)
+
+(defn verify-cmd
+  "Runs the tests when Clojure files changed since the agent last saw a whole test run, and
+   reports what is new (formwork.verify). Meant for the end of an agent turn."
+  [_ opts]
+  (let [root (project-root opts)
+        state (project/read-verify-state root)
+        now (project/test-stamps root)
+        deadline-s (min (or (some-> (:deadline opts) parse-long) 60) 1800)
+        changed (for [[rel st] now :when (and (not= st (get (:tested state) rel)) (not= rel "deps.edn"))] rel)]
+    (cond
+      (:seen opts)
+      (let [output (slurp *in*)]
+        ;; with --command, only a run of the whole suite counts
+        (when (or (nil? (:command opts)) (verify/full-suite-command? (:command opts)))
+          (when-let [seen (verify/seen-run output)]
+            (project/write-verify-state! root (merge (select-keys state [:disabled]) {:tested now} seen))))
+        {:status :ok})
+
+      (not (contains? (:aliases (project/deps-edn root)) :test)) {:status :skipped}
+      (and (:disabled state) (not (:force opts))) {:status :skipped}
+      (and (= now (:tested state)) (not (:force opts))) {:status :skipped}
+      ;; a file that does not read is already reported by after-edit; the tests cannot add to that
+      (some #(repair/check (slurp (str (fs/path root %)))) changed) {:status :skipped}
+
+      :else
+      (let [t0 (System/nanoTime)
+            proc (apply p/process {:dir root :out :string :err :out :in ""
+                                   :extra-env {"FORMWORK_TEST_DEADLINE_S" (str deadline-s)}}
+                        (project/test-command root "all"))
+            result (deref proc (* 1000 (+ deadline-s 20)) ::timeout)
+            timed-out? (= ::timeout result)
+            _ (when timed-out? (p/destroy-tree proc))
+            ms (/ (- (System/nanoTime) t0) 1e6)
+            slow? (or timed-out? (> ms verify-too-slow-ms))
+            r (verify/report (if timed-out? "" (:out result)) state {:timed-out? timed-out? :deadline-s deadline-s})]
+        (project/write-verify-state! root (merge (select-keys state [:names :keys :shown])
+                                                 {:tested now}
+                                                 (when slow? {:disabled :slow})
+                                                 (when (:names r) (select-keys r [:names :keys :shown]))))
+        {:status (if (= :pass (:status r)) :ok :failed)
+         :verify (:status r)
+         :ms (Math/round (double ms))
+         :text (str (:note r)
+                    (when slow? "\n(The test suite takes too long to be run automatically; from now on run it yourself when needed.)"))}))))
+
+(defn guard-cmd [[action] _opts]
+  (case action
+    "on" (let [{:keys [deps-file dir changed?]} (guard/install!)]
+           {:status :ok :text (str (if changed? "JVM guard switched on: " "JVM guard is already on: ")
+                                   deps-file " -> " dir)})
+    "off" (let [{:keys [deps-file changed?]} (guard/uninstall!)]
+            {:status :ok :text (if changed? (str "JVM guard switched off (" deps-file ").") "JVM guard was not on.")})
+    "status" (let [{:keys [installed? deps-file dir]} (guard/status)]
+               {:status :ok :text (if installed? (str "on: " deps-file " -> " dir) (str "off (" deps-file ")"))})
+    {:text "usage: formwork guard on | off | status" :exit 2}))
 
 (defn repl-stop [_ opts]
   (let [root (project-root opts)]
@@ -293,10 +373,17 @@ Common options: --project DIR (default: nearest project root above the current d
    "replace-sexp" [replace-sexp #{"--all"}]
    "eval" [eval-code #{}]
    "test" [run-tests #{}]
-   "repl-stop" [repl-stop #{}]})
+   "verify" [verify-cmd #{"--force" "--seen"}]
+   "repl-stop" [repl-stop #{}]
+   "guard" [guard-cmd #{}]})
 
 (defn -main [& args]
   (let [[cmd & more] args]
+    (when (= "mcp" cmd)
+      (let [[_ opts] (parse-args more #{})
+            status ((requiring-resolve 'formwork.mcp/serve) opts)]
+        (shutdown-agents)
+        (System/exit status)))
     (if-let [[f flags] (get commands cmd)]
       (let [[pos opts] (parse-args more (conj flags "--json"))
             status (try (emit opts (f pos opts))
