@@ -22,3 +22,23 @@
 - *input tokens / context*: cheap in time when the prefix is cached, but bounded, and a source of distraction.
 
 Deterministic computation done by tools (parsing, linting, running tests) is counted too — as tool time inside "compute seconds" — but it is the currency we are willing to spend: a test run costs about a second of CPU and no model capacity.
+
+**Where the brief's topics are treated.**
+
+| topic | section |
+|---|---|
+| Clojure-specific opportunities | 5.6 (which properties of the language the design uses), 2 (what the model knows without tools) |
+| Existing ecosystem and prior art | 6; measured comparison with clojure-mcp and Pi in 7.6 and 7.7 |
+| Observed failure modes of the model | 4 (baseline and taxonomy), 8 (trajectories) |
+| Structural editing | 7.4 (edit interfaces compared), 5.3 and 7.2 (delimiter repair) |
+| Idiomatic Clojure | 7.5 |
+| Deterministic tooling | 5 (design), 7.1 (ablation), 7.2 |
+| Context engineering and retrieval | 7.7, 8 |
+| REPL-driven development | 7.1 (what the REPL tools add), 5.2 |
+| Inference optimization | 2, 7.3 |
+| Model specialization | 10 |
+| Harness integration | 7.6, 9, and the product proposal |
+| Alternative architectures | 9 |
+| Recommended architecture and roadmap | 11 |
+| Risks and limitations | 12 |
+| References | after 12; Appendix A reproduction, B defects found in existing software, C experiment index |
