@@ -113,6 +113,7 @@ results (about half a minute; no model calls). The pieces:
 | `scripts/by_task.py` | one configuration (or several pooled) task by task |
 | `scripts/totals.py` | what the whole programme cost: requests, tokens and server time per experiment |
 | `scripts/slot_usage.py` | what the model slot is doing right now: turns, prompt and generation seconds, cached share, per running experiment |
+| `scripts/reread_after_repair.py` | how often the next action on a file is a read, after an edit with a repair note and after one without |
 | `scripts/failures.py` | a digest of every failed run for reading: failing hidden tests, long tool calls, the model's last message |
 | `scripts/format_tokens.clj` | characters and tokens of the same tool result as compact text, JSON and EDN (the server's token counter; no generation) |
 | `scripts/select_e18.py` | applies the selection rule for the held-out evaluation to the storefront development experiment |

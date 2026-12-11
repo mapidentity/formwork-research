@@ -51,9 +51,9 @@ Unbalanced delimiters were fixed automatically to match the indentation — line
 
 Accuracy is measured in Section 7.2, on synthetic damage with known ground truth and on the model's own errors: every repair made in a run is logged with the text the model produced, and all of them were read.
 
-One known ambiguity remains: when the model wraps existing lines in a new form and does not re-indent them, the indentation says the new form ends at once. The repair then closes the new form on its first line. The note shows that line, and clj-kondo usually adds "missing body" or an unresolved symbol; nothing stronger was built because the case did not cost runs in the experiments.
+One known ambiguity remains: when the model wraps existing lines in a new form and does not re-indent them, the indentation says the new form ends at once. The repair then closes the new form on its first line. The note shows that line, and clj-kondo usually adds "missing body" or an unresolved symbol; nothing stronger was built because none of the 67 repairs in the evaluation runs on the standalone tasks was of this kind (Section 7.2).
 
-And one blind spot: a missing *opening* delimiter cannot be told from an extra closing one. The repair removes the closer, and the code then reads with a structure the model did not mean. ⟨This happened once in the N repairs of the evaluation runs (Section 7.2): the diagnostics appended to the same tool result named the real defect, and the repair cost two turns.⟩
+And one blind spot: the repair trusts the indentation and only touches closers. A missing *opening* delimiter cannot be told from an extra closing one, a surplus opener is balanced instead of removed, and when a line of the text itself has gone missing the indentation of what is left is no longer the model's intention. The code then reads with a structure the model did not mean. This happened in 4 of those 67 repairs; in three of them the diagnostics appended to the same tool result named the real defect, the model noticed all four in its next turn, and none survived into a final file (Section 7.2).
 
 ### 5.4 What the model sees: examples from the runs
 
