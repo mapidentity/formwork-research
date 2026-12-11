@@ -65,7 +65,7 @@ Three hygiene defects were found during the work and closed before the affected 
 
 Per run: at most 40 turns; 15 minutes of *compute time* (server-side prompt and generation time plus tool time, as measured during the run); 100,000 prompt tokens; a 60-minute wall-clock safety net. Compute time rather than wall-clock time, because all runs queue for one model slot and wall-clock time measures the queue. Per tool call: 180 s default for shell commands, 30 s for evaluations (both adjustable by the model up to a cap).
 
-Per experiment: fixed in advance as tasks × configurations × repetitions; an experiment was stopped early only for defects in the harness or tools (three times, all recorded), never for results.
+Per experiment: fixed in advance as tasks × configurations × repetitions. Experiments were stopped early for two reasons only, never for their results: defects in the harness or tools (three times, all recorded), and capacity — when the measurement of what the single slot can serve (Section 2) showed that the programme did not fit into the time left, the slot was given to the two experiments that decide the recommendation (7.7, 7.8), one side experiment was left incomplete and five were reduced in advance (Appendix C; journal, 15:05).
 
 ### 3.5 Metrics
 
