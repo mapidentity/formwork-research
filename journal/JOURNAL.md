@@ -796,3 +796,12 @@ Question: is E09 biased against interfaces that need several calls, because a tr
 - The selection for E18 is mechanical (script of 15:12) and not affected by any of this.
 
 *15:42 — independent check of the report's numbers, delegated.* Three sub-agents, read-only, no model calls, each with one group of sections and the instruction to compare every number with the tables under `results/tables/` (regenerated at 15:40) or with the raw runs, and to report only discrepancies and unverifiable claims: (1) 4 and 7.1; (2) the probe numbers of 2 and 4.1, 7.3, 7.4; (3) 7.5, 8 and the real-run part of 7.2. They were given the files, not my conclusions. Experiments in progress and the task directories with held-out material are off limits to them. Their reports are data to be checked before anything is changed.
+
+## 15:52 — the rest of the programme runs unattended (decision and reason)
+
+At 15:48 the three sub-agents of the number check (15:42) were terminated by a usage limit of the supervisor's own model account, each after a few minutes of work; nothing they produced is used. The same limit can end this supervising session at any moment. Two consequences, both decided now:
+
+1. **The hand-over from E17 to E18 no longer depends on me being there.** `bench/scripts/programme.sh` (started 15:52, detached, log `results/logs/programme.log`) waits for E17, applies the selection rule with the script of 15:12, takes the token counts of the tool-result formats in the idle moment, starts E18 with the selected arm, and then runs the reduced follow-up experiments in the order and with the commands journaled at 15:05: E16 and E11 side by side (2 + 2 workers), E13 (both arms, 2 + 2), E14, E20. It contains no decision: if the selection is not final (an arm without 18 runs) it re-runs E17's command once to fill the gaps, and if that does not help it starts nothing. Nothing is started after 21:00, and at 21:00 whatever still runs is stopped; finished runs are kept.
+2. **The report is kept in a state that can be handed over at any time**: an executive summary is written now from what is measured, with the experiments still running named as such, and updated as results arrive; every section is committed as it changes.
+
+The number check will not be repeated with sub-agents. What replaces it: spot checks by me of the sections' main tables against `results/tables/` as time allows, recorded here.
