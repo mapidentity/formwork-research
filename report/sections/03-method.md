@@ -15,6 +15,26 @@ A task is a directory with the prompt, the initial repository, hidden tests and 
 
 A run **passes** when the hidden tests are green on a fresh copy of the agent's final workspace in a fresh JVM.
 
+Coverage of the brief's list of baseline tasks (§7), development tasks only (the held-out tasks are listed in 7.8):
+
+| Kind of work | Where it is exercised |
+|---|---|
+| Understanding functions and data transformations | evaluation-prediction probe (130 expressions) |
+| Implementing pure functions | HumanEval-Clojure (161) |
+| Modifying existing functions, editing nested expressions | 40 edit items; st-08 (a feature inside deeply nested code) |
+| Correcting bugs, debugging failing tests | st-01, st-05, sf-01, sf-08 |
+| Namespace requirements, renaming | st-06 (a namespace and two functions across six files) |
+| Refactoring, simplifying, writing idiomatic code | st-07, sf-16 |
+| Writing tests | sf-12 (judged by the behaviour changes the suite catches) |
+| Several namespaces | every storefront task; sf-02 across five layers |
+| Macros | st-03 |
+| Protocols and multimethods | sf-06, sf-02 |
+| Lazy sequences | st-01, st-04 |
+| Application state, concurrency | st-02, sf-04 |
+| Schemas | sf-10 |
+
+Not covered: ClojureScript, `.cljc`, tasks taken from the history of real repositories.
+
 Task authorship: the standalone tasks and the storefront base were written by the supervisor; the storefront tasks and the edit items were written by sub-agents of the supervisor under these rules and validated mechanically (every reference solution passes, every initial state fails; for the edit items additionally 107 hand-written alternative edits: all 41 correct ones accepted, all 66 plausible mistakes rejected).
 
 ### 3.2 Harness and configurations
