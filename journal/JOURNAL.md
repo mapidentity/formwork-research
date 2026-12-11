@@ -1179,3 +1179,30 @@ Of the 33 shell looks after a repair, 10 were made in one command with a test, c
 **Reading.** (1) Tooling does not stand in for thinking: at reduced effort the two arms pass equally often. (2) The checks' effect does not depend on the effort setting; pooled over the two reduced settings it is significant by itself, which makes four interleaved comparisons with the same direction and a similar size (−51%, −73%, −66%, −82%). (3) Less thinking saves 15–36% of the output tokens and no turns; the pass rate goes down by eight to eleven points in these runs, which this design can neither establish nor exclude; the failures it would add are finished runs with a detail wrong. (4) The default effort stays the recommendation where correctness counts.
 
 **[H]** from the unbelieved warning: quote the offending text in the note for an unreadable file that is not repaired (`{:keys [pass?] sub-trace}` — three forms), so that it reads as a fact about the file and not as a linter finding. Not changed now (no tool change during the evaluation).
+
+## 18:57 — Fifth independent number check (E11 and E16 text): findings and corrections
+
+**[M]** A fifth reader without the conclusions (Opus sub-agent, 77 tool calls, scratch `/tmp/verify-opus-5/`; it reimplemented the run metrics, the phase rule, compute seconds and the permutation test in Python) checked the E11 reading of 7.6, the E16 reading of 7.3, the corrections of the fourth check in 7.2, 7.7 and 7.8, summary items 5 and 6, 9.1/9.3, 11.1 questions 5, 7, 8 and row 11, and the Monte Carlo sentence of 3.6. Every table value of E11 and E16 was reproduced. It reported 2 statements as wrong and 12 as imprecise; each was re-derived before the text changed.
+
+| Statement | Finding | Re-derived | Change |
+|---|---|---|---|
+| E16 spiral (7.3, journal 18:45): "one surplus `)` in a test appended through the shell at turn 4" | the heredoc was one `)` *short* ("EOF while reading, starting at line 33"); the surplus on line 41 was written by the model at turn 16 | yes: the first appended `deftest` ends `(is (= 1 (cache/cached-value c :a)))))`, which leaves it open; the edit of turn 16 turns `loader)))]` into `loader))))]` | rewritten |
+| 11.1 question 5: clojure-mcp's REPL profile "cost nothing here … changed nothing measurable (7.6, 7.7)" | contradicts 7.7: compute time −38% (p = 0.025) on the storefront, turns +21% against `auto-repl`, 6 of 18 runs ending unreadable | yes | question 5 and the row of 7.4 now separate the two task sets |
+| `cmcp-full`: "one reader error in 16 runs and 0.25 turns per run on unreadable files" | no project file was ever unreadable: the one event is `clojure_edit_replace_sexp` rejecting its own malformed argument, and two of the four turns follow an "Invalid token" in REPL code | yes (listed the events) | "no project file was left unreadable; the turns the phase rule attributes to reader errors (−88%, p = 0.078) follow a rejected argument and a token error in REPL code"; same in 9.1, 9.3, 11.1, 7.4 and the summary |
+| `paren_repair`: "the call comes a turn later" | two turns later in 2 of 5 | yes | "one or two turns later" |
+| fifth `paren_repair` call: "eight turns until the tests ran again" | they ran at turn 16 and stopped at an error; green at 21 | yes | "eight turns (14 to 21) until the tests passed again" |
+| hang in `cmcp-full` st-02 r1: "the bash tool's 300 seconds and then 336 more" | two test runs: 300 s was the timeout the model itself passed; the second, with 600 s asked, was cut by the harness at 336 s | yes | rewritten |
+| `cmcp-full` st-04 r2: "a new test file at turn 36" | the existing test file was overwritten | yes | "rewritten" |
+| "never below 13,200" | 13,180 | yes | 13,180 |
+| "Neither solved more tasks than the baseline" | 15 of 16 against 20 of 24 is +10 points, not significant | yes | "measurably more" with the counts |
+| 7.7: "five test files in runs that passed" | one of the five is in sf-06 r1, which failed | yes | two runs with a source file (failed), four with only a test file (passed) |
+| summary: "3 of the 7 runs in which a file was left with unbalanced delimiters" | the 7 are runs with turns attributed to reader errors; one was an unclosed string | yes | "3 of the 7 runs that met a reader error" (also 7.6, 9.3) |
+| summary: "did remove those turns (−88%, p = 0.078)", "doubled" | stated as established; +90% is not double | yes | reworded; "nearly doubled (+90%)" or "90% more" everywhere |
+| 7.2: "all 149 repairs of files" | 149 are the changes by edit, write or shell command that carried a repair; 7 repairs of code passed to `clj_replace_form` and 17 of evaluated code are not in it | yes | label corrected |
+| 7.3: "18 to 20 points" | 18.0 and 20.5 | yes | "18 to 21" |
+| 3.6: recomputation "agreed … within that error" | 0.036 against 0.031 with 100,000 draws is about two standard errors | accepted | "within two standard errors", both largest differences named |
+| summary, 11.1 question 8: "four sampling variants" | unclear which four | E19 has three non-default sampling variants, E09c two | "three variants on single functions, two on single edits" |
+
+Not verified by the reader, and left as they are: what clojure-mcp's README recommends and which four tools were left out of `cmcp-full` (read by me from the vendored README this morning, journal 10:xx); the right/wrong verdicts of the repair audits (re-judged in part by me, not by this reader).
+
+**Correction to the entry of 18:45:** the delimiter spiral of `conv` low, st-02 r1, started from a missing `)`, not a surplus one; the surplus was the model's own later correction.
