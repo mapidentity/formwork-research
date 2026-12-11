@@ -1,0 +1,177 @@
+diff --git a/src/kv/cache.clj b/src/kv/cache.clj
+index d759479..baa08b4 100644
+--- a/src/kv/cache.clj
++++ b/src/kv/cache.clj
+@@ -1,37 +1,76 @@
+ (ns kv.cache
+-  "A read-through cache: values are computed by a loader function on first access.")
++  "A read-through cache: values are computed by a loader function on first access.
++   Concurrent misses for the same key share a single loader invocation; the other
++   callers wait for its result.")
+ 
+ (defn new-cache
+   "Creates an empty cache."
+   []
+-  (atom {}))
++  {:values (atom {}) :pending (atom {})})
++
++(defn- try-install-loader!
++  "Tries to install promise `p` as the in-flight loader for `k`.
++   Returns true if this thread now owns the load, false if another thread's load
++   is already in progress."
++  [pending k p]
++  (loop []
++    (let [m @pending]
++      (if (find m k)
++        false
++        (compare-and-set! pending m (assoc m k p))))))
+ 
+ (defn fetch!
+-  "Returns the cached value for `k`. On a miss, calls `(loader k)`, caches the result
+-   (nil included) and returns it."
++  "Returns the cached value for `k`. On a miss, calls `(loader k)` at most once,
++   even when many threads miss the same key concurrently (the others wait for the
++   in-flight result), caches the result (nil included) and returns it.
++   If the loader throws, the exception propagates to every waiting caller and
++   nothing is cached for `k`, so a later `fetch!` will call the loader again."
+   [cache k loader]
+-  (if-let [entry (find @cache k)]
+-    (val entry)
+-    (let [v (loader k)]
+-      (swap! cache assoc k v)
+-      v)))
++  (let [{:keys [values pending]} cache
++        found (find @values k)]
++    (if found
++      (val found)
++      (loop []
++        (let [p (promise)]
++          (if (try-install-loader! pending k p)
++            ;; This thread owns the load; run the loader exactly once.
++            (try
++              (let [v (loader k)]
++                (deliver p v)
++                (swap! values assoc k v)
++                v)
++              (catch Throwable t
++                (deliver p t)
++                (throw t))
++              (finally
++                (swap! pending dissoc k)))
++            ;; Another thread is already loading k: wait for its result.
++            (if-let [in-flight (get @pending k)]
++              (let [v (deref in-flight)]
++                (if (instance? Throwable v)
++                  (throw v)
++                  v))
++              ;; The load finished (or failed) between the failed install and the
++              ;; lookup; start over.
++              (recur))))))))
+ 
+ (defn invalidate!
+   "Removes `k` from the cache. Returns nil."
+   [cache k]
+-  (swap! cache dissoc k)
++  (swap! (:values cache) dissoc k)
+   nil)
+ 
+ (defn cached-keys
+   "Returns the set of keys that have a cached value."
+   [cache]
+-  (set (keys @cache)))
++  (set (keys @(:values cache))))
+ 
+ (defn cached-value
+   "Returns the cached value for `k` without calling any loader, or `not-found`
+    (default nil) when `k` is not cached."
+   ([cache k] (cached-value cache k nil))
+   ([cache k not-found]
+-   (if-let [entry (find @cache k)]
+-     (val entry)
+-     not-found)))
++   (let [entry (find @(:values cache) k)]
++     (if entry
++       (val entry)
++       not-found))))
+\ No newline at end of file
+diff --git a/test/kv/cache_test.clj b/test/kv/cache_test.clj
+index 64e983e..866828c 100644
+--- a/test/kv/cache_test.clj
++++ b/test/kv/cache_test.clj
+@@ -19,6 +19,76 @@
+     (is (nil? (cache/fetch! c :a loader)))
+     (is (= 1 @calls))))
+ 
++(deftest concurrent-misses-run-loader-once
++  (let [c (cache/new-cache)
++        calls (atom 0)
++        n 32
++        loader (fn [k]
++                 (swap! calls inc)
++                 (Thread/sleep 50)
++                 (str "value-" (name k)))]
++    (let [results (doall (pmap (fn [_] (cache/fetch! c :a loader)) (range n)))]
++      (is (= n (count results)))
++      (is (every? #{:a "value-a"} results))
++      (is (= "value-a" (cache/cached-value c :a)))
++      (is (= 1 @calls)))))
++
++(deftest concurrent-misses-share-nil-result
++  (let [c (cache/new-cache)
++        calls (atom 0)
++        loader (fn [_] (swap! calls inc) (Thread/sleep 20) nil)
++        results (doall (pmap (fn [_] (cache/fetch! c :a loader)) (range 16)))]
++    (is (every? nil? results))
++    (is (= 1 @calls))))
++
++(deftest loader-failure-propagates-and-caches-nothing
++  (let [c (cache/new-cache)
++        boom (RuntimeException. "boom")
++        calls (atom 0)
++        loader (fn [_] (swap! calls inc) (Thread/sleep 20) (throw boom))
++        results (pmap (fn [_]
++                        (try (cache/fetch! c :a loader)
++                             (catch Exception e e)))
++                      (range 8))]
++    (is (every? #(identical? boom %) results))
++    (is (empty? (cache/cached-keys c)))
++    (is (nil? (cache/cached-value c :a)))
++    ;; a later fetch! retries the loader
++    (reset! calls 0)
++    (is (= :ok (cache/fetch! c :a (fn [_] (swap! calls inc) :ok))))
++    (is (= 1 @calls))))
++
++(deftest concurrent-failure-followed-by-successful-retry
++  (let [c (cache/new-cache)
++        calls (atom 0)
++        flaky-loader (fn [_]
++                       (let [n (swap! calls inc)]
++                         (Thread/sleep 20)
++                         (if (<= n 3)
++                           (throw (ex-info "transient" {}))
++                           :eventually)))
++        results (doall (pmap (fn [_]
++                               (try (cache/fetch! c :a flaky-loader)
++                                    (catch Exception _ :err)))
++                              (range 4)))]
++    ;; every caller sees either the exception or the eventual value
++    (is (every? #{:eventually :err} results))
++    ;; after the dust settles, either the value is cached or a retry works
++    (is (= :eventually (cache/fetch! c :a (constantly :eventually))))))
++
++(deftest different-keys-do-not-block
++  (let [c (cache/new-cache)
++        b-done (promise)
++        loader (fn [k]
++                 (if (= k :a)
++                   (do (Thread/sleep 200) 1)
++                   (do (deliver b-done true) 2)))]
++    (let [a-future (future (cache/fetch! c :a loader))]
++      ;; :b loads without waiting for :a's in-flight load
++      (is (= 2 (cache/fetch! c :b loader)))
++      (is (deref b-done 100 :timeout))
++      (is (= 1 @a-future)))))
++
+ (deftest invalidate-and-inspect
+   (let [c (cache/new-cache)]
+     (cache/fetch! c :a (constantly 1))

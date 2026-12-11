@@ -1,0 +1,189 @@
+diff --git a/src/kv/cache.clj b/src/kv/cache.clj
+index d759479..efe7dc7 100644
+--- a/src/kv/cache.clj
++++ b/src/kv/cache.clj
+@@ -6,15 +6,71 @@
+   []
+   (atom {}))
+ 
++(defn- loading?
++  "Returns true if the cache entry value is an in-flight loading marker."
++  [v]
++  (and (vector? v) (= :loading (first v))))
++
++(defn- fetch-internal
++  "Internal fetch logic that handles the single-flight coordination."
++  [cache k loader]
++  (let [entry (find @cache k)]
++    (cond
++      ;; Key not in cache at all — try to become the loader.
++      (nil? entry)
++      (let [p (promise)
++            ;; Atomically install our loading marker if no entry exists for k.
++            [old-state _new-state] (swap-vals! cache
++                                  (fn [m]
++                                    (if (find m k)
++                                      m
++                                      (assoc m k [:loading p]))))
++            old-entry (find old-state k)]
++        (if (nil? old-entry)
++          ;; We won the race — we are the loader.
++          (try
++            (let [v (loader k)]
++              (swap! cache assoc k v)
++              (deliver p v)
++              v)
++            (catch Throwable t
++              (swap! cache dissoc k)
++              (deliver p t)
++              (throw t)))
++          ;; Someone else got there first — wait for their result.
++          (let [v (val old-entry)]
++            (if (loading? v)
++              (let [p (nth v 1)
++                    result (deref p)]
++                (if (instance? Throwable result)
++                  (throw result)
++                  result))
++              ;; It's already a real value (race resolved between our check and swap).
++              v))))
++
++      ;; Key is in cache as a loading marker — wait for it.
++      (loading? (val entry))
++      (let [p (nth (val entry) 1)
++            result (deref p)]
++        (if (instance? Throwable result)
++          (throw result)
++          result))
++
++      ;; Key is in cache with a real value.
++      :else
++      (val entry))))
++
+ (defn fetch!
+   "Returns the cached value for `k`. On a miss, calls `(loader k)`, caches the result
+-   (nil included) and returns it."
++   (nil included) and returns it. If multiple threads call fetch! for the same key
++   concurrently, the loader is invoked at most once; other callers wait for the result."
+   [cache k loader]
+-  (if-let [entry (find @cache k)]
+-    (val entry)
+-    (let [v (loader k)]
+-      (swap! cache assoc k v)
+-      v)))
++  (let [entry (find @cache k)]
++    (if (and entry (not (loading? (val entry))))
++      ;; Fast path: real cached value.
++      (val entry)
++      ;; Miss or in-flight: use the coordination logic.
++      (fetch-internal cache k loader))))
+ 
+ (defn invalidate!
+   "Removes `k` from the cache. Returns nil."
+@@ -25,7 +81,7 @@
+ (defn cached-keys
+   "Returns the set of keys that have a cached value."
+   [cache]
+-  (set (keys @cache)))
++  (set (keep (fn [[k v]] (when-not (loading? v) k)) @cache)))
+ 
+ (defn cached-value
+   "Returns the cached value for `k` without calling any loader, or `not-found`
+@@ -33,5 +89,8 @@
+   ([cache k] (cached-value cache k nil))
+   ([cache k not-found]
+    (if-let [entry (find @cache k)]
+-     (val entry)
+-     not-found)))
++     (let [v (val entry)]
++       (if (loading? v)
++         not-found
++         v))
++     not-found)))
+\ No newline at end of file
+diff --git a/test/kv/cache_test.clj b/test/kv/cache_test.clj
+index 64e983e..bc43902 100644
+--- a/test/kv/cache_test.clj
++++ b/test/kv/cache_test.clj
+@@ -29,3 +29,80 @@
+     (testing "invalidate! forgets the key"
+       (is (nil? (cache/invalidate! c :a)))
+       (is (= #{:b} (cache/cached-keys c))))))
++
++(deftest concurrent-fetch-calls-loader-only-once
++  (let [c (cache/new-cache)
++        call-count (atom 0)
++        threads 50
++        start (promise)
++        loader (fn [k]
++                 (swap! call-count inc)
++                 ;; Simulate slow loader
++                 (Thread/sleep 50)
++                 (str "loaded-" (name k)))]
++    (let [futures (doall
++                    (map (fn [_]
++                           (future
++                             @start
++                             (cache/fetch! c :shared loader)))
++                         (range threads)))]
++      ;; Signal all threads to start at once
++      (deliver start :go)
++      ;; Wait for all to finish and collect results
++      (let [results (doall (map deref futures))]
++        ;; Loader should have been called exactly once
++        (is (= 1 @call-count))
++        ;; All results should be the same
++        (is (apply = results))))))
++
++(deftest concurrent-fetch-different-keys-do-not-block
++  (let [c (cache/new-cache)
++        loader (fn [k]
++                 (Thread/sleep 100)
++                 (str "val-" (name k)))]
++    (let [start (promise)
++          f1 (future (do @start (cache/fetch! c :x loader)))
++          f2 (future (do @start (cache/fetch! c :y loader)))
++          _ (deliver start :go)
++          r1 @f1
++          r2 @f2]
++      (is (= "val-x" r1))
++      (is (= "val-y" r2)))))
++
++(deftest loader-exception-propagates-and-nothing-cached
++  (let [c (cache/new-cache)
++        call-count (atom 0)
++        loader (fn [_]
++                 (swap! call-count inc)
++                 (throw (ex-info "boom" {})))]
++    ;; First call throws
++    (is (thrown? Exception (cache/fetch! c :bad loader)))
++    (is (= 0 (count (cache/cached-keys c))))
++    ;; Nothing cached — a second call should try again (and throw again)
++    (is (thrown? Exception (cache/fetch! c :bad loader)))
++    (is (= 2 @call-count))))
++
++(deftest concurrent-fetch-exception-propagates-to-all-waiters
++  (let [c (cache/new-cache)
++        threads 10
++        start (promise)
++        loaded (promise)
++        loader (fn [_]
++                 ;; Wait until all threads have had a chance to start
++                 (Thread/sleep 100)
++                 (throw (ex-info "fail" {})))]
++    (let [futures (doall
++                    (map (fn [_]
++                           (future
++                             @start
++                             (try
++                               (cache/fetch! c :bad loader)
++                               :no-exception
++                               (catch Exception _
++                                 :caught))))
++                         (range threads)))]
++      (deliver start :go)
++      ;; Give threads time to all enter fetch! and see the promise
++      (Thread/sleep 20)
++      (doseq [f futures]
++        (is (= :caught @f))))))
+\ No newline at end of file

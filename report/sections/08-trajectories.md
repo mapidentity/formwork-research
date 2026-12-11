@@ -81,7 +81,7 @@ One kind of feedback made things worse before it was changed: a repair note that
 
 ### 8.9 Interventions that reduced reasoning
 
-[M] Thinking tokens per run: baseline 4,025; arms with checks 3,607 (−10%, not distinguishable from zero); the two arms with a REPL and without automatic test runs lie 22% and 19% below the baseline runs of their own experiment (3,702), with intervals that include zero. Nothing here reduces reasoning by an amount these experiments can confirm. The large reduction was already there before any tool: with tools at hand the model verifies instead of deliberating — 3 of 853 baseline responses think for more than 4,000 tokens, against 15 of 130 answers in the single-request probe that ran into the token limit (Section 4.1). ⟨E16: tooling at lower reasoning effort.⟩
+[M] Thinking tokens per run: baseline 4,025; arms with checks 3,607 (−10%, not distinguishable from zero); the two arms with a REPL and without automatic test runs lie 22% and 19% below the baseline runs of their own experiment (3,702), with intervals that include zero. Nothing here reduces reasoning by an amount these experiments can confirm. The large reduction was already there before any tool: with tools at hand the model verifies instead of deliberating — 3 of 853 baseline responses think for more than 4,000 tokens, against 15 of 130 answers in the single-request probe that ran into the token limit (Section 4.1). Nor does tooling make up for reasoning that is switched off: at low effort and without thinking the arm with checks passed as often as the baseline (26 and 25 of 32), while its effect on unreadable files was the same as at default effort (Section 7.3).
 
 ### 8.10 Recurring patterns of success
 

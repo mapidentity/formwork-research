@@ -1,0 +1,172 @@
+diff --git a/src/streams/core.clj b/src/streams/core.clj
+index d3b1692..5f81bea 100644
+--- a/src/streams/core.clj
++++ b/src/streams/core.clj
+@@ -11,7 +11,13 @@
+ 
+      (take-until neg? [3 1 -2 5]) ;=> (3 1 -2)"
+   [pred coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (letfn [(go [s]
++            (lazy-seq
++              (when-let [s (seq s)]
++                (let [x (first s)]
++                  (cons x (when-not (pred x)
++                            (go (rest s))))))))]
++    (go coll)))
+ 
+ (defn dedupe-by
+   "Returns a lazy sequence of the items of `coll` without consecutive duplicates.
+@@ -20,7 +26,19 @@
+      (dedupe-by :id [{:id 1 :v :a} {:id 1 :v :b} {:id 2 :v :c} {:id 1 :v :d}])
+      ;=> ({:id 1 :v :a} {:id 2 :v :c} {:id 1 :v :d})"
+   [f coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (letfn [(go [s prev-key]
++            (lazy-seq
++              (loop [s s prev-key prev-key]
++                (when-let [x (first s)]
++                  (let [k (f x)]
++                    (if (not= k prev-key)
++                      (lazy-seq (cons x (go (rest s) k)))
++                      (recur (rest s) prev-key)))))))]
++    (let [s (seq coll)]
++      (when s
++        (let [x (first s)
++              k (f x)]
++          (cons x (go (rest s) k)))))))
+ 
+ (defn moving-average
+   "Returns a lazy sequence of the averages of every window of `n` consecutive numbers
+@@ -28,7 +46,27 @@
+ 
+      (moving-average 3 [1 2 3 4 5]) ;=> (2 3 4)"
+   [n coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  {:pre [(pos? n)]}
++  (let [step (fn step [s window sum]
++               (lazy-seq
++                 (when-let [s (seq s)]
++                   (let [x (first s)
++                         c (count window)]
++                     (cond
++                       (= c n)
++                       (let [dropped (first window)
++                             window (conj (subvec window 1) x)
++                             sum (+ sum (- x dropped))]
++                         (cons (/ sum n) (step (rest s) window sum)))
++
++                       (= c (dec n))
++                       (let [window (conj window x)
++                             sum (+ sum x)]
++                         (cons (/ sum n) (step (rest s) window sum)))
++
++                       :else
++                       (step (rest s) (conj window x) (+ sum x)))))))]
++    (step coll [] 0)))
+ 
+ (defn batch-by-weight
+   "Greedily groups consecutive items of `coll` into vectors whose total weight, the sum
+@@ -37,4 +75,22 @@
+ 
+      (batch-by-weight 10 identity [4 4 4 11 1 2]) ;=> ([4 4] [4] [11] [1 2])"
+   [max-weight weight-fn coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (letfn [(go [s batch total]
++            (lazy-seq
++              (let [s (seq s)]
++                (if-let [x (first s)]
++                  (let [w (weight-fn x)]
++                    (cond
++                      (empty? batch)
++                      (if (> w max-weight)
++                        (cons [x] (go (rest s) [] 0))
++                        (go (rest s) [x] w))
++
++                      (<= (+ total w) max-weight)
++                      (go (rest s) (conj batch x) (+ total w))
++
++                      :else
++                      (cons batch (go (rest s) [x] w))))
++                  (when (seq batch)
++                    (list batch))))))]
++    (go coll [] 0)))
+diff --git a/test/streams/laziness_test.clj b/test/streams/laziness_test.clj
+new file mode 100644
+index 0000000..c2e9c66
+--- /dev/null
++++ b/test/streams/laziness_test.clj
+@@ -0,0 +1,73 @@
++(ns streams.laziness-test
++  "Verifies the laziness contract: the functions work on infinite sequences and realize
++   no more input than the consumer needs (at most one element of look-ahead)."
++  (:require [clojure.test :refer [deftest is testing]]
++            [streams.core :as s]))
++
++(defn counting
++  "Wraps `coll` in a seq that records how many elements have been realized."
++  [coll state]
++  (map (fn [x] (vswap! state inc) x) coll))
++
++(defn realized-count [f state]
++  (vswap! state (constantly 0))
++  (let [r (f)]
++    [r @state]))
++
++(deftest infinite-inputs
++  (testing "take-until stops at the matching item"
++    (let [state (volatile! 0)
++          src (counting (concat [3 1 2] (repeat -9)) state)]
++      (is (= [3 1 2 -9] (first (realized-count #(doall (s/take-until neg? src)) state)))))))
++  (testing "dedupe-by works on an infinite sequence"
++    (let [state (volatile! 0)
++          src (counting (interleave (repeat :a) (repeat :b)) state)]
++      (is (= [:a :b :a :b]
++             (first (realized-count #(doall (take 4 (s/dedupe-by identity src))) state))))))
++  (testing "moving-average works on an infinite sequence"
++    (let [state (volatile! 0)
++          src (counting (iterate inc 1) state)]
++      (is (= [2 3 4 5]
++             (first (realized-count #(doall (take 4 (s/moving-average 3 src))) state))))))
++  (testing "batch-by-weight works on an infinite sequence"
++    (let [state (volatile! 0)
++          src (counting (repeat 2) state)]
++      (is (= [[2 2] [2 2] [2 2]]
++             (first (realized-count #(doall (take 3 (s/batch-by-weight 5 identity src))) state))))))
++
++(deftest look-ahead-is-at-most-one-element
++  (let [state (volatile! 0)]
++    (is (= [1 2 3 -4] (first (realized-count
++                         #(doall (s/take-until neg? (counting [1 2 3 -4 5] state))) state)))
++        "input stops exactly at the match"))
++  (let [state (volatile! 0)]
++    (is (= 5 (second (realized-count
++                      #(doall (s/moving-average 3 (counting [1 2 3 4 5] state))) state)))
++        "no input beyond the last window"))
++  (let [state (volatile! 0)]
++    (is (= 5 (second (realized-count
++                      #(doall (s/batch-by-weight 5 identity (counting [2 2 2 2 2] state))) state)))
++        "no input beyond the last batch"))
++  (let [state (volatile! 0)]
++    (is (= 5 (second (realized-count
++                      #(doall (s/dedupe-by identity (counting [1 1 2 2 3] state))) state)))
++        "no input beyond the last kept item")))
++
++(deftest edge-cases
++  (testing "empty input"
++    (is (empty? (s/take-until neg? [])))
++    (is (empty? (s/dedupe-by identity [])))
++    (is (empty? (s/moving-average 2 [1])))
++    (is (empty? (s/batch-by-weight 5 identity []))))
++  (testing "oversized and zero-weight items"
++    (is (= [[11] [1 2]] (s/batch-by-weight 10 identity [11 1 2])))
++    (is (= [[0 0 0]] (s/batch-by-weight 0 identity [0 0 0]))))
++  (testing "single-item window"
++    (is (= [4 5] (s/moving-average 1 [4 5]))))
++  (testing "keys that are nil"
++    (is (= [1] (s/dedupe-by (constantly nil) [1 2 3]))))
++  (testing "long run of duplicates does not recurse deeply"
++    (is (= [1 2] (doall (s/dedupe-by identity
++                                     (concat (repeat 50000 1) [2]))))))
++  (testing "averages are exact"
++    (is (= [3/2] (s/moving-average 2 [1 2])))))

@@ -1,0 +1,351 @@
+diff --git a/src/kv/cache.clj b/src/kv/cache.clj
+index d759479..40b026e 100644
+--- a/src/kv/cache.clj
++++ b/src/kv/cache.clj
+@@ -4,34 +4,72 @@
+ (defn new-cache
+   "Creates an empty cache."
+   []
+-  (atom {}))
++  {:values (atom {})
++   :in-flight (atom {})})
++
++(defn- do-load!
++  "Runs the loader, caches on success, signals waiters, cleans up on failure."
++  [values in-flight k p loader]
++  (try
++    (let [v (loader k)]
++      (swap! values assoc k v)
++      (deliver p v)
++      v)
++    (catch Throwable t
++      (swap! in-flight dissoc k)
++      (deliver p t)
++      (throw t))))
+ 
+ (defn fetch!
+   "Returns the cached value for `k`. On a miss, calls `(loader k)`, caches the result
+-   (nil included) and returns it."
++   (nil included) and returns it. Concurrent calls for the same key share a single
++   loader invocation."
+   [cache k loader]
+-  (if-let [entry (find @cache k)]
+-    (val entry)
+-    (let [v (loader k)]
+-      (swap! cache assoc k v)
+-      v)))
++  (let [values (:values cache)
++        in-flight (:in-flight cache)]
++    ;; Fast path: value already cached
++    (if-let [entry (find @values k)]
++      (val entry)
++      ;; Slow path: attempt to become the single loader for this key.
++      ;; We use a two-step approach:
++      ;; 1. Atomically check if there's an in-flight load and grab its promise,
++      ;;    or insert our own if there isn't one.
++      ;; 2. Determine if we won the race.
++      (let [p (promise)
++            ;; Use swap-vals! to get both old and new state atomically
++            [_ new-state] (swap-vals! in-flight
++                                     (fn [m]
++                                       (if (contains? m k)
++                                         m
++                                         (assoc m k p))))
++            ;; Check if our promise made it into the map
++            winner (identical? p (get new-state k))]
++        (if winner
++          ;; We own the load
++          (do-load! values in-flight k p loader)
++          ;; Another thread is loading — wait on their promise
++          (let [other-p (get new-state k)
++                val-result (deref other-p)]
++            (if (instance? Throwable val-result)
++              (throw val-result)
++              val-result)))))))
+ 
+ (defn invalidate!
+   "Removes `k` from the cache. Returns nil."
+   [cache k]
+-  (swap! cache dissoc k)
++  (swap! (:values cache) dissoc k)
+   nil)
+ 
+ (defn cached-keys
+   "Returns the set of keys that have a cached value."
+   [cache]
+-  (set (keys @cache)))
++  (set (keys @(:values cache))))
+ 
+ (defn cached-value
+   "Returns the cached value for `k` without calling any loader, or `not-found`
+    (default nil) when `k` is not cached."
+   ([cache k] (cached-value cache k nil))
+   ([cache k not-found]
+-   (if-let [entry (find @cache k)]
++   (if-let [entry (find @(:values cache) k)]
+      (val entry)
+-     not-found)))
++     not-found)))
+\ No newline at end of file
+diff --git a/test/kv/cache_concurrency_test.clj b/test/kv/cache_concurrency_test.clj
+new file mode 100644
+index 0000000..37c1792
+--- /dev/null
++++ b/test/kv/cache_concurrency_test.clj
+@@ -0,0 +1,103 @@
++(ns kv.cache-concurrency-test
++  (:require [clojure.test :refer [deftest is testing]]
++            [kv.cache :as cache])
++  (:import (java.util.concurrent CountDownLatch Executors TimeUnit)))
++
++(deftest single-flight-under-concurrency
++  (testing "loader runs exactly once when many threads fetch the same key"
++    (let [c (cache/new-cache)
++          call-count (atom 0)
++          n-threads 20
++          start-latch (CountDownLatch. 1)
++          done-latch (CountDownLatch. n-threads)
++          results (atom [])
++          pool (Executors/newFixedThreadPool n-threads)
++          loader (fn [k]
++                   ;; Small delay to widen the race window
++                   (Thread/sleep 50)
++                   (swap! call-count inc)
++                   (str "value-" (name k)))]
++      (dotimes [_ n-threads]
++        (.submit pool
++                 ^Runnable (fn []
++                             (try
++                               (.await start-latch)
++                               (let [v (cache/fetch! c :a loader)]
++                                 (swap! results conj v))
++                               (finally
++                                 (.countDown done-latch))))))
++      ;; Release all threads at once
++      (.countDown start-latch)
++      (.await done-latch 5 TimeUnit/SECONDS)
++      (is (= 1 @call-count) "loader should be called exactly once")
++      (is (= n-threads (count @results)) "all threads should get a result")
++      (is (every? #(= "value-a" %) @results) "all results should be correct")
++      (.shutdown pool))))
++
++(deftest different-keys-do-not-block
++  (testing "loads for different keys proceed concurrently"
++    (let [c (cache/new-cache)
++          n-threads 4
++          start-latch (CountDownLatch. 1)
++          done-latch (CountDownLatch. n-threads)
++          pool (Executors/newFixedThreadPool n-threads)
++          loader (fn [k]
++                   (Thread/sleep 50)
++                   (str "value-" k))]
++      (dotimes [i n-threads]
++        (.submit pool
++                 ^Runnable (fn []
++                             (try
++                               (.await start-latch)
++                               (cache/fetch! c (keyword (str "k" i)) loader)
++                               (finally
++                                 (.countDown done-latch))))))
++      (.countDown start-latch)
++      ;; If keys block each other, this would take >200ms; concurrent should be ~50ms
++      (.await done-latch 2 TimeUnit/SECONDS)
++      (is (= #{:k0 :k1 :k2 :k3} (cache/cached-keys c)))
++      (.shutdown pool))))
++
++(deftest loader-exception-propagates-and-retries
++  (testing "when loader throws, callers get the exception and key is not cached"
++    (let [c (cache/new-cache)
++          call-count (atom 0)
++          loader (fn [_]
++                   (swap! call-count inc)
++                   (throw (ex-info "boom" {})))]
++      ;; First call should throw
++      (is (thrown? Exception (cache/fetch! c :a loader)))
++      (is (= 1 @call-count))
++      (is (= #{} (cache/cached-keys c)))
++      ;; Second call should retry (and throw again)
++      (is (thrown? Exception (cache/fetch! c :a loader)))
++      (is (= 2 @call-count)))))
++
++(deftest concurrent-loader-exception-propagates-to-all
++  (testing "when loader throws, all waiting threads see the exception"
++    (let [c (cache/new-cache)
++          n-threads 10
++          start-latch (CountDownLatch. 1)
++          done-latch (CountDownLatch. n-threads)
++          exceptions (atom [])
++          pool (Executors/newFixedThreadPool n-threads)
++          loader (fn [_]
++                   (Thread/sleep 50)
++                   (throw (ex-info "boom" {})))]
++      (dotimes [_ n-threads]
++        (.submit pool
++                 ^Runnable (fn []
++                             (try
++                               (.await start-latch)
++                               (cache/fetch! c :a loader)
++                               (catch Exception e
++                                 (swap! exceptions conj e))
++                               (finally
++                                 (.countDown done-latch))))))
++      (.countDown start-latch)
++      (.await done-latch 5 TimeUnit/SECONDS)
++      ;; All threads should have caught an exception
++      (is (= n-threads (count @exceptions)))
++      ;; Nothing should be cached
++      (is (= #{} (cache/cached-keys c)))
++      (.shutdown pool))))
+\ No newline at end of file
+diff --git a/test/kv/cache_requirements_test.clj b/test/kv/cache_requirements_test.clj
+new file mode 100644
+index 0000000..051f842
+--- /dev/null
++++ b/test/kv/cache_requirements_test.clj
+@@ -0,0 +1,145 @@
++(ns kv.cache-requirements-test
++  (:require [clojure.test :refer [deftest is testing]]
++            [kv.cache :as cache])
++  (:import (java.util.concurrent CountDownLatch Executors TimeUnit)))
++
++(deftest requirement-1-loader-runs-at-most-once-per-key
++  (testing "no matter how many threads call fetch! concurrently"
++    (let [c (cache/new-cache)
++          n-threads 50
++          call-count (atom 0)
++          start-latch (CountDownLatch. 1)
++          done-latch (CountDownLatch. n-threads)
++          pool (Executors/newFixedThreadPool n-threads)
++          loader (fn [k]
++                   (Thread/sleep 100)
++                   (swap! call-count inc)
++                   (str "loaded-" k))]
++      (dotimes [_ n-threads]
++        (.submit pool
++                 ^Runnable (fn []
++                             (try
++                               (.await start-latch)
++                               (cache/fetch! c :shared-key loader)
++                               (finally
++                                 (.countDown done-latch))))))
++      (.countDown start-latch)
++      (.await done-latch 5 TimeUnit/SECONDS)
++      (is (= 1 @call-count) "loader should run exactly once for 50 concurrent threads")
++      (.shutdown pool))))
++
++(deftest requirement-2-waiters-get-the-result
++  (testing "callers that arrive while a load is in flight should wait for that result"
++    (let [c (cache/new-cache)
++          n-threads 10
++          start-latch (CountDownLatch. 1)
++          done-latch (CountDownLatch. n-threads)
++          results (atom [])
++          pool (Executors/newFixedThreadPool n-threads)
++          loader (fn [k]
++                   (Thread/sleep 100)
++                   (str "result-" (name k)))]
++      (dotimes [_ n-threads]
++        (.submit pool
++                 ^Runnable (fn []
++                             (try
++                               (.await start-latch)
++                               (let [v (cache/fetch! c :key loader)]
++                                 (swap! results conj v))
++                               (finally
++                                 (.countDown done-latch))))))
++      (.countDown start-latch)
++      (.await done-latch 5 TimeUnit/SECONDS)
++      (is (= n-threads (count @results)))
++      (is (every? #(= "result-key" %) @results))
++      (.shutdown pool))))
++
++(deftest requirement-3-different-keys-do-not-block
++  (testing "loads for different keys must not block each other"
++    (let [c (cache/new-cache)
++          n-keys 5
++          start-latch (CountDownLatch. 1)
++          done-latch (CountDownLatch. n-keys)
++          pool (Executors/newFixedThreadPool n-keys)
++          loader (fn [k]
++                   (Thread/sleep 100)
++                   (str "value-" (name k)))]
++      (dotimes [i n-keys]
++        (.submit pool
++                 ^Runnable (fn []
++                             (try
++                               (.await start-latch)
++                               (cache/fetch! c (keyword (str "key" i)) loader)
++                               (finally
++                                 (.countDown done-latch))))))
++      (.countDown start-latch)
++      ;; If keys blocked each other, this would take 500ms+; concurrent should be ~100ms
++      (.await done-latch 1 TimeUnit/SECONDS)
++      (is (= (set (map #(keyword (str "key" %)) (range n-keys)))
++             (cache/cached-keys c)))
++      (.shutdown pool))))
++
++(deftest requirement-4-exception-reaches-callers
++  (testing "if the loader throws, the exception should reach the callers"
++    (let [c (cache/new-cache)
++          n-threads 10
++          start-latch (CountDownLatch. 1)
++          done-latch (CountDownLatch. n-threads)
++          exceptions (atom [])
++          pool (Executors/newFixedThreadPool n-threads)
++          loader (fn [_]
++                   (Thread/sleep 100)
++                   (throw (ex-info "API call failed" {:status 500})))]
++      (dotimes [_ n-threads]
++        (.submit pool
++                 ^Runnable (fn []
++                             (try
++                               (.await start-latch)
++                               (cache/fetch! c :failing-key loader)
++                               (catch Exception e
++                                 (swap! exceptions conj e))
++                               (finally
++                                 (.countDown done-latch))))))
++      (.countDown start-latch)
++      (.await done-latch 5 TimeUnit/SECONDS)
++      (is (= n-threads (count @exceptions)) "all threads should see the exception")
++      (is (every? #(instance? Exception %) @exceptions))
++      (is (every? #(= "API call failed" (.getMessage %)) @exceptions))
++      (.shutdown pool))))
++
++(deftest requirement-5-nothing-cached-on-error
++  (testing "nothing should stay cached for that key, so a later fetch! tries again"
++    (let [c (cache/new-cache)
++          call-count (atom 0)
++          loader (fn [_]
++                   (let [n (swap! call-count inc)]
++                     (if (= n 1)
++                       (throw (ex-info "First call fails" {}))
++                       (str "success on call " n))))]
++      ;; First call fails
++      (is (thrown? Exception (cache/fetch! c :key loader)))
++      (is (= #{} (cache/cached-keys c)) "nothing should be cached after error")
++      ;; Second call should retry and succeed
++      (let [result (cache/fetch! c :key loader)]
++        (is (= "success on call 2" result))
++        (is (= #{:key} (cache/cached-keys c)) "successful result should be cached")))))
++
++(deftest requirement-6-api-preserved
++  (testing "cached-keys, cached-value, invalidate! keep documented behaviour"
++    (let [c (cache/new-cache)]
++      (cache/fetch! c :a (constantly 1))
++      (cache/fetch! c :b (constantly 2))
++      
++      ;; cached-keys returns set of keys
++      (is (= #{:a :b} (cache/cached-keys c)))
++      
++      ;; cached-value returns the value itself
++      (is (= 1 (cache/cached-value c :a)))
++      (is (= 2 (cache/cached-value c :b)))
++      (is (nil? (cache/cached-value c :missing)))
++      (is (= ::not-found (cache/cached-value c :missing ::not-found)))
++      
++      ;; invalidate! removes key and returns nil
++      (is (nil? (cache/invalidate! c :a)))
++      (is (= #{:b} (cache/cached-keys c)) "key should be removed")
++      (is (nil? (cache/cached-value c :a))))))
+\ No newline at end of file

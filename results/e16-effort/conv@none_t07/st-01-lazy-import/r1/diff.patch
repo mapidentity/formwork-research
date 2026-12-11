@@ -1,0 +1,40 @@
+diff --git a/src/importer/core.clj b/src/importer/core.clj
+index 9b88370..6a3dc4d 100644
+--- a/src/importer/core.clj
++++ b/src/importer/core.clj
+@@ -9,9 +9,11 @@
+   [line]
+   (let [[id name email] (map str/trim (str/split line #","))]
+     (when (and (seq id) (seq name) (seq email) (str/includes? email "@"))
+-      {:id (parse-long id)
+-       :name name
+-       :email (str/lower-case email)})))
++      (let [parsed-id (parse-long id)]
++        (when parsed-id
++          {:id parsed-id
++           :name name
++           :email (str/lower-case email)})))))
+ 
+ (defn read-records
+   "Reads the user records from the file at `path`, skipping blank and malformed lines."
+@@ -19,12 +21,16 @@
+   (with-open [rdr (io/reader path)]
+     (->> (line-seq rdr)
+          (remove str/blank?)
+-         (keep parse-line))))
++         (keep parse-line)
++         doall)))
+ 
+ (defn import-users!
+   "Imports the users found in the file at `path` into `store`.
+    Returns the number of imported users."
+   [store path]
+-  (let [users (read-records path)]
+-    (map #(store/save-user! store %) users)
+-    (count users)))
++  (let [users (read-records path)
++        added (doall (filter (fn [u] (nil? (store/find-user store (:id u))))
++                              users))]
++    (doseq [u added]
++      (store/save-user! store u))
++    (count added)))

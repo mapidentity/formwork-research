@@ -22,8 +22,8 @@ which model or harness is used.
 **What it has been shown to do, and what not** (report, Sections 7.1, 7.2, 7.7, 7.8; one
 model, one day of experiments). With the checks, the turns an agent spends making a file
 readable again fell in each of three experiments (by half to three quarters with the checks
-alone; by two thirds over all their runs, p = 0.001), and none of the 216 runs with checks ended
-with a file that does not read (5 of the 90 baseline runs did); with the watched REPL, compute time per run fell by
+alone; by two thirds over all their runs, p = 0.001), and none of the 248 runs with checks ended
+with a file that does not read (6 of the 122 baseline runs did); with the watched REPL, compute time per run fell by
 half or more where shell experiments used to hang. It has **not** been shown to raise the share
 of tasks solved, which did not differ measurably with and without it in any experiment (62
 against 60 of 66 runs for the checks alone). And the shorter, cheaper runs seen on the larger

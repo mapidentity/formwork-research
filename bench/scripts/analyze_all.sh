@@ -83,7 +83,9 @@ if have e16-effort; then
   run e16-compare-none bb -m bench.compare e16-effort:conv@none_t07 e16-effort:check@none_t07
   run e16-compare-conv bb -m bench.compare e08-st:conv e16-effort:conv@low e16-effort:conv@none_t07
   run e16-compare-check bb -m bench.compare e08-st:check e16-effort:check@low e16-effort:check@none_t07
-  for n in low none conv check; do run e16-compare-$n-md python3 scripts/compare_md.py "$OUT/e16-compare-$n.txt"; done
+  run e16-final-code  python3 scripts/final_code.py $E
+  run e16-compare-pooled bb -m bench.compare conv=e16-effort:conv@low,e16-effort:conv@none_t07 check=e16-effort:check@low,e16-effort:check@none_t07
+  for n in low none conv check pooled; do run e16-compare-$n-md python3 scripts/compare_md.py "$OUT/e16-compare-$n.txt"; done
   run e16-task-matrix python3 scripts/task_matrix.py e16-effort conv@low check@low conv@none_t07 check@none_t07
   run e16-failures-md python3 scripts/failures_md.py e16-effort
   run e16-status      python3 scripts/exp_status.py e16-effort 64 --reps 2
@@ -122,6 +124,7 @@ if have e11-cmcp-st; then
   run e11-reader-where python3 scripts/reader_where.py e11-cmcp-st:cmcp-repl e11-cmcp-st:cmcp-full
   run e11-behaviour   python3 scripts/behaviour.py e08-st:conv e11-cmcp-st:cmcp-repl e11-cmcp-st:cmcp-full
   run e11-failures    python3 scripts/failures.py e11-cmcp-st
+  run e11-final-code  python3 scripts/final_code.py e11-cmcp-st:cmcp-repl e11-cmcp-st:cmcp-full
 fi
 if have e13-pi-st; then
   run e13-compare bb -m bench.compare e13-pi-st:pi e13-pi-st:pi+formwork-next

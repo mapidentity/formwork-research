@@ -1,0 +1,55 @@
+diff --git a/src/retry/core.clj b/src/retry/core.clj
+index 3a1f117..32fa76d 100644
+--- a/src/retry/core.clj
++++ b/src/retry/core.clj
+@@ -1,6 +1,11 @@
+ (ns retry.core
+   "Retrying flaky operations.")
+ 
++(defn sleep
++  "Sleep for `ms` milliseconds. Public so tests can redefine it."
++  [ms]
++  (Thread/sleep ms))
++
+ (defmacro with-retry
+   "Evaluates `body` and returns its value, evaluating it again when it throws.
+ 
+@@ -8,17 +13,26 @@
+      :max-attempts  total number of attempts, default 3
+      :retry-on      exception class to retry on, default Exception;
+                     other exceptions are rethrown immediately
++     :on-retry      function called as (on-retry attempt exception) before
++                    each retry, where attempt is the 1-based number of the
++                    attempt that just failed. Not called when giving up.
++     :delay-ms      milliseconds to wait before each retry, default 0
+ 
+    When the last attempt fails its exception is rethrown."
+   [opts & body]
+-  `(loop [~'attempt 1]
+-     (let [~'result (try
+-                      {:value (do ~@body)}
+-                      (catch Exception ~'e
+-                        (if (and (< ~'attempt (:max-attempts ~opts 3))
+-                                 (instance? (:retry-on ~opts Exception) ~'e))
+-                          ::retry
+-                          (throw ~'e))))]
+-       (if (= ::retry ~'result)
+-         (recur (inc ~'attempt))
+-         (:value ~'result)))))
++  `(let [opts# ~opts]
++     (loop [attempt# 1]
++       (let [result# (try
++                       {:value (do ~@body)}
++                       (catch Exception e#
++                         (if (and (< attempt# (:max-attempts opts# 3))
++                                  (instance? (:retry-on opts# Exception) e#))
++                           {:retry? true :exception e#}
++                           (throw e#))))]
++         (if (:retry? result#)
++           (do
++             (when-let [on-retry# (:on-retry opts#)]
++               (on-retry# attempt# (:exception result#)))
++             (sleep (:delay-ms opts# 0))
++             (recur (inc attempt#)))
++           (:value result#))))))
+\ No newline at end of file

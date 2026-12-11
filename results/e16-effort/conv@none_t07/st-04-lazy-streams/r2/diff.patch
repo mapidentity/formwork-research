@@ -1,0 +1,78 @@
+diff --git a/src/streams/core.clj b/src/streams/core.clj
+index d3b1692..6a1f6d2 100644
+--- a/src/streams/core.clj
++++ b/src/streams/core.clj
+@@ -11,7 +11,11 @@
+ 
+      (take-until neg? [3 1 -2 5]) ;=> (3 1 -2)"
+   [pred coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++    (when-let [s (seq coll)]
++      (cons (first s)
++            (when-not (pred (first s))
++              (lazy-seq (take-until pred (rest s))))))))
+ 
+ (defn dedupe-by
+   "Returns a lazy sequence of the items of `coll` without consecutive duplicates.
+@@ -20,7 +24,18 @@
+      (dedupe-by :id [{:id 1 :v :a} {:id 1 :v :b} {:id 2 :v :c} {:id 1 :v :d}])
+      ;=> ({:id 1 :v :a} {:id 2 :v :c} {:id 1 :v :d})"
+   [f coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (letfn [(step [prev-key coll]
++            (lazy-seq
++              (when-let [s (seq coll)]
++                (loop [pk prev-key
++                       sc coll]
++                  (let [k (f (first sc))]
++                    (if (= pk k)
++                      (when-let [s2 (seq (rest sc))]
++                        (recur k s2))
++                      (cons (first sc)
++                            (lazy-seq (step k (rest sc))))))))))]
++    (step ::no-prev coll)))
+ 
+ (defn moving-average
+   "Returns a lazy sequence of the averages of every window of `n` consecutive numbers
+@@ -28,7 +43,19 @@
+ 
+      (moving-average 3 [1 2 3 4 5]) ;=> (2 3 4)"
+   [n coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (when (pos? n)
++    (letfn [(step [w s]
++              (lazy-seq
++                (cons (/ (reduce + w) n)
++                      (lazy-seq
++                        (when (seq s)
++                          (step (conj (subvec w 1) (first s)) (rest s)))))))]
++      (loop [w []
++             s coll]
++        (if (< (count w) n)
++          (when (seq s)
++            (recur (conj w (first s)) (rest s)))
++          (step w s))))))
+ 
+ (defn batch-by-weight
+   "Greedily groups consecutive items of `coll` into vectors whose total weight, the sum
+@@ -37,4 +64,17 @@
+ 
+      (batch-by-weight 10 identity [4 4 4 11 1 2]) ;=> ([4 4] [4] [11] [1 2])"
+   [max-weight weight-fn coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (letfn [(step [batch total coll]
++            (lazy-seq
++              (loop [b batch
++                     t total
++                     s coll]
++                (if (seq s)
++                  (let [w (weight-fn (first s))]
++                    (if (and (pos? (count b))
++                             (> (+ t w) max-weight))
++                      (cons b (step [(first s)] w (rest s)))
++                      (recur (conj b (first s)) (+ t w) (rest s))))
++                  (when (seq b)
++                    (list b))))))]
++    (step [] 0 coll)))
+\ No newline at end of file

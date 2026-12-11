@@ -1,0 +1,82 @@
+diff --git a/src/importer/core.clj b/src/importer/core.clj
+index 9b88370..66b7f0c 100644
+--- a/src/importer/core.clj
++++ b/src/importer/core.clj
+@@ -9,9 +9,11 @@
+   [line]
+   (let [[id name email] (map str/trim (str/split line #","))]
+     (when (and (seq id) (seq name) (seq email) (str/includes? email "@"))
+-      {:id (parse-long id)
+-       :name name
+-       :email (str/lower-case email)})))
++      (let [parsed-id (parse-long id)]
++        (when parsed-id
++          {:id parsed-id
++           :name name
++           :email (str/lower-case email)})))))
+ 
+ (defn read-records
+   "Reads the user records from the file at `path`, skipping blank and malformed lines."
+@@ -19,12 +21,15 @@
+   (with-open [rdr (io/reader path)]
+     (->> (line-seq rdr)
+          (remove str/blank?)
+-         (keep parse-line))))
++         (keep parse-line)
++         doall)))
+ 
+ (defn import-users!
+   "Imports the users found in the file at `path` into `store`.
+    Returns the number of imported users."
+   [store path]
+-  (let [users (read-records path)]
+-    (map #(store/save-user! store %) users)
+-    (count users)))
++  (let [users (read-records path)
++        added (filter (fn [u] (nil? (store/find-user store (:id u)))) users)]
++    (doseq [u added]
++      (store/save-user! store u))
++    (count added)))
+diff --git a/test/importer/core_test.clj b/test/importer/core_test.clj
+index 8f9447f..6ae4578 100644
+--- a/test/importer/core_test.clj
++++ b/test/importer/core_test.clj
+@@ -1,6 +1,7 @@
+ (ns importer.core-test
+   (:require [clojure.test :refer [deftest is testing]]
+-            [importer.core :as core]))
++            [importer.core :as core]
++            [importer.store :as store]))
+ 
+ (deftest parse-line-test
+   (testing "well-formed lines"
+@@ -8,4 +9,28 @@
+            (core/parse-line "7, Ada, Ada@Example.com"))))
+   (testing "malformed lines"
+     (is (nil? (core/parse-line "7,Ada")))
+-    (is (nil? (core/parse-line "7,Ada,not-an-email")))))
++    (is (nil? (core/parse-line "7,Ada,not-an-email"))))
++  (testing "non-integer id is malformed"
++    (is (nil? (core/parse-line "abc,Ada,ada@example.com")))))
++
++(deftest read-records-test
++  (testing "read-records returns a fully realized seq"
++    (let [records (core/read-records "test-resources/users.csv")]
++      ;; Should not throw Stream closed
++      (is (= 3 (count records)))
++      (is (= [1 2 3] (map :id records))))))
++
++(deftest import-users-test
++  (testing "import-users! adds users and returns count"
++    (let [s (store/new-store)
++          n (core/import-users! s "test-resources/users.csv")]
++      (is (= 3 n))
++      (is (= 3 (count (store/all-users s)))))
++    (testing "import-users! does not overwrite existing users"
++      (let [s (store/new-store)]
++        (store/save-user! s {:id 1 :name "Original" :email "orig@example.com"})
++        (let [n (core/import-users! s "test-resources/users.csv")]
++          ;; id 1 already exists, so only ids 2 and 3 are added
++          (is (= 2 n))
++          (is (= "Original" (:name (store/find-user s 1))))
++          (is (= 3 (count (store/all-users s)))))))))
