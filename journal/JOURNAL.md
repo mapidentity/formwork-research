@@ -1232,3 +1232,65 @@ No time measure: Pi's event stream has no generation time, and the "compute seco
 **The failure (`pi` st-04):** hidden tests passed. Visible tests green at t14; at t15 the model wrote `test/streams/laziness_check_test.clj` ("run it, then delete it") with exact realisation counts and one wrong expectation (`[5 5]` from `(moving-average 3 (repeat 2 5))`); t16–t52 on the four failing assertions (21 debug scripts, `javap` on `LazySeq.class`); response 52 hit the 16,384-token output limit inside its reasoning. The evaluation runs `clojure -M:test` over the whole copy, so the left-over file failed the run. Checked over the 58 failed runs of all agent experiments (by script, from the evaluation outputs): this is the only one whose failing assertions are all in a test file that is not one of the task's hidden files. The definition of "passes" in Section 3.1 said "the hidden tests are green"; it now says what the code does.
 
 **Reading [J]:** no effect measurable with 8 runs per arm. The mechanism transfers to a third-party harness in 259 lines. Two things learned that the main harness had not shown: the unclosed-string gap, and that a left-over test file can fail a run.
+
+## 19:31 — E14: a control replicate before reading it (rule fixed first)
+
+**[M]** With four of five variants complete: `low` 70 of 81, `low+skill` 57 (McNemar against `low`: 18 lost, 5 gained, p = 0.011), `low+examples` 59 (16 / 5, p = 0.027), `low+lint` 61 (14 / 5, p = 0.064). Before reading this as "guidance costs passes", the identical plain request was compared across the runs that contain it:
+
+| run of the plain request (low effort, no system prompt) | when | passed of 81 |
+|---|---|---|
+| E01 `low`, the same 81 problems | 09:20 | 71 |
+| E14 `low` | 56 problems at midday, 25 at 19:08 | 70 |
+| first answers of `low+lint` (before any second request) | 19:16–19:19 | 62 |
+
+62 against 70: 13 problems lost, 5 gained (p = 0.10); against 71: 15 / 6 (p = 0.08). So an identical request differs by 8 to 9 problems between runs — as much as most of the differences the variants show — and the two low values come from the same half hour as the guidance variants. The server reports the same settings as in the morning (`/props`: one slot, context 109,824, temperature 1.0, top-k 20, top-p 0.95; checked now). Either the 62 is chance, or something makes answers in this batch worse; the data in hand cannot tell.
+
+**Control (not a new experiment: one more replicate of E14's comparison arm, 81 requests, about three minutes of server time, run beside E20 on other sandbox users):** the plain request once more, as `e14-idiom-control`.
+
+**Reading rule, fixed before the run:**
+- 68 or more of 81: the 62 was chance. E14's variants are then read against the spread of the plain runs (62 to 71), not against `low` alone.
+- 64 or fewer: the late batch is lower than the earlier ones. The guidance variants are then compared only with plain answers from the same batch (first answers of `low+lint` and `low+review`, and this control), and E20, which is compared with E09 from the morning, gets the same caveat.
+- 65 to 67: undecided; both comparisons are reported and no direction is claimed.
+
+## 19:50 — E14 complete, with its control; E20 complete; the programme has ended (19:41)
+
+**Correction to the entry of 19:31:** it dated E01 to "day 1". All work was done on one day; E01's `low` run ended at 09:20 (corrected in place). The same entry placed E09 "in the morning"; E09 ended at 13:40.
+
+### E14 (idiom interventions, 81 problems × 5 variants, low effort) and the control
+
+**[M]** Control replicate of the plain request: **64 of 81**. By the rule written before it ran (≤ 64): the batch of this evening is lower than the earlier runs; the variants are read against plain answers of their own batch.
+
+| run of the plain request | when | passed of 81 | problems 0–58 (56) | problems 59–83 (25) |
+|---|---|---|---|---|
+| E01 `low` | 09:20 | 71 | 50 | 21 |
+| E14 `low` | 56 at midday, 25 at 19:08 | 70 | 46 | 24 |
+| first answers of `low+lint` | 19:16–19:19 | 62 | 45 | 17 |
+| first answers of `low+review` | 19:19–19:32 | 59 | 43 | 16 |
+| control | 19:32–19:38 | 64 | 45 | 19 |
+
+First two against last three: 70.5 against 61.7, within-problem permutation p = 0.003 (20,000 draws, seed 7; `plain_replicates.py`). What was checked: the request is the same (the same code path and parameters, the same prompt tokens per problem); grading runs every answer in a fresh JVM; the difference is diffuse (one problem passed 2 of 2 early and 0 of 3 late — three different wrong programs — and eight passed 2 of 2 and 1 of 3); `/props` reports one slot, context 109,824, temperature 1.0, top-k 20, top-p 0.95 as in the morning. What does not fit a simple "later is worse": the 25 answers of `low` produced at 19:08 solved 24. **Cause not found.** [J] It may be chance compounded by my having looked (the split was made after seeing 62), but the control was a prediction and came out low; I treat the difference as real for the purpose of reading E14 and E20, and as unexplained.
+
+| variant | passed | against the control: lost / gained (p) | against `low`, as designed (p) | per passing solution, against the control on problems both solved |
+|---|---|---|---|---|
+| `low+skill` | 57 | 17 / 10 (0.25) | 18 / 5 (0.011) | loops −0.34*, lines −1.5*, nesting −0.7*, splint −0.23* |
+| `low+examples` | 59 | 14 / 9 (0.40) | 16 / 5 (0.027) | lines −0.9*, nesting −0.9* |
+| `low+lint` | 61 | 12 / 9 (0.66) | 14 / 5 (0.064) | splint −0.40* (30% → 2% of passing solutions with a finding); second request for 26 of 81, broke 2, mended 1 |
+| `low+review` | 61 | 16 / 13 (0.71) | 16 / 7 (0.093) | loops −0.44*, lines −2.0*, splint −0.25*; changed 67 of 81 answers, broke 11, mended 13; 1,894 output tokens per problem against 456–516 |
+
+`low` against the control (the same request twice): no difference in any style measure (splint +0.02, loops −0.07, lines +0.4, nesting +0.2, all intervals include zero).
+
+**Reading [J]:** the interventions shift style as intended; none is shown to change the number of solved problems against the control (all four are 3–7 below it). The designed comparison (against `low`) would have reported a significant loss for two of them — an artefact of comparing runs from different batches. Consequence written into Section 12: single-request pass rates from different times of the day are not comparable to better than about ten points; the agent experiments ran their arms interleaved and are not affected.
+
+### E20 (the whole project, 33k tokens, before a single exact-text edit; 40 items)
+
+**[M]**
+
+| | E09 (no added context, ended 13:40) | E20 (19:32–19:41) | paired |
+|---|---|---|---|
+| default effort: passed of 40 | 36 | 31 | 6 lost, 1 gained, p = 0.13 |
+| thinking off: passed of 40 | 28 | 27 | 3 lost, 2 gained, p = 1.0 |
+| old text did not match | 0 and 0 | 5 and 1 | |
+| prompt tokens | 2,040 | 34,450 | |
+| output tokens (default effort) | 226 | 216 | |
+
+By the rule of 14:22 ("no detectable effect" if within four items): not met at default effort (five fewer), met with thinking off. The six mismatches: two differ from the file only in indentation, four give text that is not in the file; none copied from another file. Given the batch difference found in E14 an hour earlier, five items between runs made six hours apart are not evidence of an effect; the mismatches, absent from E09's 80 trials, are the one specific signal.

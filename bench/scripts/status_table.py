@@ -47,14 +47,15 @@ def fmt(counter, order=None):
 def main():
     rows = []
 
-    def row(name, design, expected, counter, order=None, note="", recorded=None):
+    def row(name, design, expected, counter, order=None, note="", recorded=None, extra_used=True):
         order = order or sorted(counter)
         n = sum(counter.get(k, 0) for k in order)
         state = "complete" if n >= expected else ("not started" if n == 0 else "**incomplete**")
         if recorded:
             extra = sum(recorded.get(k, 0) for k in order) - n
             if extra > 0:
-                note += f"; {extra} further runs of a repetition dropped from the design are in the data and are used"
+                note += (f"; {extra} further runs of a repetition dropped from the design are in the data and are "
+                         + ("used" if extra_used else "not used in the tables"))
         rows.append(f"| {name} | {design} | {n} of {expected} | {fmt(counter, order)} | {state}{note} |")
 
     f, rec = runs("e17-sf-dev", 2)
@@ -69,6 +70,7 @@ def main():
     row("E11", "8 standalone tasks × 2 arms × 2 (reduced from 3)", 32, f, ["cmcp-repl", "cmcp-full"], recorded=rec)
     f, rec = runs("e13-pi-st", 1)
     row("E13", "8 standalone tasks × 2 arms × 1 (reduced from 2)", 16, f, ["pi", "pi+formwork-next"], recorded=rec,
+        extra_used=False,
         note=f"; `pi+formwork` (the earlier extension, {rec.get('pi+formwork', 0)} runs) is kept and not compared"
         if rec.get("pi+formwork") else "")
     e14 = collections.Counter()

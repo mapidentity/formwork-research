@@ -97,11 +97,15 @@ oneshot() { exp=$1; shift; [ -d "$R/$exp/humaneval-clj-fixed" ] || return 0
                                         *)   [ -f "$R/$exp/humaneval-clj-fixed/$v/items.jsonl" ] && vs="$vs $v";; esac; done
   [ -n "$vs" ] && run "$exp-stats" bb scripts/oneshot_stats.clj "$exp" humaneval-clj-fixed $vs; }
 oneshot e19-sampling none none+t07 none+nt low+t06 e01/none e01/low
-oneshot e14-idiom low low+skill low+examples low+lint low+review
+oneshot e14-idiom low low+skill low+examples low+lint low+review e14-idiom-control/low
 if [ -d "$R/e14-idiom/humaneval-clj-fixed" ]; then
-  V=""; for v in low low+skill low+examples low+lint low+review; do
+  # the reference of the paired style comparison is the control replicate of the plain request,
+  # which was run in the same batch as the variants (journal 19:31); `low` is compared with it too
+  V=""; [ -f "$R/e14-idiom-control/humaneval-clj-fixed/low/items.jsonl" ] && V="e14-idiom-control/humaneval-clj-fixed/low"
+  for v in low low+skill low+examples low+lint low+review; do
     [ -f "$R/e14-idiom/humaneval-clj-fixed/$v/items.jsonl" ] && V="$V e14-idiom/humaneval-clj-fixed/$v"; done
   [ -n "$V" ] && run e14-idiom-metrics bb scripts/idiom_oneshot.clj $V
+  [ -f "$R/e14-idiom-control/humaneval-clj-fixed/low/items.jsonl" ] && run e14-plain-replicates python3 scripts/plain_replicates.py
 fi
 
 # ---- Section 7.4: edit interfaces (and 7.3: sampling and added context on one-request edits)

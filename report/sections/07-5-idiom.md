@@ -66,16 +66,28 @@ So the idiom problem that the measurements show is not "Java in parentheses" —
 
 Measured per variant: hidden tests passed; for the passing solutions splint findings, explicit loops, lines and nesting; output tokens including the second request. The comparison that matters is paired by problem (McNemar's exact test on pass; the share of passing solutions with at least one finding).
 
-*The tables below are generated from whatever had been recorded when this report was built; the status table of Appendix C says how many of the 405 requests of the design that is. A variant with fewer than 81 problems is incomplete, and no reading is given for it.*
+All 405 requests were made (19:08 to 19:32; 56 answers of `low` date from midday), and one control replicate of `low` (81 requests) was added when the first numbers were seen. The first table is the one to read first: it compares the identical plain request across the five runs that contain it, and each variant with the plain request of its own batch.
+
+{{table e14-plain-replicates.txt}}
 
 {{pre e14-idiom-stats.txt}}
 
+In the next table the reference of the paired comparisons is the control replicate, and `e14-idiom/…/low` is the earlier run of the same request.
+
 {{pre e14-idiom-metrics.txt}}
 
-⟨E14: reading — what each intervention changes in findings, loops and lines, what it costs in tokens and in passes.⟩
+**Reading.** [M] unless marked.
+
+- *The interventions change the code as intended.* Measured on the problems both solved, against the plain request of the same batch (the control of the first table): the seven lines of guidance give 0.34 fewer explicit loops per solution, 1.5 fewer lines, 0.7 less nesting and 0.23 fewer linter findings; the five before/after pairs 0.9 fewer lines and 0.9 less nesting; the linter's findings handed back remove the findings (0.40 fewer per solution; 2% of passing solutions still have one, against 30%) and change nothing else; the review request gives 0.44 fewer loops, 2.0 fewer lines and 0.25 fewer findings (every interval excludes zero). Two runs of the plain request do not differ from each other in any of these measures.
+- *What they cost in tokens.* The two plain runs took 456 and 516 output tokens per problem. With the before/after pairs it is 482, with the seven lines of guidance 615 (more reasoning), each plus 1,000 characters of prompt. The linter loop needs a second request for a third of the answers (26 of 81) and 538 tokens per problem in all. The review request, made for every answer, takes about four times the output (1,894 per problem).
+- *What they cost in correct solutions is not established — and the comparison this experiment was designed around would have given a wrong answer.* Against `low`, as designed, the four variants solve 57, 59, 61 and 61 of 81 problems against 70 (p = 0.011, 0.027, 0.064, 0.093). But the identical plain request, where it occurs again in the same half hour, solved 62 and 59 (the first answers of the two-request variants) and 64 (a control replicate run afterwards, its reading rule fixed before it ran; journal 19:31). Against that control the variants lose 17 problems and gain 10 (guidance; p = 0.25), 14 and 9 (examples; 0.40), 12 and 9 (linter; 0.66), 16 and 13 (review; 0.71). All four are three to seven problems below the control; none of the differences can be told from chance.
+- *The second requests break about as much as they mend.* The linter's suggestions changed 26 answers, breaking 2 and mending 1; the review changed 67, breaking 11 and mending 13.
+- *The same request, run five times, solved 71, 70, 62, 59 and 64 of 81 problems.* The first two runs (09:20; midday and 19:08) differ from the three made between 19:16 and 19:38 by 8.8 problems (within-problem permutation, p = 0.003; the split is by time, but it was made after seeing the numbers, and only the control was a prediction). The answers differ, not the grading: every answer is run in a fresh JVM, the difference is spread over many problems, and the one problem solved in both early runs and in none of the late ones was failed by three different programs. The server reported the same settings as in the morning. No cause was found.
+
+[J] On single functions, guidance in the prompt does shift this model toward shorter, flatter, less loop-driven code, and a linter loop removes exactly what the linter flags, each at a modest cost in tokens; a review round costs four times the output for a similar shift. Whether any of them costs correct solutions is open, with a suspicion that points in that direction (all four below their control). The lasting result of E14 is about method: pass rates of single requests from runs made at different times differ by up to ten points for an identical request, so only variants run side by side can be compared, and several earlier comparisons in Section 7.3 were not (Section 12).
 
 #### What follows [J]
 
 - No general idiom machinery is justified by these numbers: on small functions the linter finds one nit in every third solution, on project tasks one in every fourth run, and most are a matter of library choice.
 - What would pay is narrow: the few constructs whose absence makes a task large and fragile (`delay` for once-only computation, composing sequence functions instead of rolling a `lazy-seq` by hand). Whether a line of context at the right moment produces them is the first untested hypothesis of the roadmap (Section 11).
-- A style linter's findings could ride on tool results like the other notes. ⟨E14 says what that buys and costs.⟩ It was not added to the configurations measured in 7.1, so no claim about its effect in agent runs is made.
+- A style linter's findings could ride on tool results like the other notes. On single functions, handing them back removed them (2% of passing solutions with a finding against 30%) with a second request for a third of the answers and no measurable change in solved problems (E14). It was not added to the configurations measured in 7.1, so no claim about its effect in agent runs is made.
