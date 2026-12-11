@@ -58,10 +58,12 @@ bb -m bench.editbench run --exp my-e09 --ifaces write,edit,form,sexp,patch,lines
 Each experiment's exact command line is in its journal entry. Runs are resumable: a runner
 skips what `results/<exp>/runs.jsonl` already contains.
 
-Cost on the machine used here (one model slot, ≈200 tokens/s): about 20 model requests per
-minute whatever the number of workers; a standalone-task run takes 15 turns on average.
-Keep the number of simultaneous agent conversations at or below about eight — beyond that the
-server's prefix cache starts to miss and throughput falls (journal, method notes).
+Cost on the machine used here (one model slot, ≈220 tokens/s): about 20 model requests per
+minute whatever the number of workers; a standalone-task run takes 15 turns on average, a
+storefront run 25. Two to four simultaneous agent conversations already keep a single slot
+busy; more only lengthen the queue, and above about ten the server's prefix cache starts to
+miss (journal, method notes of 12:50, 12:57 and 15:05). `python3 scripts/slot_usage.py` shows
+what the slot is doing.
 
 ## Using the tool prototype
 

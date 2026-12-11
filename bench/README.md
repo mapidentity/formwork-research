@@ -108,6 +108,12 @@ results (about half a minute; no model calls). The pieces:
 | `scripts/behaviour.py` | exploration, repeated calls, test runs piped through `tail`, finishing without a passing test run, context growth, refused calls |
 | `scripts/events.py` | what the tools did: checks, repairs, notes, REPL reloads and stops, automatic test runs; runs whose visible tests were green and hidden tests red |
 | `scripts/patterns.py` | shapes of trajectories: turn kinds, verification round trips, frequent sequences |
+| `scripts/notes_effect.py` | what the agent did in the turn after each kind of automatic note, against the turn after a change without one |
+| `scripts/reader_where.py` | where unreadable code turned up: project file, edit just made, scratch file, code typed into the shell, evaluation |
+| `scripts/by_task.py` | one configuration (or several pooled) task by task |
+| `scripts/totals.py` | what the whole programme cost: requests, tokens and server time per experiment |
+| `scripts/slot_usage.py` | what the model slot is doing right now: turns, prompt and generation seconds, cached share, per running experiment |
+| `scripts/select_e18.py` | applies the selection rule for the held-out evaluation to the storefront development experiment |
 | `scripts/lint_findings.py` | linter findings attached by the checks, by type; names from Clojure itself against project names |
 | `scripts/repair_audit.py` | every automatic delimiter repair in real runs and what the agent did with the repaired code |
 | `scripts/final_code.py`, `scripts/idiom.clj` | the code left behind: readability, nesting, style-linter findings, state and loop forms, size against the reference solution |
