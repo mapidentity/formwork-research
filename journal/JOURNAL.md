@@ -1203,6 +1203,6 @@ Of the 33 shell looks after a repair, 10 were made in one command with a test, c
 | 3.6: recomputation "agreed … within that error" | 0.036 against 0.031 with 100,000 draws is about two standard errors | accepted | "within two standard errors", both largest differences named |
 | summary, 11.1 question 8: "four sampling variants" | unclear which four | E19 has three non-default sampling variants, E09c two | "three variants on single functions, two on single edits" |
 
-Not verified by the reader, and left as they are: what clojure-mcp's README recommends and which four tools were left out of `cmcp-full` (read by me from the vendored README this morning, journal 10:xx); the right/wrong verdicts of the repair audits (re-judged in part by me, not by this reader).
+Not verified by the reader, and left as they are: what clojure-mcp's README recommends and which four tools were left out of `cmcp-full` (read by me from the vendored README earlier in the day); the right/wrong verdicts of the repair audits (re-judged in part by me, not by this reader).
 
 **Correction to the entry of 18:45:** the delimiter spiral of `conv` low, st-02 r1, started from a missing `)`, not a surplus one; the surplus was the model's own later correction.
