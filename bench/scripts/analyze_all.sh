@@ -23,6 +23,11 @@ run baseline-behaviour  python3 scripts/behaviour.py "$BASE"
 run baseline-final-code python3 scripts/final_code.py "$BASE"
 run baseline-combined   python3 scripts/combined.py "conv=$BASE"
 
+# ---- Section 7.3: precision against prompt size (descriptive)
+run context-effect-st   python3 scripts/context_effect.py e02-baseline e08-st e08b-st-auto
+SF=""; have e17-sf-dev && SF="e17-sf-dev"; have e18-sf-heldout && SF="$SF e18-sf-heldout"
+[ -n "$SF" ] && run context-effect-sf python3 scripts/context_effect.py $SF
+
 # ---- Section 7.1: the ablation
 if have e08-st && have e08b-st-auto; then
   A="e08-st:conv e08-st:check e08-st:repl e08-st:full e08b-st-auto:auto e08b-st-auto:auto-repl"

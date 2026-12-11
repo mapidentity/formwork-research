@@ -114,6 +114,7 @@ results (about half a minute; no model calls). The pieces:
 | `scripts/totals.py` | what the whole programme cost: requests, tokens and server time per experiment |
 | `scripts/slot_usage.py` | what the model slot is doing right now: turns, prompt and generation seconds, cached share, per running experiment |
 | `scripts/select_e18.py` | applies the selection rule for the held-out evaluation to the storefront development experiment |
+| `scripts/context_effect.py` | precision against prompt size: failed exact-text edits, output and thinking tokens per response, by size of the prompt answered (descriptive) |
 | `scripts/lint_findings.py` | linter findings attached by the checks, by type; names from Clojure itself against project names |
 | `scripts/repair_audit.py` | every automatic delimiter repair in real runs and what the agent did with the repaired code |
 | `scripts/final_code.py`, `scripts/idiom.clj` | the code left behind: readability, nesting, style-linter findings, state and loop forms, size against the reference solution |
