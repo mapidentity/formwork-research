@@ -19,6 +19,8 @@
    Usage:
      bb -m bench.editbench validate [--items GLOB]
      bb -m bench.editbench run --exp NAME --ifaces write,edit,form,sexp,patch,lines --variants none,high [--items GLOB] [--reps N] [--workers N]
+                               [--one-response true]   tell the model that it gets one response only (system prompt)
+                               [--worker-base N]       first sandbox user id (default 131)
      bb -m bench.editbench summary --exp NAME"
   (:require [babashka.fs :as fs]
             [bench.llm :as llm]
@@ -265,11 +267,14 @@
 (defn- parse-args [s]
   (try (json/parse-string s true) (catch Exception _ nil)))
 
-(defn run-trial! [{:keys [worker classpath item iface-id variant-id]}]
+(def one-response-note
+  "You have this one response: make every tool call the change needs now; you will not see the results and cannot continue afterwards.")
+
+(defn run-trial! [{:keys [worker classpath item iface-id variant-id one-response?]}]
   (let [iface (get interfaces iface-id)
         text (slurp (str base-dir "/" (:file item)))
         tools (mapv (fn [t] {:type "function" :function t}) (:tools iface))
-        resp (llm/chat (merge {:messages [{:role "system" :content system-prompt}
+        resp (llm/chat (merge {:messages [{:role "system" :content (cond-> system-prompt one-response? (str " " one-response-note))}
                                           {:role "user" :content (user-prompt item text iface)}]
                                :tools tools
                                :tool_choice "required"
@@ -283,6 +288,7 @@
               :finish (:finish resp) :calls (count calls)
               :arg-chars (reduce + (map #(count (get-in % [:function :arguments] "")) (get-in resp [:message :tool_calls])))
               :file-chars (count text)
+              :one-response (boolean one-response?)
               ;; the calls as the model made them, for reading failures afterwards
               :tool-calls (mapv (fn [c] {:name (get-in c [:function :name]) :arguments (get-in c [:function :arguments])})
                                 (get-in resp [:message :tool_calls]))}]
@@ -323,7 +329,8 @@
                    :check (select-keys result [:check :tests])
                    :diff-chars (Math/abs (- (count new-text) (count text))))))))))
 
-(defn run! [{:keys [exp items ifaces variants-sel reps workers]}]
+(defn run! [{:keys [exp items ifaces variants-sel reps workers one-response? worker-base]
+             :or {worker-base 131}}]
   (let [out-file (str results-root "/" exp "/trials.jsonl")
         done (if (fs/exists? out-file)
                (with-open [r (io/reader out-file)]
@@ -331,7 +338,7 @@
                #{})
         jobs (shuffle (for [rep (range 1 (inc reps)) item items iface ifaces v variants-sel
                             :when (not (done [(:id item) iface v rep]))]
-                        {:item item :iface-id iface :variant-id v :rep rep}))
+                        {:item item :iface-id iface :variant-id v :rep rep :one-response? one-response?}))
         queue (java.util.concurrent.LinkedBlockingQueue. ^java.util.Collection (vec jobs))
         lock (Object.)
         n (atom 0)]
@@ -339,7 +346,7 @@
     (println (format "[%s] %d trials (%d items × %d interfaces × %d variants × %d reps), %d workers"
                      exp (count jobs) (count items) (count ifaces) (count variants-sel) reps workers))
     (clojure.core/run! deref
-          (doall (for [w (range 131 (+ 131 workers))]
+          (doall (for [w (range worker-base (+ worker-base workers))]
                    (future
                      (let [cp (prepare-worker! w)]
                        (loop []
@@ -392,6 +399,8 @@
                    :ifaces (str/split (get opts "--ifaces" "write,edit,form,sexp,patch,lines") #",")
                    :variants-sel (str/split (get opts "--variants" "none,high") #",")
                    :reps (parse-long (get opts "--reps" "1"))
-                   :workers (parse-long (get opts "--workers" "3"))})
+                   :workers (parse-long (get opts "--workers" "3"))
+                   :worker-base (parse-long (get opts "--worker-base" "131"))
+                   :one-response? (= "true" (get opts "--one-response"))})
       "summary" (summary (get opts "--exp")))
     (shutdown-agents)))
