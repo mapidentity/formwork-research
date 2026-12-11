@@ -1068,7 +1068,7 @@ Still owed for E18: the reading of the 26 repairs of the `check` arm (an indepen
 
 **Reading for E18.** The repairs behave on the held-out tasks as they did before: nine in ten right, the wrong ones found within two turns, nothing left in the code. What the held-out runs add is a cost that the earlier readings showed only once: a right repair that the model does not believe costs turns too (three runs, six or seven turns), and after three repairs in four the model looks at the file again. The 20 turns of looking plus six further turns in the two recoveries and three disputes are 26 turns in 24 runs (1.1 per run), against the 37 turns on unreadable files that the arm saved compared with the baseline (56 − 19; 1.5 per run). (The phase table has 0.8 more turns per run with no error pending for `check`; I first read that as these same turns, which is not established: a look after a repair is counted in whatever state the run is in, and I did not attribute the 26 turns to phases.) **[J]** The check removes the reader-repair work but does not make it free: most of it comes back as one turn of looking at the repair. That is one reason, and a measured one, why the saving in whole runs is small; the surplus of 2.8 turns per run after runtime errors and failing tests is not explained by it.
 
-## 18:05 — The checks alone against the baseline: everything there is
+## 18:04 — The checks alone against the baseline: everything there is
 
 **[M]** `check` and `conv` ran interleaved in three experiments. Put side by side, and pooled (`bb -m bench.compare conv=e08-st:conv,e17-sf-dev:conv,e18-sf-heldout:conv check=…`; 25 tasks, 66 runs per arm; descriptive, two of the three task sets were development sets):
 
