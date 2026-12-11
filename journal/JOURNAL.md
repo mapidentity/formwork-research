@@ -644,3 +644,17 @@ Consequences, as fixed at 14:22:
 Order changed, no rule depends on it: E17 starts now instead of after E16, E13 and E11, and E18 follows it, because the two storefront experiments carry the recommendation and should not be the ones cut short if time runs out; E16, E13 and E11 follow. The large-context probe E20 is held back until the storefront experiments are done (its 33k-token prompts would push the agents' conversations out of the server's prompt cache); the one-response edit follow-up E09b and the single-shot queue (E19's last variant, E14) continue, their prompts are small. E17 uses four workers: two to three conversations already saturate the single slot, more only add queueing and cache losses. It overlaps for a few minutes with the last seven runs of E08/E08b; costs are compared through generation and tool time, which do not depend on that.
 
 Command: `bb -m bench.run run --exp e17-sf-dev --configs conv,check,auto,auto-repl,auto-repl+map,cmcp-repl --tasks 'sf-*' --split dev --reps 2 --workers 4 --worker-offset 20`.
+
+## E19 final — the last variant (2026-12-11 14:33)
+
+[M] `low+t06` (thinking at low effort, temperature 0.6; the predecessor model's card recommends 0.6 for "precise coding tasks" with thinking on, this model's card gives only 1.0): **135 / 161 = 83.9%** (95% interval 77–89; 1 unreadable, 1 compile error, 1 empty answer), against E01's `low` at the server's default sampling 129 / 161 = 80.1%. Paired: 18 problems only pass at 0.6, 12 only at the default, exact McNemar p = 0.36. 98,252 output tokens against 93,947.
+
+Reading [J]: inside the run-to-run noise measured above (two identical thinking-off runs differ by 7 problems with 45 changing sides). No sampling variant tested moves this benchmark by an amount one sample per problem can confirm; the thinking setting does (off → low at default sampling: 100 → 129 in E01's pair, p < 0.0001; the repeated thinking-off run against E01's `low`: 107 → 129, p = 0.0016). No further sampling experiments.
+
+### 14:40 — E08b finished; order of the queue changed (no rule depends on it) [M] + [J]
+
+[M] **E08b is complete: `auto` 21 / 24, `auto-repl` 21 / 24.** The selection made at 14:26 stands (`check` 23 / 24; it was already decided then, because no arm could exceed 23). E08 has three runs left (conv st-08 r2, full st-02 r2, repl st-02 r1).
+
+[M] What the programme has cost so far (`scripts/totals.py`): 6,041 model requests, 39.6 M prompt tokens (evaluated or cached), 2.97 M output tokens of which 1.43 M thinking, 4.4 hours of server time (the server's own timings for agent runs; token counts × measured rates for single requests; median generation speed 218 tokens/s over 3,324 traced responses). Wall-clock time since the first experiment is about five hours: the single slot has been busy for most of it, so the remaining programme (about 6 hours of slot time as estimated at 12:50) ends when the slot has done that work, whatever the order.
+
+[J] Because the order does not change when everything is done but does change what exists if the work is interrupted, the slot now goes to the experiments the conclusions depend on most: E17 (running, then E18) and E16 (tooling × reasoning effort, started now with two workers next to E17). The idiom experiment E14 was paused at 56 of 805 items and resumes when E17 has finished; E09b (two workers) continues. Nothing about any design, budget or rule changes.

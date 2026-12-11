@@ -10,6 +10,8 @@ Each argument is one group (a comma-separated list is pooled). Output per group:
   test runs     how they were started; how many were piped through head/tail; re-runs without a change
   verification  runs that ended without a passing test run after their last change; turns after
                 the last passing run; visible tests green but hidden tests failing
+  changes       how many file changes, and how many of them went through the shell instead of the
+                edit tools; thinking tokens per response (how rare is runaway reasoning)
   context       largest prompt, characters of tool results by kind
   refused calls calls rejected by the harness, by reason (malformed or unknown call; a path
                 outside the project, typically a scratch file under /tmp), failed edits
@@ -74,7 +76,11 @@ for group in sys.argv[1:]:
         version = 0; seen = {}; first_change_turn = None; calls_before = collections.Counter()
         last_change_i = -1; last_pass_i = -1; last_pass_turn = None; last_visible = None
         rep_calls = 0; rep_reads = 0; rep_tests = 0; read_after_write = 0; piped = 0; tests = 0
-        last_written = {}
+        last_written = {}; shell_change = False
+        for e in ev:
+            if e.get("type") == "response":
+                S["think"].append((e.get("usage") or {}).get("reasoning") or 0)
+                S["out"].append((e.get("usage") or {}).get("completion") or 0)
         for i, e in enumerate(tools):
             k = kind(e); a = e.get("args") or {}
             res = str(e.get("result"))
@@ -110,11 +116,14 @@ for group in sys.argv[1:]:
                 C["refused: " + why] += 1
             if is_change(e):
                 version += 1; last_change_i = i
+                C["changes"] += 1
+                if e.get("name") == "bash": C["changes through the shell"] += 1; shell_change = True
                 if e.get("name") == "write": last_written[a.get("path")] = version
                 if first_change_turn is None: first_change_turn = e.get("turn")
             elif first_change_turn is None:
                 calls_before[k] += 1
         S["turns"].append(turns)
+        if shell_change: C["runs with a change through the shell"] += 1
         S["explore_turns"].append((first_change_turn or turns) - 1 if first_change_turn else turns)
         S["explore_calls"].append(sum(calls_before.values()))
         S["rep_calls"].append(rep_calls); S["rep_reads"].append(rep_reads); S["rep_tests"].append(rep_tests)
@@ -141,6 +150,10 @@ for group in sys.argv[1:]:
     print(f"  redundancy: {mean(S['rep_calls']):.2f} identical repeated calls per run without a change in between ({100 * sum(S['rep_calls']) / max(1, sum(len([e for e in ev if e.get('type') == 'tool']) for _, ev in data)):.1f}% of calls): reads {mean(S['rep_reads']):.2f}, test runs {mean(S['rep_tests']):.2f}; reads of a file just written in full {mean(S['read_after_write']):.2f}")
     print(f"  test runs: {mean(S['tests']):.1f} per run; piped through head/tail {100 * sum(S['piped']) / max(1, sum(S['tests'])):.0f}%")
     print(f"  verification: finished {C['finished']}/{n}; without a passing test run after the last change {C['finished without a passing test run after the last change']} (of which failed hidden tests: {C['… of which failed the hidden tests']}); visible green but hidden fail {C['visible tests green at the end, hidden tests fail']}; turns after the last passing run: mean {mean(S['turns_after_green']):.1f}, median {med(S['turns_after_green'])}, >3 in {sum(1 for x in S['turns_after_green'] if x > 3)} runs")
+    th = sorted(S["think"]); q = lambda f: th[min(len(th) - 1, int(f * len(th)))] if th else 0
+    big = [x for x in th if x >= 4000]
+    print(f"  changes: {C['changes'] / n:.1f} per run; through the shell (redirection, sed -i, scripts) {100 * C['changes through the shell'] / max(1, C['changes']):.0f}%, in {C['runs with a change through the shell']} of {n} runs")
+    print(f"  thinking per response: median {q(0.5)}, 90th percentile {q(0.9)}, 99th {q(0.99)}, largest {th[-1] if th else 0} tokens; responses with 4,000 or more: {len(big)} of {len(th)}, holding {100 * sum(big) / max(1, sum(S['out'])):.0f}% of all output tokens")
     tot = sum(chars.values())
     print(f"  context: largest prompt mean {mean(S['max_prompt']):.0f} tokens (max {max(S['max_prompt'])}); tool-result characters per run {tot / n:.0f}: " + ", ".join(f"{k} {100 * v / max(1, tot):.0f}%" for k, v in chars.most_common()))
     refused = ", ".join(f"{k[9:]} {v}" for k, v in sorted(C.items()) if k.startswith("refused: ")) or "none"

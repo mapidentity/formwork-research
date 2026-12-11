@@ -16,8 +16,9 @@ run() { name=$1; shift; echo "  $name"; "$@" > "$OUT/$name.txt" 2>&1 || echo "  
 BASE="e02-baseline:conv"
 have e08-st && BASE="e02-baseline:conv,e08-st:conv"
 run baseline-taxonomy   python3 scripts/taxonomy.py $(echo $BASE | tr ',' ' ')
-run baseline-phases     bb -m bench.analyze phases --exp e02-baseline
-run baseline-episodes   bb -m bench.analyze episodes --exp e02-baseline
+BEXP=e02-baseline; have e08-st && BEXP=e02-baseline,e08-st
+run baseline-phases     bb -m bench.analyze phases --exp $BEXP --config conv
+run baseline-episodes   bb -m bench.analyze episodes --exp $BEXP --config conv
 run baseline-behaviour  python3 scripts/behaviour.py "$BASE"
 run baseline-final-code python3 scripts/final_code.py "$BASE"
 run baseline-combined   python3 scripts/combined.py "conv=$BASE"
@@ -27,6 +28,8 @@ if have e08-st && have e08b-st-auto; then
   A="e08-st:conv e08-st:check e08-st:repl e08-st:full e08b-st-auto:auto e08b-st-auto:auto-repl"
   run e08-compare       bb -m bench.compare $A
   run e08-combined      python3 scripts/combined.py conv=e08-st:conv check=e08-st:check repl=e08-st:repl full=e08-st:full auto=e08b-st-auto:auto auto-repl=e08b-st-auto:auto-repl
+  run e08-combined-md   python3 scripts/combined.py --md conv=e08-st:conv check=e08-st:check repl=e08-st:repl full=e08-st:full auto=e08b-st-auto:auto auto-repl=e08b-st-auto:auto-repl
+  run baseline-by-task  python3 scripts/by_task.py "$BASE"
   run e08-by-code-version python3 scripts/combined.py \
         "conv-1=e08-st:conv#d560a53" "conv-2=e08-st:conv#7b04b84" "check-1=e08-st:check#d560a53" "check-2=e08-st:check#7b04b84" \
         "repl-1=e08-st:repl#d560a53" "repl-2=e08-st:repl#7b04b84" "full-1=e08-st:full#d560a53" "full-2=e08-st:full#7b04b84"
@@ -88,9 +91,15 @@ fi
 
 # ---- Sections 7.7 and 7.8: storefront
 if have e17-sf-dev; then
-  S="e17-sf-dev:conv e17-sf-dev:auto e17-sf-dev:auto-repl e17-sf-dev:auto-repl+map e17-sf-dev:cmcp-repl"
+  S="e17-sf-dev:conv e17-sf-dev:check e17-sf-dev:auto e17-sf-dev:auto-repl e17-sf-dev:auto-repl+map e17-sf-dev:cmcp-repl"
   run e17-compare   bb -m bench.compare $S
   run e17-combined  python3 scripts/combined.py $S
+  run e17-combined-md python3 scripts/combined.py --md $S
+  run e17-phases    bb -m bench.analyze phases --exp e17-sf-dev
+  run e17-episodes  bb -m bench.analyze episodes --exp e17-sf-dev
+  run e17-final-code python3 scripts/final_code.py $S
+  run e17-idiom     bb scripts/idiom.clj e17-sf-dev
+  run e17-repair-audit python3 scripts/repair_audit.py --show none e17-sf-dev
   run e17-events    python3 scripts/events.py e17-sf-dev --failures --verify-notes
   run e17-behaviour python3 scripts/behaviour.py $S
   run e17-taxonomy  sh -c 'for c in "$@"; do echo "== $c"; python3 scripts/taxonomy.py "$c"; echo; done' sh $S
@@ -110,5 +119,10 @@ EOF
   run e18-compare  bb -m bench.compare $H
   run e18-combined python3 scripts/combined.py $H
   run e18-events   python3 scripts/events.py e18-sf-heldout --failures --verify-notes
+  run e18-combined-md python3 scripts/combined.py --md $H
+  run e18-phases   bb -m bench.analyze phases --exp e18-sf-heldout
+  run e18-behaviour python3 scripts/behaviour.py $H
+  run e18-taxonomy sh -c 'for c in "$@"; do echo "== $c"; python3 scripts/taxonomy.py "$c"; echo; done' sh $H
+  run e18-repair-audit python3 scripts/repair_audit.py --show none e18-sf-heldout
 fi
 echo "tables in $OUT"

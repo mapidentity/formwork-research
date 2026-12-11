@@ -39,9 +39,9 @@ A seeded probe showed that the server keeps its thinking-mode sampling (temperat
 | temperature 0.7, top-p 0.8 | 114 = 70.8% | 63–77 | 4 | 3 |
 | the same with presence penalty 1.5 | 112 = 69.6% | 62–76 | 8 | 4 |
 | *for scale:* low effort, default sampling | 129 = 80.1% | 73–86 | 1 | 3 |
-⟨E19 low+t06 row: thinking at low effort with temperature 0.6⟩
+| low effort, temperature 0.6 (what the predecessor model's card recommends for precise coding with thinking on; this model's card gives only 1.0) | 135 = 83.9% | 77–89 | 1 | 1 |
 
-Two runs with identical settings differ by 7 problems, with 45 of 161 problems changing sides (26 against 19; p = 0.37). That is the noise floor of this benchmark at one sample per problem, and the sampling variants lie inside it: against the repeated default run, temperature 0.7 gains 26 and loses 19 (p = 0.37), with the presence penalty 24 against 19 (p = 0.54). Pooled, the two default runs pass 64.3% and the two lower-temperature runs 70.2% — a difference of about 6 points in the expected direction that this design cannot confirm. Every thinking-off variant stays far below `low` (p < 0.03 for each).
+Two runs with identical settings differ by 7 problems, with 45 of 161 problems changing sides (26 against 19; p = 0.37). That is the noise floor of this benchmark at one sample per problem, and the sampling variants lie inside it: against the repeated default run, temperature 0.7 gains 26 and loses 19 (p = 0.37), with the presence penalty 24 against 19 (p = 0.54). Pooled, the two default runs pass 64.3% and the two lower-temperature runs 70.2% — a difference of about 6 points in the expected direction that this design cannot confirm. Every thinking-off variant stays far below `low` (p < 0.03 for each). With thinking at low effort, lowering the temperature from the server's 1.0 to 0.6 changes 30 problems, 18 for the better and 12 for the worse (p = 0.36): again inside the noise.
 
 **Reading** [J]. Sampling settings are a second-order lever here: the best case is a third of what switching thinking from off to low brings, at no cost in tokens. Worth setting (it costs nothing), not worth tuning.
 

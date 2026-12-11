@@ -123,8 +123,12 @@
                                           :turns (count ep) :out-tokens (reduce + (map :out-tokens ep))
                                           :open? (= i (dec (count parts)))}))))}))
 
-(defn load-analysed [exp config]
-  (for [r (report/load-runs exp)
+(defn load-analysed
+  "Runs with their phase analysis. `exp` may name several experiments, comma-separated: their
+   runs are pooled (useful for one configuration that ran in two experiments)."
+  [exp config]
+  (for [exp (str/split exp #",")
+        r (report/load-runs exp)
         :when (or (nil? config) (= config (:config r)))
         :let [events (try (report/load-trace exp (:config r) (:task r) (:rep r)) (catch Exception _ nil))]
         :when events]
