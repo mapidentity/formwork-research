@@ -185,6 +185,7 @@ EOF
   run e18-task-matrix python3 scripts/task_matrix.py e18-sf-heldout
   run e18-failures-md python3 scripts/failures_md.py e18-sf-heldout
   run e18-status      python3 scripts/exp_status.py e18-sf-heldout 48
+  run e18-verdict     python3 scripts/verdict_e18.py "$OUT/e17-compare.txt" "$OUT/e18-compare.txt"
 fi
 # ---- State of the programme, totals, and the token counts of result formats (if measured)
 run status-table python3 scripts/status_table.py

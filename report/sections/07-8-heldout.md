@@ -20,6 +20,10 @@ The selected configuration against the baseline, paired by task:
 
 {{table e18-compare-md.txt}}
 
+The reading rule applied (`scripts/verdict_e18.py`; every number is taken from the two comparison tables):
+
+{{table e18-verdict.txt}}
+
 By task:
 
 {{table e18-task-matrix.txt}}
