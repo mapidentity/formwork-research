@@ -98,3 +98,20 @@ Threads inside project code:
 - **No project-wide re-formatting, no automatic style fixes.** They enlarge diffs and change text the model has in its context.
 - **No retrieval system.** On projects of the size studied the model finds what it needs with `grep` and a generated one-page map (Section 7.7); nothing suggested that embedding search would pay.
 - **No constrained decoding.** Grammars collide with the model's reasoning phase on this server (Section 2), and after repair the reader-error rate left nothing for a grammar to win.
+
+### 5.6 Which properties of Clojure the design uses
+
+| property of the language or its ecosystem | what it makes possible | used here |
+|---|---|---|
+| Code is a tree of delimited forms and is conventionally indented | structure is written down twice, in delimiters and in indentation: an unbalanced file can be repaired from the second witness, and a disagreement between the two can be detected in code that reads | repair and nesting note (5.3; measured in 7.2) |
+| Top-level forms are small, named units | reading, editing and listing by definition name instead of by line range; an exact outline of a file costs milliseconds | `clj_outline`, `clj_replace_form`, `clj_insert_form` as an option (measured in 7.4) |
+| A live image: REPL, vars, reloading | asking the runtime instead of simulating it — the model predicts the value of small expressions correctly in only 44–78% of cases (4.3) — and trying a function without starting a process | `clj_eval` with safe reload |
+| The reader and the rewriter are libraries (edamame, rewrite-clj) and the syntax is small | lexer, repair, form addressing and layout-preserving edits in about 750 lines; results as data | throughout |
+| Static analysis of names and arities needs no type system and no classpath | clj-kondo reports unresolved symbols, wrong arities and unused bindings for one file in milliseconds | lint delta after every change |
+| `clojure.test` is ordinary functions and a multimethod | condensed failure reports, print limits and a watchdog can be installed from outside the project, for test runs started in any way | JVM guard |
+| The JVM can be inspected from inside (thread states, CPU time per thread) | a hang is not only stopped but explained: which thread waits for what, at which line of project code | stall diagnosis |
+| `ns` forms declare dependencies | exact reload order after a change; a project map of namespaces and vars without any index or embedding | reload; `+map` (7.7) |
+| Immutable values and pure functions | speculative evaluation in the REPL is safe to repeat; small units are verifiable in isolation | relied on, not measured separately |
+| Schemas and specs are data (malli, spec) | schema-aware checking and retrieval | not used [H] |
+| Macros, code as data | macro expansion as an explanation in the REPL | available through `clj_eval`; not measured |
+| Laziness | here a hazard: an infinite sequence in a failing assertion or a forgotten `doall` | handled by print limits and the watchdog (4.2) |

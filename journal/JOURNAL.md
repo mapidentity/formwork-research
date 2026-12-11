@@ -452,4 +452,4 @@ Consequence for interpretation: the arms of E08 and E08b are no longer interleav
 
 ## Repair benchmark re-run with the final code (2026-12-11, 13:04)
 
-[M] `bench/scripts/repair_bench.clj 400` with the current sources (`results/logs/repair-bench-v4.log`): identical to the v3 table except for the dropped-opener row (trail 0 / 357 / 41 instead of 0 / 359 / 39; three more damaged files are classified "not a delimiter error" since the benchmark's tokenizer is now formwork's own lexer instead of parinferish). All closer-error rows are unchanged: 2,646 of 2,647 exact, none wrong. The report uses the v4 numbers.
+[M] `bench/scripts/repair_bench.clj 400` with the current sources (`results/logs/repair-bench-v4.log`): identical to the v3 table except for the dropped-opener row (trail 0 / 357 / 41 instead of 0 / 359 / 39; three more damaged files are classified "not a delimiter error" since the benchmark's tokenizer is now formwork's own lexer instead of parinferish). All closer-error rows are unchanged: 2,648 of 2,649 exact, none wrong, one refused. The report uses the v4 numbers.
