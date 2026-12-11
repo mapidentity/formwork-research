@@ -1,0 +1,101 @@
+diff --git a/src/kv/cache.clj b/src/kv/cache.clj
+index d759479..a87e35b 100644
+--- a/src/kv/cache.clj
++++ b/src/kv/cache.clj
+@@ -1,37 +1,85 @@
+ (ns kv.cache
+-  "A read-through cache: values are computed by a loader function on first access.")
++  "A read-through cache: values are computed by a loader function on first access.
++   Loads are deduplicated per key: when several threads fetch the same missing key,
++   the loader runs at most once and the others wait for its result. Loads for
++   different keys do not block each other. If the loader throws, the exception
++   reaches every waiting caller and nothing is cached for that key.")
+ 
+ (defn new-cache
+   "Creates an empty cache."
+   []
+-  (atom {}))
++  ;; The cache atom holds {:entries {k v} :in-flight {k promise}}.
++  ;; :in-flight tracks loads currently running per key so concurrent
++  ;; fetches of the same key coalesce onto a single promise.
++  (atom {:entries {} :in-flight {}}))
++
++(defn- register-loader!
++  "Registers `p` as the in-flight promise for `k` in the cache `cache`.
++   Returns [promise winner?]: when no load for `k` is in flight, `p` is
++   registered and `winner?` is true (this caller runs the loader); otherwise
++   the already in-flight promise is returned with `winner?` false."
++  [cache k p]
++  (loop []
++    (let [state @cache]
++      (if-let [existing (get (:in-flight state) k)]
++        [existing false]
++        (if (compare-and-set! cache state (update state :in-flight assoc k p))
++          [p true]
++          (recur))))))
+ 
+ (defn fetch!
+-  "Returns the cached value for `k`. On a miss, calls `(loader k)`, caches the result
+-   (nil included) and returns it."
++  "Returns the cached value for `k`. On a miss, calls `(loader k)` at most once
++   per key: callers that arrive while a load for the same key is in flight wait
++   for the in-progress result instead of calling the loader again. Loads for
++   different keys proceed independently. If the loader throws, the exception is
++   rethrown to every waiting caller and nothing is cached for `k`, so a later
++   `fetch!` calls the loader again."
+   [cache k loader]
+-  (if-let [entry (find @cache k)]
++  (if-let [entry (find (:entries @cache) k)]
+     (val entry)
+-    (let [v (loader k)]
+-      (swap! cache assoc k v)
+-      v)))
++    (let [[p winner?] (register-loader! cache k (promise))]
++      (if winner?
++        (try
++          (if-let [entry (find (:entries @cache) k)]
++            ;; Another load finished for this key between the miss check above
++            ;; and winning the in-flight slot: use the cached value.
++            (let [v (val entry)]
++              (swap! cache update :in-flight dissoc k)
++              (deliver p v)
++              v)
++            (let [v (loader k)]
++              (swap! cache (fn [state]
++                             (-> state
++                                 (assoc-in [:entries k] v)
++                                 (update :in-flight dissoc k))))
++              (deliver p v)
++              v))
++          (catch Throwable t
++            ;; Leave nothing cached and hand the failure to every waiter.
++            (swap! cache update :in-flight dissoc k)
++            (deliver p t)
++            (throw t)))
++        (let [r @p]
++          (if (instance? Throwable r)
++            (throw r)
++            r))))))
+ 
+ (defn invalidate!
+   "Removes `k` from the cache. Returns nil."
+   [cache k]
+-  (swap! cache dissoc k)
++  (swap! cache update :entries dissoc k)
+   nil)
+ 
+ (defn cached-keys
+   "Returns the set of keys that have a cached value."
+   [cache]
+-  (set (keys @cache)))
++  (set (keys (:entries @cache))))
+ 
+ (defn cached-value
+   "Returns the cached value for `k` without calling any loader, or `not-found`
+    (default nil) when `k` is not cached."
+   ([cache k] (cached-value cache k nil))
+   ([cache k not-found]
+-   (if-let [entry (find @cache k)]
++   (if-let [entry (find (:entries @cache) k)]
+      (val entry)
+      not-found)))

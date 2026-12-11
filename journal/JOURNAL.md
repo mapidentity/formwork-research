@@ -1,0 +1,208 @@
+# Research journal
+
+Chronological log of experiments. Each entry: hypothesis → configuration → raw measurements → interpretation → limitations → next decision.
+Raw data lives under `results/`; this file records what was run, why, and what was concluded.
+
+Conventions:
+- **[M]** = measured in this environment. **[J]** = engineering judgment. **[H]** = hypothesis not yet tested. **[S]** = speculative.
+- Qwen results and supervisor (Claude) output are never mixed: reference solutions live in `bench/tasks/*/solution/` and are never placed in the agent's workspace or context.
+
+---
+
+## E00 — Environment and model discovery (2026-12-11)
+
+**Goal.** Establish the exact model, serving stack, and what access we really have (RESEARCH.md §3, §30.1).
+
+### Sandbox
+- Debian 13 (trixie) devcontainer, root. i9-12900KS (24 threads), 123 GiB RAM, no GPU in this container.
+- Temurin JDK 25.0.5, Clojure CLI 1.12.8.1686, Babashka 1.13.231, clj-kondo 2026.12.07, zprint 1.3.0, git 2.56.1, python 3.13, bubblewrap. No node (installed later if needed).
+- Internet reachable (GitHub, Clojars, Maven Central, npm, PyPI, Hugging Face).
+
+### Model server (all [M], via `http://unsloth:8000`)
+| Item | Finding |
+|---|---|
+| Service | "Unsloth UI Backend" (Unsloth Studio), API version 2026.12.4, AGPL-3.0; FastAPI proxy in front of llama.cpp (`system_fingerprint` `b13042-68f578885`) |
+| Model id | `unsloth/Qwen4-35B-A3B-GGUF`, quant `UD-Q3_K_XL` (`model_ftype` "Q3_K - Medium") |
+| Context | loaded `n_ctx` 109 824 tokens; `native_context_length` 1 048 576 |
+| Slots | `total_slots` 1 (requests are serialised; 4 concurrent requests completed at 0.49/0.93/1.38/2.21 s) |
+| Modalities | text, vision, video |
+| API surface that works with our key | `/v1/chat/completions`, `/v1/completions` (raw prompt), `/v1/responses`, `/v1/messages` (Anthropic), `/v1/chat/count_tokens`, `/v1/models`, `/props` |
+| Not available | `/v1/embeddings` (hangs → timeout), `logprobs` on chat ("not supported") |
+| **Access level** | Key is **inference-only**: every management/training endpoint (`/api/train/*`, `/v1/fine_tuning/jobs`, `/api/models/loras`, `/slots`, `/metrics`, hardware) returns 403 "This API key is inference only". ⇒ no GPU/VRAM facts, no LoRA training or adapter loading through this server. |
+| Default sampling (`/props`) | temperature 1.0, top_k 20, top_p 0.95, min_p 0.05, repeat_penalty 1.0, presence_penalty 0 |
+| Speculative decoding | active (`timings.draft_n`/`draft_n_accepted`, ~70–75 % acceptance) |
+| Throughput | generation ≈ 205–230 tok/s; prompt ingestion ≈ 2 000 tok/s (short) to ≈ 5 900 tok/s (64 k prompt in 10.9 s) |
+| TTFT | ≈ 120 ms on a short prompt; first *content* token after thinking ≈ 1.4 s (effort high) |
+| KV/prefix cache | works: identical 16.5 k prompt 2 680 ms → 77 ms (16 525 cached); append-only multi-turn reuses prefix (12 315/12 343 cached). **Interleaved conversations A,B,A,B,A keep both caches** (≈190 ms each) ⇒ several agent runs can share the single slot without re-ingesting prompts. |
+| Determinism | temperature 0 → identical outputs (3/3) at every effort level; `seed` honoured at temperature 1 |
+| Limits | `max_tokens` not capped at 16 384 (40 000 generated); over-long prompt → clean `context_length_exceeded` error; proxy does **not** truncate tool results (43.5 k-token tool message passed intact) |
+
+### Chat template / reasoning ([M], from `/props` and behaviour)
+- "Qwen4 Jinja chat template", ChatML. First system block is always `Reasoning effort is set to {off|low|high|xhigh}.` followed by the tool list; a user-supplied system prompt becomes a *second* system message.
+- Thinking in `<think>…</think>`; returned separately as `reasoning_content`. `preserve_thinking` defaults to true (earlier reasoning stays in context ⇒ it is paid for again as input unless cached).
+- Proxy accepts OpenAI enum `reasoning_effort` ∈ none|minimal|low|medium|high|xhigh|max. Observed mapping at T=0 (identical outputs within a group): **none ≡ `enable_thinking:false` → off; minimal ≡ low ≡ medium → low; high ≡ default; xhigh ≡ max**. `chat_template_kwargs.reasoning_effort` is ignored; `"off"` is rejected by the proxy.
+- One prompt, T=0, reasoning tokens: none 0, low 311, high 599, xhigh 0 (!) — effort is a hint, not a budget. Anecdotally `none` produced a convoluted wrong `dedupe-by`, `low` produced `(map first (partition-by f coll))`. To be measured properly (E01).
+
+### Tool calling ([M])
+- Native format emitted by the model (seen through `/v1/completions` with a hand-rendered prompt):
+  ```
+  <tool_call>
+  <function=edit_file>
+  <parameter=path>
+  src/app/core.clj
+  </parameter>
+  <parameter=new_text>
+  (defn parse-line [s] ...raw, unescaped Clojure...)
+  </parameter>
+  <parameter=options>
+  {"dry_run": true}
+  </parameter>
+  </function>
+  </tool_call>
+  ```
+  String parameters are **raw text, not JSON-escaped**; non-string parameters are JSON. The server parses this into OpenAI `tool_calls` with JSON `arguments`.
+  ⇒ [J] The classic "model must JSON-escape a whole file" failure class does not apply to this model family; cost of code-carrying parameters is the code itself.
+- Tool definitions cost ≈ 100 tokens of fixed preamble + the JSON schema of each tool (1 small tool: +141 tokens).
+
+### Constrained generation ([M])
+- `response_format: json_schema` works; llama.cpp `json_schema` and `grammar` (GBNF) request fields pass through the proxy on both chat and raw completions.
+- **Grammar + thinking collide**: with thinking enabled the grammar is applied from the first generated token, i.e. inside `<think>`; the constrained text lands in `reasoning_content` and `content` is empty. Grammar-constrained output therefore needs thinking off (or a raw prompt with a prefilled think block).
+
+### Interpretation
+- This is a fast (≈200 tok/s), cache-friendly, single-slot llama.cpp deployment of a 3-bit dynamic quant. Latency is dominated by output tokens (≈5 ms each) — input tokens are ≈30× cheaper when uncached and nearly free when cached. **[J] For this deployment, "minimal output tokens and inference cycles" matter far more for latency than "minimal input tokens"; input tokens matter for context capacity and quality rather than time.**
+- Fine-tuning through this server is not possible with the provided key (§18 limitation). Any LoRA work would need separate weights + GPU, neither of which this sandbox has (no GPU).
+
+### Next decision
+Build the benchmark harness (Babashka) and measure single-shot Clojure competence by reasoning effort (E01) before any tool work.
+
+---
+
+## E00b — Server behaviour that constrains the experimental method (2026-12-11)
+
+**Measured**
+- [M] **`seed` disables the prompt cache.** Same 8.2k-token prompt twice: with `seed` → `cache_n` 0 both times; without → 8,243 of 8,247 tokens cached. (The research report on the server, `research/prior-art/01-model-and-server.md`, traces this to a missing fix for seed-stable speculative decoding in this build.)
+  ⇒ Decision: experiments do **not** send a seed. Stochasticity is handled by repetitions and paired statistics, not by seeding.
+- [M] **One slot.** Four concurrent requests complete strictly one after another (0.49 / 0.93 / 1.38 / 2.21 s). Aggregate throughput is fixed at ≈200 output tok/s ≈ 720k output tokens/hour no matter how many workers run. Parallel workers only help by overlapping *tool* time (JVM startup, tests) with other agents' generation time.
+  ⇒ Consequence: experiment cost is counted in output tokens. One agentic run ≈ 3–15k output tokens ≈ 15–75 s of slot time.
+- [M] Prefix cache survives interleaving of different conversations (A,B,A,B,A: ≈190 ms per turn for a 16k prompt), so 3–4 agent workers do not thrash the cache.
+- [M] `/v1/embeddings` hangs (30 s timeout); `logprobs` unsupported on chat; `reasoning_effort:"off"` rejected (use `"none"` or `enable_thinking:false`).
+
+**Sandbox design** (RESEARCH.md §5)
+- bubblewrap / user namespaces are unavailable in this container (no CAP_SYS_ADMIN). Isolation is by dedicated unprivileged users (`agent1..N`, via `setpriv`), one workspace per user under `/home/agentN/`, `bench/tasks` readable by root only (hidden tests and reference solutions cannot be read by the agent), file tools confined to the workspace, all agent processes killed between runs.
+- Limitation: network is not isolated. Dependencies are pre-fetched into a shared read-only cache (`/opt/clj-cache`); traces can be audited for network use.
+
+## E01 — Single-shot Clojure competence by reasoning effort (2026-12-11)
+
+**Question.** How good is the model at writing a correct Clojure function in one shot, with no tools and no feedback, and what does thinking buy? This is the "raw competence" baseline that every tool has to beat.
+
+**Setup.** MultiPL-E HumanEval translated to Clojure (`nuprl/MultiPL-E`, `humaneval-clj`, 161 problems). One chat request per problem: instruction + the prompt (docstring with examples + signature); reply must contain one fenced code block. Candidate + hidden tests run in a fresh JVM (Clojure 1.12.3, 30 s limit) with staged classification (read → compile → load → tests). Server-default sampling (T=1.0, top_k 20, top_p 0.95, min_p 0.05), `max_tokens` 16,384, one sample per problem. Code: `bench/src/bench/oneshot.clj`, data: `results/e01/`.
+
+**Dataset defect found and fixed.** 71 of 161 `humaneval-clj` prompts (and 1 of 397 `mbpp-clj`) are *not valid Clojure*: the docstring contains unescaped double quotes (`"Return "Hello""`), so the `defn` cannot be read and a model that copies the prompt verbatim fails for reasons that have nothing to do with it. A first smoke run scored 6/12 largely because of this. `bench/scripts/prepare_multipl_e.clj` escapes the quotes; all results below use the repaired `humaneval-clj-fixed`. [J] Published Clojure numbers on unrepaired MultiPL-E understate model ability.
+
+**Results** [M]
+
+| effort | pass | 95% CI (Wilson) | output tok/problem | of which reasoning | read err | compile err | runtime exc | wrong value | timeout |
+|---|---|---|---|---|---|---|---|---|---|
+| none (thinking off) | 100/161 = 62.1% | 54.4–69.2 | 250 | 0 | 11 | 4 | 15 | 28 | 3 |
+| low  | 129/161 = 80.1% | 73.3–85.6 | 584 | 347 | 1 | 3 | 7 | 20 | 1 |
+| high (default) | 133/161 = 82.6% | 76.0–87.7 | 942 | 695 | 2 | 3 | 6 | 15 | 1 (+1 empty) |
+
+Paired (exact McNemar): none→low 39 gained / 10 lost, p < 0.0001; low→high 21 gained / 17 lost, p = 0.63.
+
+**Offline follow-ups on the stored generations (no model calls)**
+1. *Deterministic delimiter repair* (`bench/scripts/repair_offline.clj`; parinfer indent mode via parinferish): of the 11 unreadable `none` generations, 9 are delimiter errors, 8 become readable after repair, and **3 then pass** the hidden tests (the others have further defects). Applied blindly to already-readable code parinfer would have changed 4 of 150 programs, so repair must be conditional on a read failure.
+2. *Static diagnostics as a failure detector* (`bench/scripts/lint_offline.clj`; clj-kondo, "broken" tier): flags 6 of 32 failing `low` solutions (all 3 compile errors, the read error, 2 others) and 5 of 28 failing `high` solutions. **≈80% of single-shot failures are logic errors that static analysis cannot see.**
+3. *Latent defect*: 15 of 129 **passing** `low` solutions (11 of 133 at `high`) call `clojure.string/…` without requiring the namespace. They pass only because the test JVM happens to have loaded `clojure.string` already. clj-kondo flags every one ("Unresolved namespace clojure.string. Are you missing a require?").
+4. *Runtime failure classes* (re-executing failed candidates with a reporter that records exception classes, `bench/scripts/reexec.clj`), `low`: 20 wrong value, 7 runtime exceptions (3 ClassCast, 2 IndexOutOfBounds, 1 IllegalArgument, 1 Arity), 3 compile (2× "cond requires an even number of forms", 1 unresolved symbol), 1 timeout (infinite loop from `rest`-vs-`next` nil punning in an earlier smoke run).
+
+**Interpretation**
+- [M] Thinking is worth +18 points; `high` over `low` costs 61% more output tokens for a difference that is not statistically distinguishable at n=161. At T=1 about a quarter of problems flip between two runs of *comparable* settings (38 discordant pairs low vs high), so single runs at this n only resolve differences of roughly ≥10 points.
+- [M] With thinking on, unreadable code is rare (0.6–1.2%); with thinking off it is 6.8%. Delimiter errors are a real but *secondary* failure class for this model in single-function generation; they grow when the model is not allowed to think.
+- [J] The dominant failure class is semantic (wrong result, wrong type at runtime). The cheapest way to expose those is to *run* the code against examples: REPL feedback and test execution should matter more than syntax tooling for whole-function generation. Syntax tooling may still matter for *editing* nested code, which this experiment does not exercise.
+- [H] "Thinking off + deterministic feedback" may recover much of the gap to "thinking on" at a fraction of the tokens. To be tested (feedback ablation).
+
+**Limitations.** One sample per problem; HumanEval problems are small, algorithmic and likely in the training data; no ns form, so the missing-require rate is inflated by the task format.
+
+**Next decision.** Run the agentic baseline (E02) and a comprehension probe (E03); build the automatic check layer (delimiter repair + diagnostics) as the first intervention.
+
+## E02 — Agentic baseline with conventional tools (2026-12-11)
+
+**Question.** Where do turns, tokens and failures go when the model develops Clojure with the tools every general coding harness has?
+
+**Setup.** Configuration `conv` (A): Pi-style system prompt and four tools — `read`, `write`, `edit` (exact text replacement), `bash` — nothing Clojure-specific. Default reasoning effort (`high`), server-default sampling, no seed, ≤40 turns per run. 8 standalone tasks (`bench/tasks/agentic/st-*`, 100–400 LOC projects with visible tests; categories: lazy I/O, concurrency/state, macro, lazy sequences, debugging, namespace rename, simplification, feature in nested code) × 3 repetitions = 24 runs, 3 sandboxed workers. Pass = hidden tests green in a fresh copy and fresh JVM. Code: `bench/src/bench/{agent,run,configs}.clj`; data `results/e02-baseline/`; analysis `bench.report`, `bench.analyze` (phase attribution), `bench.trace` (readable trajectories).
+
+**Results** [M]
+
+| task | pass | turns | output tok | compute s (model + tools) | turns in reader-error repair |
+|---|---|---|---|---|---|
+| st-01 lazy-import | 3/3 | 9.0 | 3,324 | 19 | 0 |
+| st-02 cache-once (concurrency) | 2/3 | 22.3 | 12,581 | 254 | 4.7 |
+| st-03 macro-retry | 3/3 | 13.0 | 5,983 | 35 | — |
+| st-04 lazy-streams | 2/3 | 40.0 | 22,792 | 395 | 7.0 |
+| st-05 debug-sales | 3/3 | 12.3 | 3,834 | 27 | 0 |
+| st-06 rename-ns | 3/3 | 9.0 | 1,856 | 11 | 0 |
+| st-07 simplify-logstats | 3/3 | 9.3 | 2,536 | 17 | — |
+| st-08 rules-operators | 3/3 | 28.0 | 11,967 | 69 | 5.7 |
+| **all (task mean)** | **22/24 = 91.7%** | **17.9** | **8,109** | **103** | **2.6** |
+
+Where the turns went (429 turns, 194,617 output tokens; a turn is attributed to the state the agent was in when it produced it):
+
+| phase | turns | share | output tokens | share | runs affected |
+|---|---|---|---|---|---|
+| build (reading, writing, verifying) | 243 | 56.6% | 114,980 | 59.1% | 24/24 |
+| repairing a **reader error** (unbalanced delimiters) | 62 | 14.5% | 29,632 | 15.2% | 9/24 |
+| repairing a compile error | 27 | 6.3% | 13,652 | 7.0% | 5/24 |
+| repairing a runtime exception | 50 | 11.7% | 21,545 | 11.1% | 13/24 |
+| repairing a failing test | 47 | 11.0% | 14,808 | 7.6% | 16/24 |
+
+Tool-result events per run: JVM start 6.8, failing test run 1.8, file edited through bash (heredoc/sed/python) 1.8, runtime exception 1.1, reader error 0.9, compile error 0.6, `edit` whose old text did not match 0.33.
+
+**Trace study** [M] (all 24 runs classified automatically; 6 read in full)
+- **Both failed runs are delimiter failures.** `st-04 r2`: an 18-turn reader-error spiral, the run ends at the turn limit with `core.clj` unreadable ("Unmatched delimiter"). `st-02 r3`: 11 turns of reader-error repair and 10 of compile-error repair, then the turn limit. A third run (`st-08 r2`) lost 13 consecutive turns to the same spiral and recovered. In the spiral the model counts parentheses by hand, with `awk`, or by re-reading the file, and each "fix" moves the imbalance somewhere else.
+- **Infinite sequences hang the feedback loop.** In `st-04` a buggy function returns an infinite lazy sequence; the failing `clojure.test` assertion prints the *actual* value, so `clojure -M:test` runs for ~115 s until the heap is exhausted and then prints an `OutOfMemoryError` stack trace. This happened 4 times in one run (458 s of tool time, and the useful part of the output was cut off by the model's own `| tail -20`).
+- **Output shaping is done by guessing.** The model pipes test output through `tail -N`/`head -N` to save context and regularly cuts off the informative part, then re-runs the same command (one extra turn and one extra JVM start each time).
+- **Exact-match edits miss on details.** 8 `edit` calls in 5 runs failed because the old text was reproduced with a small error (e.g. a docstring's closing quote); each costs a re-read and a retry (2 turns).
+- **Scratch experiments go through the shell.** `clojure -M -e '…'` with shell quoting, heredocs into `/tmp/*.clj`; at least one turn per run in several runs is lost to quoting artifacts, and every experiment pays a JVM start (0.8–1.5 s; irrelevant next to model time).
+- **Over-verification after success.** In `st-04 r3` the visible tests pass at turn 32; the remaining 8 turns are spent writing a laziness-checking script whose own bugs the model then debugs, until the turn limit. The hidden tests passed anyway.
+- Model time is small: 1,006 s of server-side prompt+generation time for all 24 runs (42 s per run); tool time was 1,473 s, dominated by the hanging test runs above.
+
+**Interpretation**
+- [M] On these small projects the model at `high` effort usually succeeds (92%); the differences worth optimizing are cost and the tail of spiralling runs. Pass rate alone cannot discriminate configurations here; turns, tokens and compute time can.
+- [M] **21% of all turns and 22% of output tokens go to repairing reader and compile errors**, and reader errors alone account for both failures. This is the largest single removable cost and exactly the class a deterministic tool can prevent (E01 suggested delimiters were secondary; that holds for writing one function, not for editing nested code over many turns).
+- [J] The second removable cost is *feedback plumbing*: hanging prints, truncated test output, shell quoting, mismatching edits. None of these needs intelligence; each is fixable by a deterministic tool.
+- [J] Runtime-exception and failing-test repair (23% of turns) is where reasoning is actually needed; tools can only make each iteration cheaper and its feedback more precise.
+
+**Method change.** Runs were limited by wall-clock time (20 min). Because all experiments queue for a single model slot, wall time depends on what else is running (68% of E02's wall time was queueing). From now on the budget is *compute time* (server-side prompt+generation time plus tool time, 15 min) with a 60-minute wall-clock safety net; no E02 run would have ended differently under the new rule (max 587 s). Costs are reported as compute seconds for the same reason.
+
+**Limitations.** 8 tasks × 3 repetitions; tasks are small and self-contained (the storefront tasks on a 1.5 kLOC, 15-namespace codebase follow); the phase attribution is regex-based on tool output and attributes a turn to one state only.
+
+**Next decision.** Evaluate configuration B (`check`: same tools, same schemas, same prompt; delimiter repair + diagnostics appended to tool results) — E04.
+
+## E03 — Semantics probe: can the model predict what Clojure code evaluates to? (2026-12-11)
+
+**Question.** How much Clojure *semantics* does the model carry in its head — i.e. how much does it need an evaluator?
+
+**Setup.** 130 small expressions over 17 categories (laziness, nil-punning, destructuring, transducers, state, numbers, reader, …; `bench/datasets/src/clj-semantics.txt`). Ground truth is not hand-written: `bench/scripts/build_semantics.clj` evaluates every item on Clojure 1.12.3 and keeps only items whose printed value round-trips through EDN. One request per item: "what does the REPL print?"; graded by EDN equality (lenient extraction of the answer). `max_tokens` 8,192; server-default sampling; one sample per item. Data: `results/e03-semantics/`.
+
+**Results** [M]
+
+| effort | correct | 95% CI | output tok/item | no answer (reasoning ran into the token limit) |
+|---|---|---|---|---|
+| none | 57/130 = 43.8% | 35.6–52.4 | 125 | 0 |
+| low | 92/130 = 70.8% | 62.4–77.9 | 825 | 9 |
+| high | 101/130 = 77.7% | 69.8–84.0 | 1,279 | 15 |
+
+McNemar: none→low 44 gained / 9 lost (p < 0.0001); low→high 18 / 9 (p = 0.12). Weakest categories without thinking: reader 0/3, threading 1/6, laziness 2/10, nil-punning 2/8, strings 2/8. Still wrong at `high`: e.g. `(assoc [1 2 3] 3 4)`-style boundary cases, `partition`/`group-by` results, metadata propagation, `swap-vals!`/`compare-and-set!` return values, numeric overflow, `str` of keywords.
+
+**Runaway reasoning** [M]. In 9 (low) and 15 (high) of 130 items the model never answered: it reasoned until the token limit. These items are not hard — one is `[(conj nil 1) (assoc nil :a 1) (get nil :a) (count nil) (first nil)]`. Re-asked three times at `high`, the same item was answered correctly twice in ≈150 tokens and once produced 26,868 characters of self-doubt ("I recall clearly that … Hmm, but actually here's a thought …") about a fact a REPL settles in 10 ms. The runaway cases dominate cost: 15 × 8,192 = 123k of the 166k output tokens at `high` (74%), 74k of 107k at `low` (69%). In the agentic baseline the phenomenon is rare (2 of 429 turns reasoned ≥4,000 tokens, none ≥8,000; median 17, p90 725, p99 2,839 reasoning tokens per turn).
+
+**Interpretation**
+- [M] Without thinking the model mispredicts more than half of small Clojure expressions; with thinking it still misses or stalls on 22–29%. Evaluation is exact, takes milliseconds and costs no reasoning tokens.
+- [J] "Do not simulate Clojure in your head — evaluate it" is therefore the highest-leverage instruction/tool for semantic questions, and the benefit should be largest at low effort (where simulation is worst). To be tested with the `clj_eval` configuration and effort variants.
+- [J] Runaway reasoning is stochastic (same prompt: 1 of 3 samples), so *bounded reasoning with re-sampling* (cap the thinking budget; on overrun, retry or answer by tool) would remove most of its cost. The agentic setting already provides the escape hatch: with tools available the model verifies instead of ruminating.
+
+**Limitations.** One sample per item; items written by the experimenter (not the model's own questions); "what does it print" punishes formatting slips although the grader is lenient.
+
+## Method note — sandbox audit (2026-12-11, during E04–E06)
+
+While preparing to run third-party tools inside the sandbox I checked what the experimental agent's Linux users can read. Agent homes were private (mode 700) and the task directory (hidden tests, reference solutions) was private, but `/workspace/results` (other runs' traces, diffs and hidden-test output), `/workspace/bench`, the journal and `/workspace/models.json` (API key) were world-readable. [M] A search of all traces produced so far (E01–E04) finds no tool call that mentions `/workspace`: no run read any of it. The directories and the key file are now unreadable for agent users (`chmod o-rwx`, `640`). Residual shared surface: `/tmp` (no mount namespaces available in this container). One collision occurred in ≈80 runs (an agent could not write `/tmp/dbg.clj` because another worker owned a file of that name); leftovers in `/tmp` are now removed at the start and end of every run.

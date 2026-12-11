@@ -1,0 +1,40 @@
+{:id "ed-25-return-shipped-order"
+ :kind :multi-site
+ :file "src/shop/orders.clj"
+ :instruction "Customers may refuse a parcel at the door, so shipped orders can be returned as well. Add the transition `[:shipped :return]` to `:returned` to the `transitions` map, and add an `on-transition` method for `[:shipped :return]` that refunds the order exactly like the method for `[:delivered :return]`."
+ :check "(require '[shop.orders :as orders]
+                  '[shop.inventory :as inventory]
+                  '[shop.test-support :as support])
+         (let [at (java.time.Instant/parse \"2026-03-02T12:00:00Z\")
+               shipped {:order/id \"ORD-1\"
+                        :order/status :shipped
+                        :order/totals {:total (support/eur 9692)}
+                        :order/history []}
+               returned (orders/transition shipped {:event/type :return :event/at at})
+               system (support/test-system)
+               stock-before (inventory/snapshot (:store system))
+               id (:order/id (orders/place-order system {:cart {:items {\"TEA-100\" 2}}
+                                                         :customer {:name \"Ada Lovelace\" :email \"ada@example.com\"}}))
+               _ (orders/apply-event! system id {:event/type :pay})
+               _ (orders/apply-event! system id {:event/type :ship})
+               stored (orders/apply-event! system id {:event/type :return})]
+           (and (= :returned (:order/status returned))
+                (= {:amount (support/eur 9692) :refunded-at at} (:order/refund returned))
+                (= [{:from :shipped :to :returned :event :return :at at}] (:order/history returned))
+                (= :returned (get orders/transitions [:shipped :return]))
+                (= 7 (count orders/transitions))
+                (= :returned (:order/status stored))
+                (= {:amount (get-in stored [:order/totals :total]) :refunded-at support/now} (:order/refund stored))
+                (= stock-before (inventory/snapshot (:store system)))
+                (= :delivered (:order/status (orders/transition shipped {:event/type :deliver :event/at at})))
+                (= {:amount (support/eur 9692) :refunded-at at}
+                   (:order/refund (orders/transition (assoc shipped :order/status :delivered)
+                                                     {:event/type :return :event/at at})))
+                (= :order/invalid-transition
+                   (try (orders/transition (assoc shipped :order/status :pending) {:event/type :return :event/at at})
+                        (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))"
+ :tests ["shop.orders-test" "shop.http-test"]
+ :solution [{:old "   [:shipped :deliver] :delivered"
+             :new "   [:shipped :deliver] :delivered\n   [:shipped :return] :returned"}
+            {:old "(defmethod on-transition [:delivered :return]"
+             :new "(defmethod on-transition [:shipped :return]\n  [order {:event/keys [at]}]\n  (refund order at))\n\n(defmethod on-transition [:delivered :return]"}]}

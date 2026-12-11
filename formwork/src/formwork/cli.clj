@@ -1,0 +1,309 @@
+(ns formwork.cli
+  "Command-line interface: every formwork capability as a plain command, so that any agent
+   harness can use it — through its shell tool, through hooks around its own edit tools, or
+   through a thin extension. Output is the short text an agent should read; `--json` gives
+   the same as data.
+
+   Exit status: 0 nothing to do or done, 1 the agent has something to fix, 2 usage error."
+  (:require [babashka.fs :as fs]
+            [babashka.process :as p]
+            [cheshire.core :as json]
+            [clojure.string :as str]
+            [formwork.check :as check]
+            [formwork.forms :as forms]
+            [formwork.project :as project]
+            [formwork.repair :as repair]
+            [formwork.repl :as repl]
+            [formwork.testout :as testout]))
+
+(def usage
+  "formwork — deterministic help for agents (and people) editing Clojure
+
+Checking changes
+  formwork after-edit FILE [--before OLDFILE]   run after a tool edited FILE: fix unbalanced delimiters when
+                                                that is safe, report problems the edit introduced
+  formwork snapshot [DIR] [--deps]              remember the state of all Clojure files (session start)
+  formwork after-command [DIR]                  same check for every file changed since the snapshot
+  formwork check FILE...                        report only; changes nothing
+  formwork fix FILE...                          only the delimiter repair
+
+Reading and editing by form
+  formwork outline PATH                         file: its forms, one per line; directory: its namespaces
+  formwork replace-form FILE NAME               replace a top-level form; new code on stdin (or --code-file F)
+  formwork insert-form FILE [--before NAME | --after NAME]    new top-level code on stdin
+  formwork replace-sexp FILE --old-file F --new-file F [--all]
+
+Running code
+  formwork eval [CODE] [--ns NS] [--timeout SEC]   evaluate in the project's persistent REPL (code as
+                                                    argument or on stdin); changed files are reloaded first
+  formwork test [all | NAMESPACE | NS/VAR]         run tests in a fresh JVM, condensed report
+  formwork repl-stop                               stop the project's REPL
+
+Common options: --project DIR (default: nearest project root above the current directory), --json")
+
+(defn- parse-args
+  "Splits args into positionals and options. `flags` are options without a value."
+  [args flags]
+  (loop [args args, pos [], opts {}]
+    (if-let [a (first args)]
+      (cond
+        (and (str/starts-with? a "--") (contains? flags a)) (recur (rest args) pos (assoc opts (keyword (subs a 2)) true))
+        (str/starts-with? a "--") (recur (drop 2 args) pos (assoc opts (keyword (subs a 2)) (second args)))
+        :else (recur (rest args) (conj pos a) opts))
+      [pos opts])))
+
+(defn- emit
+  "Prints a result and returns the exit status."
+  [{:keys [json]} {:keys [text status] :as result}]
+  (if json
+    (println (json/generate-string (dissoc result :exit)))
+    (when (seq (str text)) (println text)))
+  (or (:exit result) (if (#{:unreadable :error :failed} status) 1 0)))
+
+(defn- project-root
+  "--project wins; otherwise the project root above the current directory - unless the file
+   being worked on lies outside it, then the root above that file."
+  [opts & [path]]
+  (if-let [p (:project opts)]
+    (project/root p)
+    (let [here (project/root ".")
+          file (some-> path fs/absolutize fs/normalize)]
+      (if (or (nil? file) (fs/starts-with? file (fs/canonicalize here)) (fs/starts-with? file here))
+        here
+        (project/root (if (fs/directory? file) file (fs/parent file)))))))
+
+(defn- rel [root path]
+  (str (fs/relativize (fs/canonicalize root) (fs/canonicalize path))))
+
+(defn- stdin-or [opts k]
+  (if-let [f (get opts k)] (slurp f) (slurp *in*)))
+
+;; ------------------------------------------------------------------ checks
+
+(defn after-edit [[file] opts]
+  (cond
+    (nil? file) {:text "usage: formwork after-edit FILE [--before OLDFILE]" :exit 2}
+    (not (fs/exists? file)) {:text (str "File not found: " file) :status :error}
+    (not (check/clojure-file? file)) {:status :skipped}
+    :else
+    (let [root (project-root opts file)
+          r (project/check-file! root (rel root file) {:before (some-> (:before opts) slurp)})]
+      {:status (:status r) :text (:note r) :findings (:findings r)})))
+
+(defn after-command [[dir] opts]
+  (let [root (project-root (cond-> opts dir (assoc :project dir)))
+        changed (project/changes! root)
+        results (for [{:keys [path old]} (take 12 changed)
+                      :let [r (project/check-file! root path {:before old})]
+                      :when (:note r)]
+                  {:path path :status (:status r)
+                   :note (case (:status r)
+                           :unreadable (str/replace (:note r) "this file does" (str path " does"))
+                           :repaired (str path ": " (:note r)
+                                          "\n(The command ran before this fix; run it again if it loaded that file.)")
+                           (:note r))})]
+    {:status (cond (some #(= :unreadable (:status %)) results) :unreadable
+                   (some #(= :repaired (:status %)) results) :repaired
+                   :else :ok)
+     :changed (mapv :path changed)
+     :text (str/join "\n" (map :note results))}))
+
+(defn snapshot [[dir] opts]
+  (let [root (project-root (cond-> opts dir (assoc :project dir)))
+        cp (when (:deps opts) (:classpath (project/classpath root)))
+        n (project/snapshot! root {:classpath cp})]
+    {:status :ok :text (str "formwork: watching " n " Clojure files in " root) :files n}))
+
+(defn check-files [files opts]
+  (if (empty? files)
+    {:text "usage: formwork check FILE..." :exit 2}
+    (let [results (for [f files
+                        :let [text (slurp f)
+                              root (project-root opts f)
+                              r (check/change {:path (rel root f) :old-text nil :new-text text :repair? false
+                                               :project (project/kondo-project root) :tiers #{:broken}})]]
+                    {:path f :status (:status r) :note (:note r)})
+          bad (filter :note results)]
+      {:status (if (some #(= :unreadable (:status %)) results) :unreadable (if (seq bad) :failed :ok))
+       :text (if (seq bad)
+               (str/join "\n" (map #(str (:path %) ": " (str/replace (:note %) "this file does" "it does")) bad))
+               (str (count files) " file" (when (not= 1 (count files)) "s") " checked: no problems"))})))
+
+(defn fix-files [files _opts]
+  (if (empty? files)
+    {:text "usage: formwork fix FILE..." :exit 2}
+    (let [results (for [f files
+                        :let [text (slurp f) r (repair/repair text f)]]
+                    (case (:status r)
+                      :ok {:path f :status :ok}
+                      :repaired (do (spit f (:text r))
+                                    {:path f :status :repaired :note (check/repair-note (:text r) (:summary r) (:changes r))})
+                      :failed {:path f :status :unreadable
+                               :note (str "cannot be repaired automatically — " (repair/describe (:error r)))}))]
+      {:status (if (some #(= :unreadable (:status %)) results) :unreadable :ok)
+       :text (str/join "\n" (for [r results] (str (:path r) ": " (or (:note r) "reads fine, nothing to fix"))))})))
+
+;; ------------------------------------------------------------------ forms
+
+(defn outline [[path] _opts]
+  (cond
+    (nil? path) {:text "usage: formwork outline PATH" :exit 2}
+    (not (fs/exists? path)) {:text (str "Path not found: " path) :status :error}
+    (fs/directory? path)
+    (let [root (str (fs/canonicalize path))
+          files (sort (project/clojure-files root))]
+      {:status :ok
+       :text (if (empty? files)
+               "No Clojure files found."
+               (str/join
+                "\n"
+                (for [f (take 300 files)
+                      :let [text (slurp (str (fs/path root f)))
+                            lines (count (str/split-lines text))]]
+                  (if (or (= "edn" (fs/extension f)) (repair/check text f))
+                    (str f "  " lines " lines")
+                    (let [idx (forms/index text)
+                          ns-name (:name (first (filter #(= "ns" (:kind %)) idx)))
+                          names (->> idx (remove :private?) (remove #(#{"ns" "comment" "declare"} (:kind %))) (keep :id) distinct)]
+                      (str f "  " (when ns-name (str "(ns " ns-name ")  ")) lines " lines"
+                           (when (seq names) (str ": " (str/join ", " (take 40 names)) (when (> (count names) 40) ", …")))))))))})
+    :else {:status :ok :text (forms/outline (slurp path) {:path path})}))
+
+(defn- form-edit
+  "Applies a formwork.forms edit to FILE, then runs the same check as after-edit."
+  [file opts f describe]
+  (cond
+    (nil? file) {:text "usage: see formwork --help" :exit 2}
+    (not (fs/exists? file)) {:text (str "File not found: " file) :status :error}
+    :else
+    (let [root (project-root opts file)
+          path (rel root file)
+          before (slurp file)
+          r (f before path)]
+      (if (:error r)
+        {:status :failed :text (:error r)}
+        (do (spit file (:text r))
+            (let [c (project/check-file! root path {:before before})]
+              {:status (if (= :unreadable (:status c)) :unreadable :ok)
+               :text (str/join "\n" (remove nil? [(describe r)
+                                                  (when (:repaired? r)
+                                                    (str "Unbalanced delimiters in the new code were fixed automatically to match its indentation ("
+                                                         (:repair-summary r) ", counted from the first line of the new code)."))
+                                                  (:note c)]))}))))))
+
+(defn replace-form [[file name] opts]
+  (if (nil? name)
+    {:text "usage: formwork replace-form FILE NAME   (new code on stdin or --code-file F)" :exit 2}
+    (let [code (stdin-or opts :code-file)]
+      (form-edit file opts
+                 (fn [text path] (forms/replace-form text name code {:path path}))
+                 (fn [r] (str "Replaced " (:kind (:form r)) " " (:id (:form r)) " in " file
+                              " (was lines " (:start-line (:form r)) "–" (:end-line (:form r)) ")."))))))
+
+(defn insert-form [[file] opts]
+  (let [code (stdin-or opts :code-file)]
+    (form-edit file opts
+               (fn [text path] (forms/insert-form text code {:before (:before opts) :after (:after opts) :path path}))
+               (fn [r] (str "Inserted at line " (:line r) " of " file ".")))))
+
+(defn replace-sexp [[file] opts]
+  (if-not (and (:old-file opts) (:new-file opts))
+    {:text "usage: formwork replace-sexp FILE --old-file F --new-file F [--all]" :exit 2}
+    (form-edit file opts
+               (fn [text path] (forms/replace-sexp text (slurp (:old-file opts)) (slurp (:new-file opts))
+                                                   {:all? (:all opts) :path path}))
+               (fn [r] (str "Replaced " (:count r) " occurrence" (when (not= 1 (:count r)) "s") " in " file
+                            " (line " (:line r) ").")))))
+
+;; ------------------------------------------------------------------ eval / test
+
+(defn eval-code [[code] opts]
+  (let [code (or code (slurp *in*))
+        root (project-root opts)
+        fix (repair/repair code)
+        code' (if (= :repaired (:status fix)) (:text fix) code)]
+    (cond
+      (str/blank? code) {:text "usage: formwork eval CODE   (or code on stdin)" :exit 2}
+      (= :failed (:status fix))
+      {:status :failed :text (str "The code was not evaluated: " (repair/describe (:error fix)) ".")}
+      :else
+      (let [daemon (project/ensure-daemon! root)]
+        (if (:error daemon)
+          {:status :error :text (:error daemon)}
+          (let [timeout-s (min (or (some-> (:timeout opts) parse-long) 30) 600)
+                r (project/request! root daemon (cond-> {:op :eval :code code' :timeout-ms (* 1000 timeout-s)}
+                                                  (:ns opts) (assoc :ns (:ns opts)))
+                                    (* 1000 (+ timeout-s 15)))
+                resp (:response r)
+                notes (remove nil? [(:note daemon)
+                                    (when (= :repaired (:status fix))
+                                      (str ";; note: unbalanced delimiters in the code were fixed before evaluation ("
+                                           (:summary fix) ")"))])
+                text (fn [body] (str/join "\n" (concat notes [body])))]
+            (cond
+              (:timeout r) {:status :failed
+                            :text (text (str "Evaluation timed out after " timeout-s
+                                             " seconds. The REPL was stopped; definitions made in it are lost."))}
+              (:dead r) {:status :failed
+                         :text (text "The REPL process exited during evaluation; it will be restarted on the next call.")}
+              (:fatal resp) {:status :error :text (text (str "REPL error: " (:fatal resp)))}
+              (:stuck resp) (do (project/stop-daemon! root)
+                                {:status :failed
+                                 :text (text (str (repl/format-eval resp nil)
+                                                  "\nThe code kept running after it was interrupted, so the REPL was stopped;"
+                                                  " definitions made in it are lost."))})
+              :else {:status (if (or (some :error (:results resp)) (seq (get-in resp [:refresh :errors]))) :failed :ok)
+                     :text (text (repl/format-eval resp nil))})))))))
+
+(defn run-tests [[target] opts]
+  (let [root (project-root opts)
+        timeout-s (min (or (some-> (:timeout opts) parse-long) 300) 1800)
+        runnable? (contains? (:aliases (project/deps-edn root)) :test)
+        ;; stdin is closed: a command that falls back to an interactive REPL must not hang
+        proc (when runnable?
+               (apply p/process {:dir root :out :string :err :out :in ""
+                                 :extra-env {"FORMWORK_TEST_DEADLINE_S" (str timeout-s)}}
+                      (project/test-command root (or target "all"))))
+        result (when proc (deref proc (* 1000 (+ timeout-s 20)) ::timeout))]
+    (cond
+      (not runnable?)
+      {:status :error :text "No :test alias in deps.edn: formwork test runs `clojure -M:test` and needs that alias."}
+      (= ::timeout result)
+      (do (p/destroy-tree proc)
+          {:status :failed :text (str "The test run timed out after " timeout-s " seconds.")})
+      :else
+      (let [{:keys [text pass?]} (testout/compact (:out result))]
+        {:status (if pass? :ok :failed) :text text}))))
+
+(defn repl-stop [_ opts]
+  (let [root (project-root opts)]
+    {:status :ok :text (if (project/stop-daemon! root) "REPL stopped." "No REPL was running.")}))
+
+;; ------------------------------------------------------------------ main
+
+(def commands
+  {"after-edit" [after-edit #{}]
+   "after-command" [after-command #{}]
+   "snapshot" [snapshot #{"--deps"}]
+   "check" [check-files #{}]
+   "fix" [fix-files #{}]
+   "outline" [outline #{}]
+   "replace-form" [replace-form #{}]
+   "insert-form" [insert-form #{}]
+   "replace-sexp" [replace-sexp #{"--all"}]
+   "eval" [eval-code #{}]
+   "test" [run-tests #{}]
+   "repl-stop" [repl-stop #{}]})
+
+(defn -main [& args]
+  (let [[cmd & more] args]
+    (if-let [[f flags] (get commands cmd)]
+      (let [[pos opts] (parse-args more (conj flags "--json"))
+            status (try (emit opts (f pos opts))
+                        (catch Exception e
+                          (binding [*out* *err*] (println (str "formwork " cmd ": " (ex-message e))))
+                          2))]
+        (shutdown-agents)
+        (System/exit status))
+      (do (println usage)
+          (System/exit (if (#{"help" "--help" "-h" nil} cmd) 0 2))))))

@@ -1,0 +1,39 @@
+{:id "ed-35-orders-restock"
+ :kind :new-form
+ :file "src/shop/orders.clj"
+ :instruction "Extract the restocking loop of `apply-event!` into a private function `restock!`, defined between `restocking-events` and `apply-event!`: `(restock! store lines)` releases the `:qty` of every line's `:sku` back into the store. In `apply-event!`, call it in place of the `doseq`."
+ :check "(require '[shop.orders :as orders]
+                  '[shop.inventory :as inventory]
+                  '[shop.test-support :as support])
+         (let [restock! @#'shop.orders/restock!
+               store (inventory/memory-store {\"A\" 1})
+               request {:cart {:items {\"TEA-100\" 2 \"KETTLE\" 1}}
+                        :customer {:name \"Ada Lovelace\" :email \"ada@example.com\"}}
+               system (support/test-system)
+               stock-before (inventory/snapshot (:store system))
+               id (:order/id (orders/place-order system request))
+               reserved (inventory/snapshot (:store system))
+               spied (support/test-system)
+               spied-id (:order/id (orders/place-order spied request))
+               calls (atom [])]
+           (restock! store [{:sku \"A\" :qty 2} {:sku \"B\" :qty 5}])
+           (orders/apply-event! system id {:event/type :pay})
+           (and (= {\"A\" 3 \"B\" 5} (inventory/snapshot store))
+                (not= stock-before reserved)
+                (= reserved (inventory/snapshot (:store system)))
+                (= :refunded (:order/status (orders/cancel! system id)))
+                (= stock-before (inventory/snapshot (:store system)))
+                (= :cancelled
+                   (:order/status
+                    (with-redefs [shop.orders/restock! (fn [store lines]
+                                                         (swap! calls conj [(identical? store (:store spied))
+                                                                            (mapv (juxt :sku :qty) lines)])
+                                                         nil)]
+                      (orders/cancel! spied spied-id))))
+                (= [[true [[\"KETTLE\" 1] [\"TEA-100\" 2]]]] @calls)
+                (= reserved (inventory/snapshot (:store spied)))))"
+ :tests ["shop.orders-test" "shop.http-test"]
+ :solution [{:old "(defn apply-event!"
+             :new "(defn- restock!\n  \"Puts the quantities of the order `lines` back into `store`.\"\n  [store lines]\n  (doseq [{:keys [sku qty]} lines]\n    (inventory/release! store sku qty)))\n\n(defn apply-event!"}
+            {:old "      (doseq [{:keys [sku qty]} lines]\n        (inventory/release! store sku qty)))"
+             :new "      (restock! store lines))"}]}

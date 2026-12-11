@@ -1,0 +1,40 @@
+{:id "ed-17-placed-event-region"
+ :kind :deep-literal
+ :file "src/shop/orders.clj"
+ :instruction "The `:order/placed` event that `place-order` appends to the log should also say where the order goes: add the key `:order/region`, holding the order's region, to the event map, right after `:order/id`. The stored order and everything else stay as they are."
+ :check "(require '[shop.orders :as orders]
+                  '[shop.events :as events]
+                  '[shop.inventory :as inventory]
+                  '[shop.test-support :as support]
+                  'shop.orders-test)
+         (let [system (support/test-system)
+               request {:cart {:items {\"TSHIRT-M\" 2 \"BOOK-CLJ\" 1}}
+                        :customer {:name \"Ada Lovelace\" :email \"ada@example.com\"}}
+               order (orders/place-order system request)
+               abroad (orders/place-order system (assoc request :region :de))
+               [first-event second-event :as logged] (events/events (:log system))]
+           (and (= {:event/type :order/placed
+                    :event/seq 1
+                    :event/at support/now
+                    :order/id \"ORD-000001\"
+                    :order/region :nl
+                    :order/total (support/eur 9692)
+                    :order/lines [{:sku \"BOOK-CLJ\" :qty 1} {:sku \"TSHIRT-M\" :qty 2}]}
+                   first-event)
+                (= 2 (count logged))
+                (= [\"ORD-000002\" :de :de] [(:order/id second-event) (:order/region second-event) (:order/region abroad)])
+                (= :pending (:order/status order))
+                (= :nl (:order/region order))
+                (= order (orders/fetch system \"ORD-000001\"))
+                (= 36 (inventory/available (:store system) \"TSHIRT-M\"))
+                (= :order/paid (:event/type (do (orders/apply-event! system \"ORD-000001\" {:event/type :pay})
+                                                (last (events/events (:log system))))))
+                ;; shop.orders-test compares the placed event with an exact map, so precisely that one
+                ;; assertion fails now; everything else in the namespace must still pass
+                (= {:test 8 :pass 57 :fail 1 :error 0}
+                   (select-keys (binding [clojure.test/*test-out* (java.io.StringWriter.)]
+                                  (clojure.test/run-tests 'shop.orders-test))
+                                [:test :pass :fail :error]))))"
+ :tests ["shop.events-test" "shop.http-test"]
+ :solution [{:old "                               :order/total (get-in order [:order/totals :total])"
+             :new "                               :order/region (:order/region order)\n                               :order/total (get-in order [:order/totals :total])"}]}

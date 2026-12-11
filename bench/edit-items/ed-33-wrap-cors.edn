@@ -1,0 +1,28 @@
+{:id "ed-33-wrap-cors"
+ :kind :new-form
+ :file "src/shop/http.clj"
+ :instruction "Add a public middleware `wrap-cors`, with a docstring, between `wrap-json-response` and `wrap-timing`: it takes a handler and returns a handler that adds the header \"access-control-allow-origin\" with the value \"*\" to the response of the wrapped handler. Apply it in `app` as the last step of the pipeline, after `wrap-json-response`."
+ :check "(require '[shop.http :as http] '[shop.test-support :as support])
+         (let [app (http/app (support/test-system))
+               allow-origin (fn [response] (get-in response [:headers \"access-control-allow-origin\"]))
+               served (app {:request-method :get :uri \"/products/TEA-100\"})
+               missing (app {:request-method :get :uri \"/nope\"})
+               placed (app {:request-method :post
+                            :uri \"/orders\"
+                            :body (http/write-json {:items [{:sku \"TEA-100\" :qty 1}]
+                                                    :customer {:name \"Ada Lovelace\" :email \"ada@example.com\"}})})]
+           (and (= {:status 200 :headers {\"access-control-allow-origin\" \"*\"}}
+                   ((http/wrap-cors (constantly {:status 200})) {}))
+                (= {:status 204 :headers {\"x\" \"y\" \"access-control-allow-origin\" \"*\"}}
+                   ((http/wrap-cors (fn [request] {:status 204 :headers {\"x\" (:x request)}})) {:x \"y\"}))
+                (= [200 \"*\" \"application/json\"]
+                   [(:status served) (allow-origin served) (get-in served [:headers \"content-type\"])])
+                (= \"TEA-100\" (:sku (http/read-json (:body served))))
+                (= [404 \"*\"] [(:status missing) (allow-origin missing)])
+                (= [201 \"*\" \"/orders/ORD-000001\"]
+                   [(:status placed) (allow-origin placed) (get-in placed [:headers \"location\"])])))"
+ :tests ["shop.http-test"]
+ :solution [{:old "(defn wrap-timing"
+             :new "(defn wrap-cors\n  \"Middleware that allows cross-origin requests from anywhere by setting the\n  access-control-allow-origin response header.\"\n  [handler]\n  (fn [request]\n    (assoc-in (handler request) [:headers \"access-control-allow-origin\"] \"*\")))\n\n(defn wrap-timing"}
+            {:old "      wrap-json-response))"
+             :new "      wrap-json-response\n      wrap-cors))"}]}

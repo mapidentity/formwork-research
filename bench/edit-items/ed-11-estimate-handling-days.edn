@@ -1,0 +1,22 @@
+{:id "ed-11-estimate-handling-days"
+ :kind :let-binding
+ :file "src/shop/shipping.clj"
+ :instruction "Parcels are not always handed over on the day they are packed. In `estimate-delivery`, add a binding `handling-days` to the `let`, read from `[:shipping :handling-days]` in the config with a default of 0, and add it to the transit days that are passed to `add-business-days`."
+ :check "(require '[shop.shipping :as shipping] '[shop.config :as config])
+         (let [cfg (config/load-config)
+               slow (assoc-in cfg [:shipping :handling-days] 2)
+               monday (java.time.Instant/parse \"2026-03-02T10:15:30Z\")
+               date (fn [s] (java.time.LocalDate/parse s))]
+           (and (= (date \"2026-03-05\") (shipping/estimate-delivery slow :domestic monday))
+                (= (date \"2026-03-09\") (shipping/estimate-delivery slow :eu monday))
+                (= (date \"2026-03-04\") (shipping/estimate-delivery (assoc-in cfg [:shipping :handling-days] 1) :domestic monday))
+                (= (date \"2026-03-03\") (shipping/estimate-delivery cfg :domestic monday))
+                (= (date \"2026-03-11\") (shipping/estimate-delivery cfg :world monday))
+                (= :shipping/unknown-zone
+                   (try (shipping/estimate-delivery slow :moon monday)
+                        (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))"
+ :tests ["shop.shipping-test" "shop.orders-test" "shop.http-test"]
+ :solution [{:old "  the carrier at the instant `shipped-at`, bound for `zone`. Transit time is\n  counted in business days from the shipping date in the shop's time zone.\""
+             :new "  the carrier at the instant `shipped-at`, bound for `zone`. Transit time,\n  plus the configured :handling-days if any, is counted in business days from\n  the shipping date in the shop's time zone.\""}
+            {:old "        shipped-on (.toLocalDate (.atZone shipped-at (ZoneId/of (:time-zone config))))]\n    (add-business-days shipped-on transit-days)))"
+             :new "        handling-days (get-in config [:shipping :handling-days] 0)\n        shipped-on (.toLocalDate (.atZone shipped-at (ZoneId/of (:time-zone config))))]\n    (add-business-days shipped-on (+ transit-days handling-days))))"}]}

@@ -1,0 +1,172 @@
+diff --git a/src/kv/cache.clj b/src/kv/cache.clj
+index d759479..55484fa 100644
+--- a/src/kv/cache.clj
++++ b/src/kv/cache.clj
+@@ -4,34 +4,65 @@
+ (defn new-cache
+   "Creates an empty cache."
+   []
+-  (atom {}))
++  (atom {:values {} :in-flight {}}))
+ 
+ (defn fetch!
+-  "Returns the cached value for `k`. On a miss, calls `(loader k)`, caches the result
+-   (nil included) and returns it."
++  "Returns the cached value for `k`. On a miss, calls `(loader k)` at most once
++   per key, even under concurrent access: the first caller installs an in-flight
++   loader and computes the value, while callers arriving during the load wait for
++   and share that result. Loads for different keys never block each other.
++   If the loader throws, the exception propagates to all waiting callers and
++   nothing is cached for `k`, so a later `fetch!` retries."
+   [cache k loader]
+-  (if-let [entry (find @cache k)]
++  (if-let [entry (find (:values @cache) k)]
+     (val entry)
+-    (let [v (loader k)]
+-      (swap! cache assoc k v)
+-      v)))
++    (let [d (delay (loader k))]
++      (loop []
++        (let [cur @cache]
++          (if-let [entry (find (:values cur) k)]
++            ;; value landed while we were racing for the load slot
++            (val entry)
++            (let [pending (get (:in-flight cur) k)]
++              (if pending
++                ;; someone else is loading k; wait for their result (or failure).
++                ;; `deref` on a delay is thread-safe, runs the loader at most once
++                ;; and propagates its exception to every waiter.
++                @pending
++                (if (compare-and-set! cache cur
++                        (update cur :in-flight assoc k d))
++                  ;; we won the slot: we own the load
++                  (try
++                    (let [v @d]
++                      ;; publish the value and release the slot atomically
++                      (swap! cache (fn [m]
++                                     (-> m
++                                         (update :values assoc k v)
++                                         (update :in-flight dissoc k))))
++                      v)
++                    (catch Throwable t
++                      ;; release the slot without caching anything so the next
++                      ;; fetch! retries
++                      (swap! cache update :in-flight dissoc k)
++                      (throw t)))
++                ;; lost a race against another installer: re-check
++                (recur))))))))))
+ 
+ (defn invalidate!
+   "Removes `k` from the cache. Returns nil."
+   [cache k]
+-  (swap! cache dissoc k)
++  (swap! cache update :values dissoc k)
+   nil)
+ 
+ (defn cached-keys
+   "Returns the set of keys that have a cached value."
+   [cache]
+-  (set (keys @cache)))
++  (set (keys (:values @cache))))
+ 
+ (defn cached-value
+   "Returns the cached value for `k` without calling any loader, or `not-found`
+    (default nil) when `k` is not cached."
+   ([cache k] (cached-value cache k nil))
+   ([cache k not-found]
+-   (if-let [entry (find @cache k)]
++   (if-let [entry (find (:values @cache) k)]
+      (val entry)
+-     not-found)))
++     not-found)))
+\ No newline at end of file
+diff --git a/test/kv/cache_test.clj b/test/kv/cache_test.clj
+index 64e983e..0a5f8d4 100644
+--- a/test/kv/cache_test.clj
++++ b/test/kv/cache_test.clj
+@@ -19,6 +19,85 @@
+     (is (nil? (cache/fetch! c :a loader)))
+     (is (= 1 @calls))))
+ 
++(deftest concurrent-fetch-runs-loader-once-per-key
++  (let [c (cache/new-cache)
++        n 50
++        calls (atom 0)
++        gate (java.util.concurrent.CountDownLatch. 1)
++        loader (fn [k]
++                 (swap! calls inc)
++                 ;; hold the loader open so all threads pile up behind the load
++                 (.await gate)
++                 (Thread/sleep 50)
++                 (str "v-" (name k)))
++        ts (repeatedly n #(Thread. (fn [] (cache/fetch! c :k loader))))]
++    (doseq [t ts] (.start t))
++    ;; give every thread a chance to reach the in-flight wait
++    (Thread/sleep 200)
++    (.countDown gate)
++    (doseq [t ts] (.join t))
++    (is (= 1 @calls) "loader must run exactly once despite many concurrent callers")
++    (is (= "v-k" (cache/cached-value c :k)))))
++
++(deftest concurrent-fetch-different-keys-do-not-block
++  (let [c (cache/new-cache)
++        n 20
++        gate (java.util.concurrent.CountDownLatch. n)
++        started (java.util.concurrent.CountDownLatch. n)
++        loader (fn [k]
++                 (.countDown started)
++                 ;; each key's loader waits only for the other keys to start
++                 (.await gate 5  java.util.concurrent.TimeUnit/SECONDS)
++                 k)
++        keys (mapv keyword (map str (range n)))
++        results (atom (sorted-map))
++        ts (doall (map-indexed
++                   (fn [i k]
++                     (Thread. #(swap! results assoc k (cache/fetch! c k loader))))
++                   keys))]
++    (doseq [t ts] (.start t))
++    ;; all n keys should be loading concurrently even though each is slow
++    (is (.await started 5 java.util.concurrent.TimeUnit/SECONDS)
++        "loads for different keys must proceed in parallel")
++    (.countDown gate)
++    (doseq [t ts] (.join t))
++    (is (= (zipmap keys keys) @results))))
++
++(deftest loader-failure-propagates-and-nothing-is-cached
++  (let [c (cache/new-cache)
++        calls (atom 0)
++        loader (fn [_]
++                 (swap! calls inc)
++                 (throw (ex-info "boom" {})))]
++    (is (thrown? Exception (cache/fetch! c :a loader)))
++    (is (empty? (cache/cached-keys c)) "failed loads leave nothing cached")
++    (is (= :miss (cache/cached-value c :a :miss)))
++    ;; a later fetch! retries the loader
++    (let [ok (fn [_] 42)]
++      (is (= 42 (cache/fetch! c :a ok))))
++    (is (= 1 @calls))))
++
++(deftest concurrent-callers-all-see-loader-failure
++  (let [c (cache/new-cache)
++        n 30
++        calls (atom 0)
++        gate (java.util.concurrent.CountDownLatch. 1)
++        loader (fn [_]
++                 (swap! calls inc)
++                 (.await gate)
++                 (throw (ex-info "boom" {})))
++        errors (atom 0)
++        ts (repeatedly n #(Thread. (fn []
++                                     (try (cache/fetch! c :a loader)
++                                          (catch Exception _ (swap! errors inc))))))]
++    (doseq [t ts] (.start t))
++    (Thread/sleep 200)
++    (.countDown gate)
++    (doseq [t ts] (.join t))
++    (is (= n @errors) "every concurrent caller receives the exception")
++    (is (= 1 @calls) "loader ran once even though it failed")
++    (is (empty? (cache/cached-keys c)))))
++
+ (deftest invalidate-and-inspect
+   (let [c (cache/new-cache)]
+     (cache/fetch! c :a (constantly 1))

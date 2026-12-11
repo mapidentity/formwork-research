@@ -1,0 +1,60 @@
+diff --git a/src/streams/core.clj b/src/streams/core.clj
+index d3b1692..ff15669 100644
+--- a/src/streams/core.clj
++++ b/src/streams/core.clj
+@@ -11,7 +11,12 @@
+ 
+      (take-until neg? [3 1 -2 5]) ;=> (3 1 -2)"
+   [pred coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++    (when (seq coll)
++      (let [x (first coll)]
++        (if (pred x)
++          [x]
++          (cons x (take-until pred (rest coll))))))))
+ 
+ (defn dedupe-by
+   "Returns a lazy sequence of the items of `coll` without consecutive duplicates.
+@@ -20,7 +25,7 @@
+      (dedupe-by :id [{:id 1 :v :a} {:id 1 :v :b} {:id 2 :v :c} {:id 1 :v :d}])
+      ;=> ({:id 1 :v :a} {:id 2 :v :c} {:id 1 :v :d})"
+   [f coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (map first (partition-by f coll)))
+ 
+ (defn moving-average
+   "Returns a lazy sequence of the averages of every window of `n` consecutive numbers
+@@ -28,7 +33,14 @@
+ 
+      (moving-average 3 [1 2 3 4 5]) ;=> (2 3 4)"
+   [n coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (when (pos? n)
++    (let [step (fn step [coll]
++                 (lazy-seq
++                   (let [window (doall (take n coll))]
++                     (when (= n (count window))
++                       (cons (/ (reduce + window) n)
++                             (step (rest coll)))))))]
++      (step coll))))
+ 
+ (defn batch-by-weight
+   "Greedily groups consecutive items of `coll` into vectors whose total weight, the sum
+@@ -37,4 +49,15 @@
+ 
+      (batch-by-weight 10 identity [4 4 4 11 1 2]) ;=> ([4 4] [4] [11] [1 2])"
+   [max-weight weight-fn coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++    (when-let [s (seq coll)]
++      (let [x (first s)
++            w0 (weight-fn x)
++            [batch s'] (loop [batch [x] w w0 s (rest s)]
++                         (if-let [s2 (seq s)]
++                           (let [y (first s2) wy (weight-fn y)]
++                             (if (<= (+ w wy) max-weight)
++                               (recur (conj batch y) (+ w wy) (rest s2))
++                               [batch s2]))
++                           [batch s]))]
++        (cons batch (batch-by-weight max-weight weight-fn s'))))))

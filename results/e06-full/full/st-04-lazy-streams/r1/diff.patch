@@ -1,0 +1,89 @@
+diff --git a/src/streams/core.clj b/src/streams/core.clj
+index d3b1692..b718dd5 100644
+--- a/src/streams/core.clj
++++ b/src/streams/core.clj
+@@ -11,7 +11,11 @@
+ 
+      (take-until neg? [3 1 -2 5]) ;=> (3 1 -2)"
+   [pred coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++    (when (seq coll)
++      (let [x (first coll)]
++        (cons x (when-not (pred x)
++                  (take-until pred (next coll))))))))
+ 
+ (defn dedupe-by
+   "Returns a lazy sequence of the items of `coll` without consecutive duplicates.
+@@ -20,7 +24,15 @@
+      (dedupe-by :id [{:id 1 :v :a} {:id 1 :v :b} {:id 2 :v :c} {:id 1 :v :d}])
+      ;=> ({:id 1 :v :a} {:id 2 :v :c} {:id 1 :v :d})"
+   [f coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++    (when-let [[x & more] (seq coll)]
++      (cons x
++            (lazy-seq
++              (loop [coll more prev x]
++                (when-let [[y & more'] (seq coll)]
++                  (if (= (f prev) (f y))
++                    (recur more' y)
++                    (cons y (dedupe-by f more'))))))))))
+ 
+ (defn moving-average
+   "Returns a lazy sequence of the averages of every window of `n` consecutive numbers
+@@ -28,7 +40,30 @@
+ 
+      (moving-average 3 [1 2 3 4 5]) ;=> (2 3 4)"
+   [n coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (letfn [(emit [coll sum window]
++            (lazy-seq
++              (loop [coll (seq coll) sum sum window window]
++                (when (seq coll)
++                  (let [[x & more] coll
++                        window (conj window x)
++                        sum (+ sum x)
++                        out (first window)]
++                    (cons (/ sum n)
++                          ;; slide: drop the oldest item from the window
++                          (emit more (- sum out) (vec (rest window)))))))))
++          (warmup [coll sum window]
++            (lazy-seq
++              (loop [coll (seq coll) sum sum window window]
++                (when (seq coll)
++                  (let [[x & more] coll
++                        window (conj window x)
++                        sum (+ sum x)]
++                    (if (< (count window) n)
++                      (recur more sum window)
++                      ;; first complete window: emit it, then slide past its oldest item
++                      (cons (/ sum n)
++                            (emit more (- sum (first window)) (vec (rest window))))))))))]
++    (warmup coll 0 [])))
+ 
+ (defn batch-by-weight
+   "Greedily groups consecutive items of `coll` into vectors whose total weight, the sum
+@@ -37,4 +72,20 @@
+ 
+      (batch-by-weight 10 identity [4 4 4 11 1 2]) ;=> ([4 4] [4] [11] [1 2])"
+   [max-weight weight-fn coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (letfn [(step [coll batch used]
++            (lazy-seq
++              (loop [coll (seq coll) batch batch used used]
++                (if (seq coll)
++                  (let [x (first coll)
++                        w (weight-fn x)]
++                    (if (<= (+ used w) max-weight)
++                      (recur (next coll) (conj batch x) (+ used w))
++                      (if (seq batch)
++                        ;; current batch is full: emit it, x starts the next batch
++                        (cons batch (step (next coll) [x] w))
++                        ;; x alone is heavier than max-weight: start a batch with it
++                        (recur (next coll) [x] w))))
++                  ;; input exhausted: flush any pending batch
++                  (when (seq batch)
++                    (list batch))))))]
++    (step coll [] 0)))
+\ No newline at end of file

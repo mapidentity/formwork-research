@@ -1,0 +1,26 @@
+{:id "ed-22-app-errors-outside-timing"
+ :kind :threading
+ :file "src/shop/http.clj"
+ :instruction "A failure in the timing middleware (for instance a broken clock) currently escapes `app` as an exception. Reorder the pipeline in `app` so that `wrap-timing` is applied before `wrap-errors`; `wrap-errors` then wraps it and turns such failures into the usual 500 response. The other steps keep their places."
+ :check "(require '[shop.http :as http] '[shop.test-support :as support])
+         (let [request {:request-method :get :uri \"/products/TEA-100\"}
+               broken-clock (fn [] (throw (IllegalStateException. \"no clock\")))
+               broken (http/app (support/test-system {:clock broken-clock}))
+               app (http/app (support/test-system))
+               failed (broken request)
+               served (app request)
+               status-and-type (fn [response] [(:status response) (:type (http/read-json (:body response)))])]
+           (and (= 500 (:status failed))
+                (= {:error \"Internal server error\"} (http/read-json (:body failed)))
+                (= \"application/json\" (get-in failed [:headers \"content-type\"]))
+                (= 200 (:status served))
+                (= \"TEA-100\" (:sku (http/read-json (:body served))))
+                (= {\"content-type\" \"application/json\" \"x-elapsed-ms\" \"0\"} (:headers served))
+                (= [400 \"http/malformed-json\"]
+                   (status-and-type (app {:request-method :post :uri \"/orders\" :body \"{not json\"})))
+                (= [404 \"http/not-found\"] (status-and-type (app {:request-method :get :uri \"/nope\"})))
+                (= [422 \"schema/invalid\"]
+                   (status-and-type (app {:request-method :post :uri \"/cart/quote\" :body \"{\\\"items\\\":[{\\\"sku\\\":\\\"TEA-100\\\",\\\"qty\\\":0}]}\"})))))"
+ :tests ["shop.http-test"]
+ :solution [{:old "      wrap-errors\n      (wrap-timing #(inst-ms (clock)))"
+             :new "      (wrap-timing #(inst-ms (clock)))\n      wrap-errors"}]}

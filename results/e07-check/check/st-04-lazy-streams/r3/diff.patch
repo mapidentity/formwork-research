@@ -1,0 +1,85 @@
+diff --git a/src/streams/core.clj b/src/streams/core.clj
+index d3b1692..255d8cf 100644
+--- a/src/streams/core.clj
++++ b/src/streams/core.clj
+@@ -11,7 +11,14 @@
+ 
+      (take-until neg? [3 1 -2 5]) ;=> (3 1 -2)"
+   [pred coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++    (when-let [s (seq coll)]
++      (let [x (first s)]
++        (if (pred x)
++          [x]
++          (cons x (take-until pred (rest s))))))))
++
++(declare dedupe-rest)
+ 
+ (defn dedupe-by
+   "Returns a lazy sequence of the items of `coll` without consecutive duplicates.
+@@ -20,7 +27,33 @@
+      (dedupe-by :id [{:id 1 :v :a} {:id 1 :v :b} {:id 2 :v :c} {:id 1 :v :d}])
+      ;=> ({:id 1 :v :a} {:id 2 :v :c} {:id 1 :v :d})"
+   [f coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++    (when-let [s (seq coll)]
++      (let [x (first s)]
++        (cons x (dedupe-rest f (f x) (rest s)))))))
++
++(defn- dedupe-rest [f k coll]
++  ;; Emits the items of `coll` whose keys differ from k, then defers to dedupe-by
++  ;; once a new run key is seen.
++  (lazy-seq
++    (when-let [s (seq coll)]
++      (let [x (first s)
++            kx (f x)]
++        (if (= kx k)
++          (dedupe-rest f k (rest s))
++          (cons x (dedupe-by f (rest s))))))))
++
++(defn- avg-step [n s sum win]
++  ;; `win` holds the items of the current window that have not yet been emitted.
++  (lazy-seq
++    (when-let [x (first s)]
++      (let [win' (conj win x)
++            sum' (+ sum x)]
++        (if (< (count win') n)
++          (avg-step n (rest s) sum' win')
++          (let [out (first win')]
++            (cons (/ sum' n)
++                  (avg-step n (rest s) (- sum' out) (subvec win' 1)))))))))
+ 
+ (defn moving-average
+   "Returns a lazy sequence of the averages of every window of `n` consecutive numbers
+@@ -28,7 +61,19 @@
+ 
+      (moving-average 3 [1 2 3 4 5]) ;=> (2 3 4)"
+   [n coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  {:pre [(pos? n)]}
++  (avg-step n (seq coll) 0 []))
++
++(defn- first-batch [max-weight weight-fn s]
++  ;; Returns [batch remaining-seq]; greedily fills one batch, forcing only as much
++  ;; input as that batch consumes.
++  (loop [s (seq s) batch [] total 0]
++    (if-let [x (first s)]
++      (let [w (weight-fn x)]
++        (if (and (seq batch) (> (+ total w) max-weight))
++          [batch s]
++          (recur (rest s) (conj batch x) (+ total w))))
++      [batch nil])))
+ 
+ (defn batch-by-weight
+   "Greedily groups consecutive items of `coll` into vectors whose total weight, the sum
+@@ -37,4 +82,7 @@
+ 
+      (batch-by-weight 10 identity [4 4 4 11 1 2]) ;=> ([4 4] [4] [11] [1 2])"
+   [max-weight weight-fn coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++    (when-let [s (seq coll)]
++      (let [[batch s'] (first-batch max-weight weight-fn s)]
++        (cons batch (batch-by-weight max-weight weight-fn (seq s')))))))

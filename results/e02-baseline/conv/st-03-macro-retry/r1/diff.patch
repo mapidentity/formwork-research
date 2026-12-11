@@ -1,0 +1,134 @@
+diff --git a/src/retry/core.clj b/src/retry/core.clj
+index 3a1f117..358e3e0 100644
+--- a/src/retry/core.clj
++++ b/src/retry/core.clj
+@@ -1,24 +1,42 @@
+ (ns retry.core
+   "Retrying flaky operations.")
+ 
++(defn sleep
++  "Waits for `ms` milliseconds.
++
++   Exists as a separate function so tests can redefine it."
++  [ms]
++  (Thread/sleep ms))
++
+ (defmacro with-retry
+   "Evaluates `body` and returns its value, evaluating it again when it throws.
+ 
+-   `opts` is a map:
++   `opts` is a map, evaluated exactly once:
+      :max-attempts  total number of attempts, default 3
+      :retry-on      exception class to retry on, default Exception;
+                     other exceptions are rethrown immediately
++     :on-retry      function of [attempt exception] called before each retry,
++                    where `attempt` is the 1-based number of the attempt that
++                    just failed; not called when giving up
++     :delay-ms      milliseconds to wait before each retry, default 0
+ 
+    When the last attempt fails its exception is rethrown."
+   [opts & body]
+-  `(loop [~'attempt 1]
+-     (let [~'result (try
+-                      {:value (do ~@body)}
+-                      (catch Exception ~'e
+-                        (if (and (< ~'attempt (:max-attempts ~opts 3))
+-                                 (instance? (:retry-on ~opts Exception) ~'e))
+-                          ::retry
+-                          (throw ~'e))))]
+-       (if (= ::retry ~'result)
+-         (recur (inc ~'attempt))
+-         (:value ~'result)))))
++  `(let [opts#          ~opts
++         max-attempts#  (:max-attempts opts# 3)
++         retry-on#      (:retry-on opts# Exception)
++         on-retry#      (:on-retry opts#)
++         delay-ms#      (:delay-ms opts# 0)]
++     (loop [attempt# 1]
++       (let [[ok# value-or-e#] (try [:ok (do ~@body)]
++                                    (catch Exception e# [:fail e#]))]
++         (if (= ok# :ok)
++           value-or-e#
++           (if (and (< attempt# max-attempts#)
++                    (instance? retry-on# value-or-e#))
++             (do
++               (when on-retry#
++                 (on-retry# attempt# value-or-e#))
++               (retry.core/sleep delay-ms#)
++               (recur (inc attempt#)))
++             (throw value-or-e#)))))))
+diff --git a/test/retry/core_test.clj b/test/retry/core_test.clj
+index 9db5904..ecd77be 100644
+--- a/test/retry/core_test.clj
++++ b/test/retry/core_test.clj
+@@ -1,6 +1,7 @@
+ (ns retry.core-test
+   (:require [clojure.test :refer [deftest is]]
+-            [retry.core :refer [with-retry]]))
++            [retry.core :refer [with-retry]])
++  (:import [java.io IOException]))
+ 
+ (deftest returns-the-value-of-the-body
+   (is (= 42 (with-retry {} 42)))
+@@ -21,3 +22,61 @@
+                             (swap! calls inc)
+                             (throw (ex-info "always" {})))))
+     (is (= 4 @calls))))
++
++(deftest evaluates-opts-once
++  (let [calls (atom 0)]
++    (is (= :ok (with-retry {:max-attempts (do (swap! calls inc) 2)}
++                 (when (zero? @calls)
++                   (throw (ex-info "flaky" {})))
++                 :ok)))
++    (is (= 1 @calls))))
++
++(deftest does-not-capture-locals
++  (let [attempt 5
++        result :local
++        opts {}]
++    (is (= :local (with-retry opts result)))
++    (is (= 5 attempt))))
++
++(deftest on-retry-is-called-before-each-retry
++  (let [calls (atom [])
++        opts {:max-attempts 3
++              :on-retry (fn [attempt e] (swap! calls conj [attempt (ex-message e)]))}]
++    (is (= :ok (with-retry opts
++                 (when (< (count @calls) 2)
++                   (throw (ex-info "boom" {})))
++                 :ok)))
++    (is (= [[1 "boom"] [2 "boom"]] @calls))))
++
++(deftest on-retry-not-called-when-giving-up
++  (let [calls (atom [])
++        opts {:max-attempts 2
++              :on-retry (fn [attempt e] (swap! calls conj attempt))}]
++    (is (thrown? Exception (with-retry opts (throw (ex-info "boom" {})))))
++    (is (= [1] @calls))))
++
++(deftest delay-ms-passed-to-sleep
++  (let [slept (atom [])]
++    (with-redefs [retry.core/sleep (fn [ms] (swap! slept conj ms))]
++      (with-retry {:max-attempts 4 :delay-ms 25}
++        (when (< (count @slept) 3)
++          (throw (ex-info "flaky" {})))
++        :ok)
++      (is (= [25 25 25] @slept)))))
++
++(deftest sleep-defaults-to-zero-ms
++  (let [slept (atom [])]
++    (with-redefs [retry.core/sleep (fn [ms] (swap! slept conj ms))]
++      (with-retry {:max-attempts 2}
++        (when (< (count @slept) 1)
++          (throw (ex-info "flaky" {})))
++        :ok)
++      (is (= [0] @slept)))))
++
++(deftest retry-on-filters-exceptions
++  (let [calls (atom 0)]
++    (is (thrown-with-msg? Exception #"not io"
++          (with-retry {:retry-on java.io.IOException}
++            (swap! calls inc)
++            (throw (Exception. "not io")))))
++    (is (= 1 @calls))))

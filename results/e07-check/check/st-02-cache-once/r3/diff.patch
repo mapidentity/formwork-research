@@ -1,0 +1,165 @@
+diff --git a/src/kv/cache.clj b/src/kv/cache.clj
+index d759479..4453c0d 100644
+--- a/src/kv/cache.clj
++++ b/src/kv/cache.clj
+@@ -1,37 +1,69 @@
+ (ns kv.cache
+-  "A read-through cache: values are computed by a loader function on first access.")
++  "A read-through cache: values are computed by a loader function on first access.
++
++   Concurrent misses for the same key load at most once: the first caller
++   runs the loader, later callers wait for its result. The load happens
++   outside any atom swap, so different keys never block each other.")
+ 
+ (defn new-cache
+   "Creates an empty cache."
+   []
+-  (atom {}))
++  {:done (atom {})          ; k -> completed value (nil is a valid cached value)
++   :in-flight (atom {})})   ; k -> promise awaited by callers coalesced onto this load
+ 
+ (defn fetch!
+-  "Returns the cached value for `k`. On a miss, calls `(loader k)`, caches the result
+-   (nil included) and returns it."
++  "Returns the cached value for `k`. On a miss, calls `(loader k)` exactly
++   once even under concurrent access: the first caller runs the loader while
++   other callers for the same key wait for its result. If the loader throws,
++   the exception propagates to all waiters and nothing is cached for `k`,
++   so the next `fetch!` will try again."
+   [cache k loader]
+-  (if-let [entry (find @cache k)]
+-    (val entry)
+-    (let [v (loader k)]
+-      (swap! cache assoc k v)
+-      v)))
++  (let [{:keys [done in-flight]} cache
++        p (promise)
++        ;; Deterministically decide whether we own this load: `swap-vals!`
++        ;; applies its function exactly once in sequence, so only the first
++        ;; swap that observes `k` as absent gets `winner? == true`. The
++        ;; loader runs outside the swap, so other keys never block.
++        [prev] (swap-vals! in-flight
++                (fn [m]
++                  (if (find m k)
++                    m
++                    (assoc m k p))))
++        winner? (nil? (find prev k))]
++    (if winner?
++      (try
++        (let [v (loader k)]
++          (swap! done assoc k v)
++          (deliver p v)
++          v)
++        (catch Throwable t
++          (deliver p t)
++          (throw t))
++        (finally
++          (swap! in-flight dissoc k)))
++      ;; Another caller is already loading this key: wait for its result.
++      (let [result @p]
++        (if (instance? Throwable result)
++          (throw result)
++          result)))))
+ 
+ (defn invalidate!
+   "Removes `k` from the cache. Returns nil."
+   [cache k]
+-  (swap! cache dissoc k)
++  (swap! (:done cache) dissoc k)
+   nil)
+ 
+ (defn cached-keys
+   "Returns the set of keys that have a cached value."
+   [cache]
+-  (set (keys @cache)))
++  (set (keys @(:done cache))))
+ 
+ (defn cached-value
+   "Returns the cached value for `k` without calling any loader, or `not-found`
+    (default nil) when `k` is not cached."
+   ([cache k] (cached-value cache k nil))
+   ([cache k not-found]
+-   (if-let [entry (find @cache k)]
+-     (val entry)
+-     not-found)))
++   (let [done (:done cache)]
++     (if-let [entry (find @done k)]
++       (val entry)
++       not-found))))
+\ No newline at end of file
+diff --git a/test/kv/cache_test.clj b/test/kv/cache_test.clj
+index 64e983e..5cf4f8e 100644
+--- a/test/kv/cache_test.clj
++++ b/test/kv/cache_test.clj
+@@ -19,6 +19,71 @@
+     (is (nil? (cache/fetch! c :a loader)))
+     (is (= 1 @calls))))
+ 
++(deftest concurrent-misses-load-once
++  (let [c (cache/new-cache)
++        calls (atom 0)
++        n 64
++        release (promise)
++        loader (fn [k]
++                 (swap! calls inc)
++                 @release ; hold the load open so all threads pile onto it
++                 (str "value-" (name k)))
++        results (ref [])
++        threads (doall
++                 (map (fn [_]
++                        (future
++                          (dosync
++                            (alter results conj (cache/fetch! c :a loader)))))
++                      (range n)))]
++    ;; let the in-flight load finish
++    (deliver release :go)
++    (doseq [t threads] @t)
++    (is (= 1 @calls) "loader runs at most once per key")
++    (is (= (repeat n "value-a") @results))))
++
++(deftest different-keys-dont-block
++  (let [c (cache/new-cache)
++        gate-a (promise)
++        loader (fn [k]
++                 (when (= :a k) @gate-a) ; :a load is slow
++                 (name k))
++        done-b (promise)]
++    (let [ta (future (cache/fetch! c :a loader))]
++      ;; :b must complete without waiting on the in-flight load of :a
++      (let [_tb (future (vreset! done-b (cache/fetch! c :b loader)))]
++        @done-b
++        (deliver gate-a :go)
++        @ta
++        (is (= "b" @done-b))
++        (is (= #{"a" "b"} (cache/cached-keys c)))))))
++
++(deftest loader-failure-propagates-and-caches-nothing
++  (let [c (cache/new-cache)
++        boom (Exception. "boom")
++        loader (fn [_] (throw boom))
++        n 16
++        results (atom [])
++        threads (doall
++                 (map (fn [_]
++                        (future
++                          (try
++                            (swap! results conj ::value (cache/fetch! c :x loader))
++                            (catch Exception e
++                              (swap! results conj ::error e)))))
++                      (range n)))
++        _ (doseq [t threads] @t)
++        outcomes (set (map first @results))]
++    ;; every waiter sees the exception, none see a value
++    (is (= #{::error} outcomes))
++    (is (= #{boom} (set (keep (fn [[k v]] (when (= ::error k) v)) @results))))
++    ;; nothing cached for :x, and a retry tries the loader again
++    (is (= #{} (cache/cached-keys c)))
++    (is (= ::none (cache/cached-value c :x ::none)))
++    (let [calls (atom 0)
++          retry-loader (fn [k] (swap! calls inc) (str "v-" (name k)))]
++      (is (= "v-x" (cache/fetch! c :x retry-loader)))
++      (is (= 1 @calls)))))
++
+ (deftest invalidate-and-inspect
+   (let [c (cache/new-cache)]
+     (cache/fetch! c :a (constantly 1))

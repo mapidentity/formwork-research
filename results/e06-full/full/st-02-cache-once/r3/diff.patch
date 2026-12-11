@@ -1,0 +1,95 @@
+diff --git a/src/kv/cache.clj b/src/kv/cache.clj
+index d759479..b0d7002 100644
+--- a/src/kv/cache.clj
++++ b/src/kv/cache.clj
+@@ -1,37 +1,78 @@
+ (ns kv.cache
+-  "A read-through cache: values are computed by a loader function on first access.")
++  "A read-through cache: values are computed by a loader function on first access.
++
++   Concurrent fetches for the same key run the loader at most once; callers that
++   arrive while a load is in flight wait for the in-flight result. Loads for
++   different keys proceed independently.")
+ 
+ (defn new-cache
+   "Creates an empty cache."
+   []
+-  (atom {}))
++  {:store (atom {})
++   :pending (atom {})})
++
++(defn- fetch-value
++  [cache k loader]
++  (let [{:keys [store pending]} cache]
++    (loop []
++      (let [old @pending
++            in-flight (find old k)]
++        (if in-flight
++          ;; Someone else is already loading this key: wait for their result.
++          (let [v (deref (val in-flight))]
++            (if (instance? Throwable v)
++              (throw v)
++              v))
++          (let [p (promise)]
++            ;; Try to claim the pending slot for k. CAS can fail because of
++            ;; unrelated changes to other keys, so retry.
++            (if (compare-and-set! pending old (assoc old k p))
++              ;; We won the race: load once, publish the result to waiters,
++              ;; then clear the pending slot so a later fetch retries if the
++              ;; load failed.
++              (try
++                (let [v (loader k)]
++                  (swap! store assoc k v)
++                  (deliver p v)
++                  v)
++                (catch Throwable t
++                  ;; Propagate the failure to everyone waiting and leave
++                  ;; nothing cached so a later fetch! tries again.
++                  (deliver p t)
++                  (throw t))
++                (finally
++                  (swap! pending dissoc k)))
++              (recur))))))))
+ 
+ (defn fetch!
+   "Returns the cached value for `k`. On a miss, calls `(loader k)`, caches the result
+-   (nil included) and returns it."
++   (nil included) and returns it.
++
++   Runs the loader at most once per key even when many threads call `fetch!`
++   concurrently: waiters block until the in-flight load completes. Loads for
++   different keys do not block each other. If the loader throws, the exception
++   reaches the caller (and any waiters) and nothing is cached for the key."
+   [cache k loader]
+-  (if-let [entry (find @cache k)]
++  (if-let [entry (find @(:store cache) k)]
+     (val entry)
+-    (let [v (loader k)]
+-      (swap! cache assoc k v)
+-      v)))
++    (fetch-value cache k loader)))
+ 
+ (defn invalidate!
+   "Removes `k` from the cache. Returns nil."
+   [cache k]
+-  (swap! cache dissoc k)
++  (swap! (:store cache) dissoc k)
+   nil)
+ 
+ (defn cached-keys
+   "Returns the set of keys that have a cached value."
+   [cache]
+-  (set (keys @cache)))
++  (set (keys @(:store cache))))
+ 
+ (defn cached-value
+   "Returns the cached value for `k` without calling any loader, or `not-found`
+    (default nil) when `k` is not cached."
+   ([cache k] (cached-value cache k nil))
+   ([cache k not-found]
+-   (if-let [entry (find @cache k)]
++   (if-let [entry (find @(:store cache) k)]
+      (val entry)
+-     not-found)))
++     not-found)))
+\ No newline at end of file

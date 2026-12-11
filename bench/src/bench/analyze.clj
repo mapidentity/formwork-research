@@ -1,0 +1,138 @@
+(ns bench.analyze
+  "Trajectory analysis: where do an agent's turns and tokens go?
+
+   Every tool result is tagged with what it revealed (reader error, compile error, runtime
+   exception, test failure, clean run, failed edit, shell error). Turns are then attributed to
+   a phase: `build` (exploring / implementing, nothing known to be broken) or `fix-<class>`
+   (the last verification showed a problem of that class and it has not been cleared yet).
+
+   Usage:
+     bb -m bench.analyze phases --exp NAME [--config C]     ; aggregate per config
+     bb -m bench.analyze runs   --exp NAME [--config C]     ; one line per run
+     bb -m bench.analyze tags   --exp NAME [--config C]     ; frequency of result tags"
+  (:require [bench.report :as report]
+            [clojure.string :as str]))
+
+(def patterns
+  "Ordered: the first matching class wins when a result is reduced to a single status."
+  [[:reader-error #"(?i)EOF while reading|Unmatched delimiter|Syntax error reading source|Invalid token|Unsupported character|Invalid number:|Map literal must contain an even number|Unsupported escape character|does not read as Clojure"]
+   [:compile-error #"Syntax error (?:\([^)]*\) )?(?:compiling|macroexpanding)|Unable to resolve symbol|No such var:|No such namespace:|Could not locate \S+ on classpath|did not conform to spec|Can only recur from tail|requires an even number of forms|CompilerException"]
+   [:exec-error #"Execution error|ERROR in \(|Exception in thread|Uncaught exception"]
+   [:test-fail #"FAIL in \(|[1-9]\d* failures, \d+ errors|\d+ failures, [1-9]\d* errors"]
+   [:tests-pass #"0 failures, 0 errors"]])
+
+(def shell-error #"(?m)^(?:bash|sh): .*(?:command not found|No such file or directory|syntax error|unexpected EOF)|unexpected EOF while looking for matching")
+(def jvm-command #"(?:^|[\s;&|(])(?:clojure|clj|bb|java|lein)\s")
+(def bash-edit #"(?:cat|tee)\s*>>?\s*\S+|<<-?\s*['\"]?\w+['\"]?|sed\s+-i|perl\s+-p?i|>>?\s*\S+\.(?:cljc?|cljs|edn)\b|python3?\s+-c|\bmv\s|\bcp\s|git (?:checkout|restore|stash|mv)")
+
+(defn result-tags [{:keys [name args result meta]}]
+  (let [text (str result)
+        cmd (str (:command args))]
+    (cond-> (into #{} (keep (fn [[tag re]] (when (re-find re text) tag))) patterns)
+      (:edit-failed meta) (conj (keyword (str "edit-" (clojure.core/name (:edit-failed meta)))))
+      (and (= "bash" name) (re-find shell-error text)) (conj :shell-error)
+      (and (= "bash" name) (re-find jvm-command cmd)) (conj :jvm)
+      (and (= "bash" name) (re-find bash-edit cmd)) (conj :bash-edit)
+      (#{:repaired} (keyword (str (:check-status meta)))) (conj :auto-repaired)
+      (seq (:check-findings meta)) (conj :diagnostics))))
+
+(defn status
+  "The single verification status a tool result establishes, or nil when it says nothing
+   about whether the code works."
+  [tags]
+  (cond (:reader-error tags) :reader-error
+        (:compile-error tags) :compile-error
+        (:exec-error tags) :exec-error
+        (:test-fail tags) :test-fail
+        (:tests-pass tags) :ok
+        ;; a JVM command that ran without any error signature counts as a clean verification
+        (and (:jvm tags) (not (:shell-error tags))) :ok))
+
+(defn analyse-run
+  "Returns {:phases {phase {:turns n :out-tokens n :ms n}}
+            :tags {tag n}
+            :episodes [{:class fix-phase :from turn :turns n :out-tokens n}]}.
+   A turn's cost is attributed to the state the agent was in when it produced that turn."
+  [events]
+  (let [by-turn (group-by :turn events)
+        steps (loop [ts (sort (keys by-turn)), state :build, acc []]
+                (if-let [t (first ts)]
+                  (let [evs (get by-turn t)
+                        resp (first (filter #(= "response" (:type %)) evs))
+                        tools (filter #(= "tool" (:type %)) evs)
+                        tool-tags (map result-tags tools)
+                        statuses (set (keep status tool-tags))
+                        ;; within one turn the worst status wins
+                        new-status (some statuses [:reader-error :compile-error :exec-error :test-fail :ok])
+                        next-state (case new-status
+                                     nil state
+                                     :ok :build
+                                     (keyword (str "fix-" (name new-status))))]
+                    (recur (rest ts) next-state
+                           (conj acc {:turn t :state state
+                                      :out-tokens (or (get-in resp [:usage :completion]) 0)
+                                      :ms (+ (or (:wall-ms resp) 0) (reduce + 0 (keep :ms tools)))
+                                      :tags (mapcat seq tool-tags)})))
+                  acc))]
+    {:phases (reduce (fn [m {:keys [state out-tokens ms]}]
+                       (-> m
+                           (update-in [state :turns] (fnil inc 0))
+                           (update-in [state :out-tokens] (fnil + 0) out-tokens)
+                           (update-in [state :ms] (fnil + 0) ms)))
+                     {} steps)
+     :tags (frequencies (mapcat :tags steps))
+     :episodes (->> (partition-by :state steps)
+                    (remove #(= :build (:state (first %))))
+                    (mapv (fn [ep] {:class (:state (first ep)) :from (:turn (first ep))
+                                    :turns (count ep) :out-tokens (reduce + (map :out-tokens ep))})))}))
+
+(defn load-analysed [exp config]
+  (for [r (report/load-runs exp)
+        :when (or (nil? config) (= config (:config r)))
+        :let [events (try (report/load-trace exp (:config r) (:task r) (:rep r)) (catch Exception _ nil))]
+        :when events]
+    (merge r (analyse-run events))))
+
+(def phase-order [:build :fix-reader-error :fix-compile-error :fix-exec-error :fix-test-fail])
+
+(defn phases-report [exp config]
+  (let [runs (load-analysed exp config)]
+    (doseq [[cfg rs] (sort-by key (group-by :config runs))
+            :let [n (count rs)
+                  total-turns (reduce + (map #(get-in % [:totals :turns] 0) rs))
+                  total-out (reduce + (map #(get-in % [:totals :completion-tokens] 0) rs))]]
+      (println (format "\n== %s  (%d runs, %d turns, %d output tokens)" cfg n total-turns total-out))
+      (println (format "%-20s %8s %7s %10s %7s %9s %12s" "phase" "turns" "share" "out-tok" "share" "runs≥1" "turns/run"))
+      (doseq [p phase-order
+              :let [turns (reduce + (map #(get-in % [:phases p :turns] 0) rs))
+                    out (reduce + (map #(get-in % [:phases p :out-tokens] 0) rs))
+                    with (count (filter #(pos? (get-in % [:phases p :turns] 0)) rs))]]
+        (println (format "%-20s %8d %6.1f%% %10d %6.1f%% %6d/%-3d %11.1f"
+                         (name p) turns (* 100.0 (/ turns (max 1 total-turns)))
+                         out (* 100.0 (/ out (max 1 total-out))) with n (/ (double turns) (max 1 n))))))))
+
+(defn runs-report [exp config]
+  (println (format "%-12s %-30s %3s %5s %5s | %s" "config" "task" "rep" "pass" "turns" "turns by phase (build / reader / compile / exec / test)   episodes"))
+  (doseq [r (sort-by (juxt :config :task :rep) (load-analysed exp config))]
+    (println (format "%-12s %-30s %3d %5s %5d | %s   %s"
+                     (:config r) (:task r) (:rep r) (boolean (:pass r)) (get-in r [:totals :turns] 0)
+                     (str/join " / " (map #(format "%2d" (get-in r [:phases % :turns] 0)) phase-order))
+                     (str/join " " (map (fn [e] (str (subs (name (:class e)) 4) "×" (:turns e))) (:episodes r)))))))
+
+(defn tags-report [exp config]
+  (doseq [[cfg rs] (sort-by key (group-by :config (load-analysed exp config)))
+          :let [n (count rs)]]
+    (println (format "\n== %s (%d runs)" cfg n))
+    (println (format "%-22s %8s %10s %10s" "tag" "events" "per run" "runs≥1"))
+    (doseq [[tag total] (sort-by (comp - val) (apply merge-with + (map :tags rs)))]
+      (println (format "%-22s %8d %10.2f %6d/%-3d" (name tag) total (/ (double total) n)
+                       (count (filter #(pos? (get-in % [:tags tag] 0)) rs)) n)))))
+
+(defn -main [cmd & args]
+  (let [opts (apply hash-map args)
+        exp (get opts "--exp")
+        config (get opts "--config")]
+    (case cmd
+      "phases" (phases-report exp config)
+      "runs" (runs-report exp config)
+      "tags" (tags-report exp config))))

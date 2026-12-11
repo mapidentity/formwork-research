@@ -1,0 +1,31 @@
+{:id "ed-37-present-order-always"
+ :kind :delete
+ :file "src/shop/http.clj"
+ :instruction "Clients want `:order/expected-delivery` to be present on every order they are shown, with nil until the order has shipped. In `present-order`, remove the `cond->` guard, and the `let` that only served it, so that the key is always assoc'ed with whatever `orders/expected-delivery` returns."
+ :check "(require '[shop.http :as http]
+                  '[shop.orders :as orders]
+                  '[shop.test-support :as support])
+         (let [present-order @#'shop.http/present-order
+               order-body {:items [{:sku \"TEA-100\" :qty 1}]
+                           :customer {:name \"Ada Lovelace\" :email \"ada@example.com\"}}
+               system (support/test-system)
+               order (orders/place-order system {:cart {:items {\"TEA-100\" 1}} :customer (:customer order-body)})
+               id (:order/id order)
+               presented (present-order system order)
+               _ (orders/apply-event! system id {:event/type :pay})
+               shipped (orders/apply-event! system id {:event/type :ship})
+               fetched (http/read-json (:body ((http/app system) {:request-method :get :uri (str \"/orders/\" id)})))
+               fresh (http/read-json (:body ((http/app (support/test-system))
+                                             {:request-method :post :uri \"/orders\" :body (http/write-json order-body)})))]
+           (and (contains? presented :order/expected-delivery)
+                (nil? (:order/expected-delivery presented))
+                (= order (dissoc presented :order/expected-delivery))
+                (= (java.time.LocalDate/parse \"2026-03-03\") (:order/expected-delivery (present-order system shipped)))
+                (= shipped (dissoc (present-order system shipped) :order/expected-delivery))
+                (= [\"shipped\" \"2026-03-03\"] [(:order/status fetched) (:order/expected-delivery fetched)])
+                (contains? fresh :order/expected-delivery)
+                (nil? (:order/expected-delivery fresh))
+                (= \"pending\" (:order/status fresh))))"
+ :tests ["shop.http-test"]
+ :solution [{:old "  \"The order as it is shown to clients: shipped orders also carry their\n  expected delivery date.\"\n  [{:keys [config]} order]\n  (let [expected (orders/expected-delivery config order)]\n    (cond-> order\n      expected (assoc :order/expected-delivery expected))))"
+             :new "  \"The order as it is shown to clients: with its expected delivery date, which\n  is nil until the order has been shipped.\"\n  [{:keys [config]} order]\n  (assoc order :order/expected-delivery (orders/expected-delivery config order)))"}]}

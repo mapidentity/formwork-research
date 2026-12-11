@@ -1,0 +1,189 @@
+diff --git a/src/kv/cache.clj b/src/kv/cache.clj
+index d759479..5e0dc57 100644
+--- a/src/kv/cache.clj
++++ b/src/kv/cache.clj
+@@ -1,37 +1,93 @@
+ (ns kv.cache
+-  "A read-through cache: values are computed by a loader function on first access.")
++  "A read-through cache: values are computed by a loader function on first access.
++   Concurrent misses for the same key run the loader at most once; other callers
++   wait for the in-flight result."
++  )
+ 
+ (defn new-cache
+-  "Creates an empty cache."
++  "Creates an empty cache. Internally tracks cached values and the promises
++   representing loads that are currently in flight."
+   []
+-  (atom {}))
++  (atom {:values {}
++         :in-flight {}}))
++
++(defn- unwrap!
++  "Unwraps a loader result map, rethrowing the original exception when the
++   load failed."
++  [result]
++  (if (= :ok (:status result))
++    (:value result)
++    (throw (:error result))))
+ 
+ (defn fetch!
+-  "Returns the cached value for `k`. On a miss, calls `(loader k)`, caches the result
+-   (nil included) and returns it."
++  "Returns the cached value for `k`. On a miss, calls `(loader k)` exactly once
++   even when many threads fetch the same key concurrently: the first thread to
++   claim the key performs the load while the others wait for its result.
++   Caches the result (nil included) and returns it.
++   If the loader throws, the exception is propagated to all waiting callers and
++   nothing is cached for `k`, so a later `fetch!` will try again."
+   [cache k loader]
+-  (if-let [entry (find @cache k)]
+-    (val entry)
+-    (let [v (loader k)]
+-      (swap! cache assoc k v)
+-      v)))
++  ;; Claim the key inside a single `swap!`: exactly one caller becomes the
++  ;; owner of the load; everyone else gets either the cached value or the
++  ;; owner's promise. The claim is reported via `claim` because the `swap!`
++  ;; function must return the new cache state.
++  (let [claim (volatile! ::none)
++        _ (swap! cache
++            (fn [{:keys [values in-flight] :as state}]
++              (if-let [e (find values k)]
++                (do (vreset! claim {:hit (val e)})
++                    state)
++                (if-let [e (find in-flight k)]
++                  (do (vreset! claim {:promise (val e)})
++                      state)
++                  (let [p (promise)]
++                    (vreset! claim {:promise p :owner? true})
++                    (assoc state :in-flight (assoc in-flight k p)))))))
++        res @claim]
++    (if-not (:owner? res)
++      ;; Value already cached, or another thread is loading this key: use it.
++      (if (contains? res :hit)
++        (:hit res)
++        (let [pv (:promise res)
++              wv (deref pv 3000 ::timeout)]
++          (when (= ::timeout wv)
++            (println "ORPHAN-WAIT promise-hash:" (System/identityHashCode pv)
++                     "committed-in-flight:" (some->> @cache :in-flight (map (fn [[k v]] [k (System/identityHashCode v)])))))
++          (unwrap! (if (= ::timeout wv) @pv wv))))
++      ;; We own this key's load.
++      (let [p (:promise res)
++            result (try {:status :ok :value (loader k)}
++                        (catch Exception e
++                          {:status :error :error e}))]
++        ;; Publish the value (on success only) and release the waiters, so that
++        ;; anyone re-checking the cache sees the value before the promise is
++        ;; resolved.
++        (swap! cache
++          (fn [{:keys [values in-flight]}]
++            {:values (if (= :ok (:status result))
++                       (assoc values k (:value result))
++                       values)
++             :in-flight (dissoc in-flight k)}))
++        (println "DELIVER hash:" (System/identityHashCode p))
++        (deliver p result)
++        (unwrap! result)))))
+ 
+ (defn invalidate!
+   "Removes `k` from the cache. Returns nil."
+   [cache k]
+-  (swap! cache dissoc k)
++  (swap! cache update :values dissoc k)
+   nil)
+ 
+ (defn cached-keys
+   "Returns the set of keys that have a cached value."
+   [cache]
+-  (set (keys @cache)))
++  (set (keys (:values @cache))))
+ 
+ (defn cached-value
+   "Returns the cached value for `k` without calling any loader, or `not-found`
+    (default nil) when `k` is not cached."
+   ([cache k] (cached-value cache k nil))
+   ([cache k not-found]
+-   (if-let [entry (find @cache k)]
+-     (val entry)
++   (if-let [v (find (:values @cache) k)]
++     (val v)
+      not-found)))
+diff --git a/test/kv/cache_test.clj b/test/kv/cache_test.clj
+index 64e983e..929b2de 100644
+--- a/test/kv/cache_test.clj
++++ b/test/kv/cache_test.clj
+@@ -29,3 +29,72 @@
+     (testing "invalidate! forgets the key"
+       (is (nil? (cache/invalidate! c :a)))
+       (is (= #{:b} (cache/cached-keys c))))))
++
++(deftest concurrent-fetch-runs-loader-once
++  (let [c (cache/new-cache)
++        n-threads 50
++        gate (promise)
++        calls (atom 0)
++        loader (fn [k]
++                 (swap! calls inc)
++                 ;; hold the load open so many threads pile up behind it
++                 @gate
++                 (str "value-" (name k)))
++        results (volatile! (vec (repeat n-threads ::pending)))
++        threads (mapv (fn [i]
++                        (Thread. ^Runnable (fn []
++                                      (vswap! results assoc i (cache/fetch! c :a loader)))))
++                      (range n-threads))]
++    (doseq [th threads] (.start th))
++    ;; give the losers time to register as waiters on the in-flight load
++    (Thread/sleep 200)
++    (is (= 1 @calls) "loader ran exactly once while in flight")
++    (deliver gate :go)
++    (doseq [th threads] (.join ^Thread th 5000))
++    (is (= 1 @calls) "loader still ran exactly once overall")
++    (is (every? #(= "value-a" %) @results))
++    (is (= "value-a" (cache/cached-value c :a)))))
++
++(deftest different-keys-do-not-block
++  (let [c (cache/new-cache)
++        gate (promise)
++        done (promise)
++        slow (fn [_] @gate :slow)
++        fast (fn [_] :fast)]
++    (let [t1 (doto (Thread. ^Runnable #(cache/fetch! c :slow slow)) (.start))
++          t2 (doto (Thread. ^Runnable #(deliver done (cache/fetch! c :fast fast))) (.start))]
++      ;; :fast must complete even though :slow is stuck in its loader
++      (is (= :fast @done))
++      (deliver gate :go)
++      (.join t1 5000)
++      (.join t2 5000))))
++
++(deftest loader-error-is-propagated-and-not-cached
++  (let [c (cache/new-cache)
++        boom (Exception. "boom")
++        n-threads 20
++        gate (promise)
++        calls (atom 0)
++        loader (fn [_]
++                 (swap! calls inc)
++                 (when (= 1 @calls) @gate) ; hold first load open briefly
++                 (throw boom))
++        errors (volatile! (vec (repeat n-threads ::pending)))]
++    (let [threads (mapv (fn [i]
++                          (Thread. ^Runnable (fn []
++                                               (vswap! errors assoc i
++                                                       (try (cache/fetch! c :a loader)
++                                                            :no-throw
++                                                            (catch Exception e (ex-message e)))))))
++                        (range n-threads))]
++      (doseq [th threads] (.start th))
++      (Thread/sleep 200)
++      (deliver gate :go)
++      (doseq [th threads] (.join ^Thread th 5000)))
++    ;; every caller (owner + waiters, and anyone arriving after the failure)
++    ;; saw the exception, and nothing stayed cached
++    (is (every? #(= "boom" %) @errors))
++    (is (= #{} (cache/cached-keys c)))
++    (is (= ::none (cache/cached-value c :a ::none)))
++    ;; a later fetch! tries again
++    (is (= 42 (cache/fetch! c :a (constantly 42))))))

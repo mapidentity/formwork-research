@@ -1,0 +1,30 @@
+{:id "ed-26-too-heavy-limit"
+ :kind :multi-site
+ :file "src/shop/shipping.clj"
+ :instruction "Both `:shipping/too-heavy` errors should say which limit was exceeded. Add the key `:max-weight-g` to the ex-data of the throw in `rate`, holding the `:max-weight-g` of the zone's last tier, and to the ex-data of the throw in `batches`, holding its `max-weight-g` argument. The other ex-data keys stay as they are."
+ :check "(require '[shop.shipping :as shipping] '[shop.config :as config])
+         (let [cfg (config/load-config)
+               small-eu (assoc-in cfg [:shipping :zones :eu :rates] [{:max-weight-g 1000 :price 100}
+                                                                     {:max-weight-g 5000 :price 200}])
+               line (fn [sku qty weight-g] {:sku sku :qty qty :product {:sku sku :weight-g weight-g}})
+               eur (fn [amount] {:amount amount :currency :EUR})
+               error-data (fn [f] (try (f) :no-error (catch clojure.lang.ExceptionInfo e (ex-data e))))]
+           (and (= {:type :shipping/too-heavy :zone :domestic :weight-g 20001 :max-weight-g 20000}
+                   (error-data #(shipping/rate cfg :domestic 20001)))
+                (= {:type :shipping/too-heavy :zone :eu :weight-g 9000 :max-weight-g 5000}
+                   (error-data #(shipping/rate small-eu :eu 9000)))
+                (= {:type :shipping/too-heavy :sku \"ANVIL\" :weight-g 5000 :max-weight-g 1000}
+                   (error-data #(doall (shipping/batches [(line \"MUG\" 1 400) (line \"ANVIL\" 1 5000)] 1000))))
+                (= {:type :shipping/too-heavy :sku \"ANVIL\" :weight-g 5000 :max-weight-g 4999}
+                   (error-data #(doall (shipping/batches [(line \"ANVIL\" 2 5000)] 4999))))
+                (= (eur 495) (shipping/rate cfg :domestic 2000))
+                (= (eur 1295) (shipping/rate cfg :domestic 20000))
+                (= (eur 200) (shipping/rate small-eu :eu 5000))
+                (= {:type :shipping/unknown-zone :zone :moon} (error-data #(shipping/rate cfg :moon 500)))
+                (= [{:items {\"MUG\" 2} :weight-g 800} {:items {\"MUG\" 1 \"ANVIL\" 1} :weight-g 900}]
+                   (vec (shipping/batches [(line \"MUG\" 3 400) (line \"ANVIL\" 1 500)] 1000)))))"
+ :tests ["shop.shipping-test" "shop.pricing-test" "shop.orders-test" "shop.http-test"]
+ :solution [{:old "                      {:type :shipping/too-heavy :zone zone :weight-g weight-g})))))"
+             :new "                      {:type :shipping/too-heavy\n                       :zone zone\n                       :weight-g weight-g\n                       :max-weight-g (:max-weight-g (last tiers))})))))"}
+            {:old "                                  :weight-g (:weight-g unit)})))"
+             :new "                                  :weight-g (:weight-g unit)\n                                  :max-weight-g max-weight-g})))"}]}

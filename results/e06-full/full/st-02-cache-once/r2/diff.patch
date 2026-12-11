@@ -1,0 +1,140 @@
+diff --git a/src/kv/cache.clj b/src/kv/cache.clj
+index d759479..cc144ae 100644
+--- a/src/kv/cache.clj
++++ b/src/kv/cache.clj
+@@ -1,20 +1,59 @@
+ (ns kv.cache
+   "A read-through cache: values are computed by a loader function on first access.")
+ 
++(deftype Pending [promise]
++  Object
++  (toString [_] "#Pending"))
++
++(defn- pending? [x] (instance? Pending x))
++
+ (defn new-cache
+   "Creates an empty cache."
+   []
+   (atom {}))
+ 
+ (defn fetch!
+-  "Returns the cached value for `k`. On a miss, calls `(loader k)`, caches the result
+-   (nil included) and returns it."
++  "Returns the cached value for `k`. On a miss, calls `(loader k)` at most once
++   per key: threads that arrive while a load is in flight wait for that load's
++   result. If the loader throws, the exception propagates to every waiting
++   caller, nothing is cached for `k`, and a later `fetch!` retries the loader."
+   [cache k loader]
+-  (if-let [entry (find @cache k)]
+-    (val entry)
+-    (let [v (loader k)]
+-      (swap! cache assoc k v)
+-      v)))
++  (let [result (atom ::not-installed)
++        winner? (atom false)]
++    ;; Atomically decide: install a pending promise for this key, or report
++    ;; the entry that was already there. The fn below must be retry-safe
++    ;; (swap! may re-run it), so both outcomes reset the result cells.
++    (swap! cache
++           (fn [m]
++             (if-let [e (find m k)]
++               (do (reset! winner? false)
++                   (reset! result (val e))
++                   m)
++               (let [p (promise)]
++                 (reset! winner? true)
++                 (reset! result p)
++                 (assoc m k (->Pending p))))))
++    (if @winner?
++      ;; We won the race: run the loader exactly once for this key.
++      (let [p ^java.util.concurrent.Promise @result
++            v (try [:ok (loader k)]
++                   (catch Exception e
++                     ;; Leave nothing cached so the next fetch! retries.
++                     (swap! cache dissoc k)
++                     ;; deref of a Clojure promise returns a delivered
++                     ;; Exception as a value, so tag the failure instead.
++                     (deliver p [:err e])
++                     (throw e)))]
++        (deliver p v)
++        (swap! cache assoc k (second v))
++        (second v))
++      ;; Someone else is responsible for this key: use the cached value, or
++      ;; wait for the in-flight load's result.
++      (let [e @result]
++        (if (pending? e)
++          (let [[tag payload] @(.promise ^Pending e)]
++            (if (= tag :err) (throw payload) payload))
++          e)))))
+ 
+ (defn invalidate!
+   "Removes `k` from the cache. Returns nil."
+@@ -25,7 +64,7 @@
+ (defn cached-keys
+   "Returns the set of keys that have a cached value."
+   [cache]
+-  (set (keys @cache)))
++  (set (keep (fn [[k v]] (when-not (pending? v) k)) @cache)))
+ 
+ (defn cached-value
+   "Returns the cached value for `k` without calling any loader, or `not-found`
+@@ -33,5 +72,6 @@
+   ([cache k] (cached-value cache k nil))
+   ([cache k not-found]
+    (if-let [entry (find @cache k)]
+-     (val entry)
+-     not-found)))
++     (let [v (val entry)]
++       (if (pending? v) not-found v))
++     not-found)))
+\ No newline at end of file
+diff --git a/test/kv/cache_test.clj b/test/kv/cache_test.clj
+index 64e983e..c7cf924 100644
+--- a/test/kv/cache_test.clj
++++ b/test/kv/cache_test.clj
+@@ -29,3 +29,45 @@
+     (testing "invalidate! forgets the key"
+       (is (nil? (cache/invalidate! c :a)))
+       (is (= #{:b} (cache/cached-keys c))))))
++
++
++(deftest concurrent-fetch-runs-loader-once
++  (testing "many threads hitting the same missing key trigger one load"
++    (let [c (cache/new-cache)
++          n 50
++          gate (promise)
++          calls (atom 0)
++          loader (fn [_] (swap! calls inc) @gate :value)
++          threads (mapv (fn [_] (future (cache/fetch! c :a loader))) (range n))]
++      (is (= ::timeout (deref (first threads) 50 ::timeout))) ; threads are blocked on the gate
++      (deliver gate true)
++      (is (= (repeat n :value) (mapv deref threads)))
++      (is (= 1 @calls))
++      (is (= #{:a} (cache/cached-keys c)))
++      (is (= :value (cache/cached-value c :a)))))
++  (testing "loads for different keys do not block each other"
++    (let [c (cache/new-cache)
++          a-gate (promise)
++          b-done (promise)
++          a (future (cache/fetch! c :a (fn [_] @a-gate :va)))
++          b (future (cache/fetch! c :b (fn [_] (deliver b-done true) :vb)))]
++      (is (deref b-done 500 ::timeout))
++      (is (= :vb (deref b 500 ::timeout)))
++      (deliver a-gate true)
++      (is (= :va (deref a 500 ::timeout)))))
++  (testing "loader exception reaches all callers and leaves nothing cached"
++    (let [c (cache/new-cache)
++          gate (promise)
++          calls (atom 0)
++          loader (fn [_] (swap! calls inc) @gate (throw (ex-info "boom" {})))
++          threads (mapv (fn [_] (future (try (cache/fetch! c :a loader)
++                                             (catch Exception e (str "err: " (ex-message e))))))
++                        (range 5))]
++      (Thread/sleep 20)
++      (deliver gate true)
++      (is (= (repeat 5 "err: boom") (mapv deref threads)))
++      (is (= 1 @calls))
++      (is (empty? (cache/cached-keys c)))
++      (testing "a later fetch! retries the loader"
++        (is (= :retry (cache/fetch! c :a (constantly :retry))))
++        (is (= :retry (cache/cached-value c :a)))))))
