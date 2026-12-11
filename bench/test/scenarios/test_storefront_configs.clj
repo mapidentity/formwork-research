@@ -1,10 +1,11 @@
 ;; Mechanical check (no model) that every configuration planned for the storefront experiments
 ;; initialises on a storefront development task and that its basic tools work there.
-;; Usage: bb test/scenarios/test_storefront_configs.clj [task-dir-name]   (default: sf-01-money-allocation)
+;; Usage: bb test/scenarios/test_storefront_configs.clj [task-dir-name [config-id ...]]
+;;        (defaults: sf-01-money-allocation; conv auto auto-repl auto-repl+map cmcp-repl)
 (require '[bench.configs :as configs] '[bench.task :as task] '[bench.sandbox :as sb] '[clojure.string :as str])
 (def W 9)
 (def task-name (or (first *command-line-args*) "sf-01-money-allocation"))
-(doseq [id ["conv" "auto" "auto-repl" "auto-repl+map" "cmcp-repl"]]
+(doseq [id (or (seq (rest *command-line-args*)) ["conv" "auto" "auto-repl" "auto-repl+map" "cmcp-repl"])]
   (sb/ensure-user! W)
   (sb/kill-all! W)
   (sb/clean-home! W)
