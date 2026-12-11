@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Combined cost metrics per configuration, failed runs included in the cost (RESEARCH.md §22).
 
-  python3 scripts/combined.py NAME=EXP:CONFIG[#GIT][,EXP:CONFIG…] …      (NAME= is optional;
-                                             #GIT keeps only the runs made by that commit)
+  python3 scripts/combined.py [--md] NAME=EXP:CONFIG[#GIT][,EXP:CONFIG…] …   (NAME= is optional;
+                                             #GIT keeps only the runs made by that commit;
+                                             --md prints the report's columns as Markdown)
 
 Pooled over runs (not task means; use bench.compare for paired statistics):
   pass rate with Wilson interval; turns, output tokens, evaluated prompt tokens and compute
@@ -29,8 +30,9 @@ def wilson(k, n, z=1.96):
     c = (p + z * z / (2 * n)) / d; h = z * math.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / d
     return (100 * (c - h), 100 * (c + h))
 
+MD = "--md" in sys.argv
 rows = []
-for arg in sys.argv[1:]:
+for arg in [a for a in sys.argv[1:] if a != "--md"]:
     name, _, specs = arg.rpartition("=")
     name = name or specs
     A = dict(n=0, k=0, turns=0, out=0, think=0, prompt=0, cached=0, gen_s=0.0, alone_prompt_s=0.0, meas_prompt_s=0.0, tool_s=0.0,
@@ -80,6 +82,14 @@ for arg in sys.argv[1:]:
 
 def per(x, d): return x / d if d else float("nan")
 def med(xs): return statistics.median(xs) if xs else float("nan")
+if MD:                                    # the columns the report uses, as a Markdown table
+    print("| Configuration | Runs | Passed | 95% interval | Turns per run | Output tokens per run: mean (median) | per passed run | Compute s per run: mean (median) | of which tools | Passes per million output tokens | Passes per compute hour | Runs ended by a limit |")
+    print("|---|---|---|---|---|---|---|---|---|---|---|---|")
+    for name, A in rows:
+        n, k = A["n"], A["k"]; lo, hi = wilson(k, n)
+        comp = A["gen_s"] + A["alone_prompt_s"] + A["tool_s"]
+        print(f"| `{name}` | {n} | {k} ({100 * per(k, n):.0f}%) | {lo:.0f}–{hi:.0f} | {per(A['turns'], n):.1f} | {per(A['out'], n):,.0f} ({med(A['run_out']):,.0f}) | {per(A['out'], k):,.0f} | {per(comp, n):.0f} ({med(A['run_comp']):.0f}) | {100 * per(A['tool_s'], comp):.0f}% | {per(k, A['out'] / 1e6):.0f} | {per(k, comp / 3600):.0f} | {A['limit']} |")
+    sys.exit(0)
 print(f"{'configuration':24s} {'runs':>4s} {'pass':>5s} {'rate':>6s} {'95% CI':>11s} | {'turns/run':>9s} {'/pass':>6s} | {'out tok/run':>11s} {'median':>7s} {'/pass':>7s} {'think%':>6s} | {'eval. prompt tok/run':>20s} {'cached%':>7s} | {'compute s/run':>13s} {'median':>7s} {'/pass':>6s} {'tool%':>5s} {'meas. prompt s':>14s} | {'pass/M out tok':>14s} {'pass/compute h':>14s} | {'1st change':>10s} {'changes/turn':>12s} {'diff lines':>10s} | {'ctx first→max':>14s} {'limit':>5s}")
 for name, A in rows:
     n, k = A["n"], A["k"]
