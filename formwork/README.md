@@ -169,6 +169,9 @@ process; it also ends by itself after 30 minutes without a request.
   extra closing one: the closer is removed and the file reads, with a structure that was not
   meant (measured on synthetic damage: 90% of dropped openers; closing-delimiter errors are
   repaired exactly). The note names the line; lint and tests then usually name the real defect.
+  In 120 measured agent runs the repair acted 67 times and gave the intended structure 63 times;
+  the other four were a missing opener, a surplus opener, an edit that had deleted a line, and a
+  map closed twice. All four were noticed by the model in its next turn.
 - Automatic verification assumes a test suite that runs in well under a minute (it disables
   itself when a run takes longer than 45 s) and a `:test` alias. No test selection yet.
 - JVM Clojure with `deps.edn`. Leiningen projects get checks and form tools but no REPL, tests
