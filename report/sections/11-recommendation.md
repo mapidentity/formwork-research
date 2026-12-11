@@ -80,4 +80,21 @@ Ordered by measured impact first, then by information gained per unit of effort.
 
 ### 11.3 Open hypotheses
 
-⟨List of every [H] in the report with the experiment that would test it.⟩
+What this study believes without having shown it, each with the experiment that would decide it. ⟨Rows marked E16, E14 and E17 to be updated from those results.⟩
+
+| # | Hypothesis | Why it is believed | Experiment that would decide it |
+|---|---|---|---|
+| 1 | The effects carry over to other models, quantizations and code bases | they do not depend on the model choosing a tool; but the error distribution they answer is this model's | the benchmark as it is with two more local models and one hosted one; a second application |
+| 2 | One line of context on `delay`, given when a task is about once-only computation, removes most of the concurrency failures | 6 of 8 concurrency failures hand-built what `delay` provides; the reference solution is a `delay` in an atom | the two concurrency tasks, with and without the line, ten runs each; and a check that the line is not applied where it does not fit |
+| 3 | An explanation attached to the compiler's `recur` message inside `lazy-seq` saves the turns now spent on it | 37 such errors in 13 runs; the message names the symptom, not the cause | the lazy-sequence task with and without the explanation; turns in the compile-error state |
+| 4 | A completion check against the requirements stated in the task reduces "done, tests green, requirement unmet" | 5 of 20 failed runs on the standalone tasks; further cases on the larger project (7.7) | needs a design first (a deterministic check of signatures and names quoted in the task, or one extra model turn); then all tasks, three runs |
+| 5 | A watchdog for any process the agent starts removes the remaining runs lost to hangs | two runs lost to shell scripts that wait for ever (7.1, 7.7) | scripted scenarios, then the concurrency tasks |
+| 6 | Test selection and a warm JVM keep automatic verification under two seconds on projects ten times larger | 1.1 s on the small projects, 2.3 s for 76 tests here | open-source projects of 10k–100k lines: time per edit, and the same benchmark design |
+| 7 | Other names or descriptions change how often optional tools are chosen | form tools were chosen in a third of the runs that offered them | description variants of one tool, same tasks |
+| 8 | A note for a *removed* closer that says a missing opener looks the same shortens the four-turn recoveries | 3 of 4 wrong repairs removed a closer (7.2) | replay of the four cases with the new wording; too rare for an agent experiment |
+| 9 | A style linter's findings attached to edits improve idiom at no cost in turns | 0.24 new style findings per passing run, concentrated in two rules (7.5) | ⟨E14⟩; then an agent arm |
+| 10 | Telling the model that a response is its only one makes single edits more complete | incomplete follow-up: 12 items gained, 2 lost (7.4) | finish E09b |
+| 11 | Lower reasoning effort with the checks costs fewer tokens at the same pass rate | single requests: low effort loses 4 of 161 problems and saves 38% of the output (7.3) | ⟨E16⟩ |
+| 12 | On projects of 100k lines a map no longer fits and keyword ranking over definitions, then fusion with embeddings, is the order in which to add retrieval | offline ranking on one small project (7.9) | a benchmark on a large code base with symptom-style tasks |
+| 13 | Fine-tuning inside the frozen harness buys efficiency (fewer turns), not capability | published results in other languages (Section 10) | the conditions of 10.4: several hundred verified tasks, a GPU, held-out evaluation |
+| 14 | Checking against schemas (malli, spec) at the edit would catch data-shape errors early | two storefront tasks turn on data shapes behind an HTTP layer | not designed |
