@@ -94,7 +94,7 @@ Each run directory `results/EXP/CONFIG/TASK/rN/` holds the full record: `trace.j
 | Retrieval precision | offline: rank of the definitions a task changes, recall at a token budget | 7.9 |
 | Time to first valid edit | turns before the first change | 4.2 |
 | Time to successful completion; model and tool time | compute seconds per run and per passed run: generation time as the server reports it, tool time, and prompt time at the measured rate (Section 3.5); wall-clock time is not used because it measures the queue for the single slot | results tables |
-| Unnecessary modifications; diff size | lines against the reference; text changed by whole-file rewrites outside the requested change; comment lines lost | 7.5, 7.3, 4.2 |
+| Unnecessary modifications; diff size | lines against the reference; text changed by whole-file rewrites outside the requested change; comment lines lost | 7.5, 7.3, 4.3 |
 | Human intervention | none in any run | — |
 | Regression rate | not separate: the hidden suites contain the visible tests, so a regression fails the run | — |
 | GPU resources | not measurable with the access given | 12.2 |

@@ -32,7 +32,25 @@ Three rules account for most findings: `(apply str …)` where `clojure.string/j
 
 New splint findings: 0.24 per passing run, in 24 of 148 runs; the reference solutions introduce 0.09. The rules: catching `Throwable` (12; the reference for the cache task does it too), `let` followed by `if` or `when` on the bound name where `if-let`/`when-let` would do (12), and a handful of single cases. The rate is the same with and without tooling (0.24 in the 42 passing baseline runs, 0.24 in the 106 passing runs of the tooling arms).
 
-Where the model's code is larger than the reference, it is on two tasks, and for a reason that is not style: on the concurrency task all 13 passing solutions are more than twice the size of the reference, because 20 of 21 runs built a single-flight protocol by hand where the reference stores a `delay` in the atom (Section 8.3); on the lazy-sequence task the model hand-rolls every function as a `lazy-seq` step function, including the moving average, which the reference writes in one line with `partition` and `map` (2 of 21 runs used `partition`). These are also the two tasks that carry 14 of the 20 failures. So the idiom problem that the measurements show is not "Java in parentheses" — it is **not knowing the small library construct that makes the problem disappear**, and it costs correctness as well as lines.
+Where the model's code is larger than the reference, it is on two tasks, and for a reason that is not style: on the concurrency task all 13 passing solutions are more than twice the size of the reference, because 20 of 21 runs built a single-flight protocol by hand where the reference stores a `delay` in the atom (Section 8.3); on the lazy-sequence task the model hand-rolls every function as a `lazy-seq` step function, including the moving average, which the reference writes in one line with `partition` and `map` (2 of 21 runs used `partition`). These are also the two tasks that carry 14 of the 20 failures. What that looks like, from a passing baseline run of the lazy-sequence task (left) and the reference (right) — the same function, both correct and lazy:
+
+```clojure
+;; the model                                             ;; the reference
+(defn moving-average [n coll]                            (defn moving-average [n coll]
+  {:pre [(pos? n)]}                                        (map #(/ (reduce + %) n)
+  ((fn step [buf sum xs]                                        (partition n 1 coll)))
+     (lazy-seq
+       (when (seq xs)
+         (let [x     (first xs)
+               buf'  (if (= n (count buf)) (conj (vec (rest buf)) x) (conj buf x))
+               sum'  (if (= n (count buf)) (- (+ sum x) (first buf)) (+ sum x))]
+           (if (= n (count buf'))
+             (cons (/ sum' n) (step buf' sum' (rest xs)))
+             (step buf' sum' (rest xs)))))))
+   [] 0 coll))
+```
+
+So the idiom problem that the measurements show is not "Java in parentheses" — it is **not knowing the small library construct that makes the problem disappear**, and it costs correctness as well as lines.
 
 #### Which intervention changes the code? (E14)
 
