@@ -2,7 +2,7 @@
 
 *Research report (deliverable A of `RESEARCH.md`). Experimental subject: `Qwen4-35B-A3B`, 3-bit GGUF quantization, served by Unsloth Studio on one llama.cpp slot, reached with an inference-only key. All experiments were run on 2026-12-11. Evidence labels: [M] measured here, [J] judgment, [H] untested hypothesis.*
 
-*⟨Version note: passages in angle brackets like this one mark results that were not yet available when this version was built; `sh report/build.sh` lists them. The experiments concerned were still running: the larger project (E17), the held-out tasks (E18), reasoning effort in agent runs (E16), clojure-mcp and Pi on the standalone tasks (E11, E13), idiom interventions (E14), context dilution (E20).⟩*
+*⟨Version note: passages in angle brackets like this one mark results that were not yet available when this version was built; `sh report/build.sh` lists them. The experiments concerned were still running: the larger project (E17), the held-out tasks (E18), reasoning effort in agent runs (E16), clojure-mcp and Pi on the standalone tasks (E11, E13), idiom interventions (E14), context dilution (E20). They run unattended to their fixed designs (`bench/scripts/programme.sh`; progress in `results/logs/programme.log`), and their tables are written to `results/tables/` when they end (`e17-*`, `e18-*`, `e16-*`, `e11-*`, `e13-*`, `e14-*`, `e20-*`), whether or not this text was updated afterwards.⟩*
 
 ## Summary
 

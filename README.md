@@ -70,6 +70,14 @@ what the slot is doing.
 See `formwork/README.md`. In short: `formwork guard on` once per user; the Pi extension or
 the hook settings for your harness; nothing to configure per project.
 
+## State of the report
+
+`report/REPORT.md` is built from `report/sections/` by `sh report/build.sh`, which also lists any
+passage still marked ⟨like this⟩: a result that was not available when that version was written.
+The last experiments run unattended to designs fixed in advance (`bench/scripts/programme.sh`,
+progress in `results/logs/programme.log`); their tables appear under `results/tables/` when they
+end, and `journal/JOURNAL.md` says what was decided when.
+
 ## Honesty notes
 
 - Everything labelled [M] in the report and journal was measured here; [J] is judgment,
