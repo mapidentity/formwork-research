@@ -1128,3 +1128,30 @@ Of the 33 shell looks after a repair, 10 were made in one command with a test, c
 **Corrections to earlier entries.** 17:51: "17 turns" is 16; "two thirds to three quarters in each of three experiments" holds for the storefront experiments, not for the checks alone on the standalone tasks (−51%). 17:57: "85 of 149 (50 read tool, 35 shell)" is 83 (50 and 33) by the rule now in the script; "3 of the 9 shell looks" combined with a test run is 4.
 
 **Not independently checked** (stated in the report): Sections 5, 6, 7.6, 10, the appendices and the two embedding rows of 7.9.
+
+## 18:29 — E11 complete: clojure-mcp on the standalone tasks
+
+**[M]** `e11-cmcp-st`: 32 runs (two arms × 8 tasks × 2 runs), no harness error; ended 18:17. Tables `results/tables/e11-*.txt`. The baseline and the REPL arms are the runs of E08/E08b (not interleaved; three runs per task there).
+
+| | `conv` (E08) | `cmcp-repl` | `cmcp-full` |
+|---|---|---|---|
+| passed | 20 of 24 | 15 of 16 | 15 of 16 |
+| turns per run | 17.7 | 18.0 (+2%, p = 0.92) | 19.4 (+10%, p = 0.50) |
+| output tokens per run | 7,230 | 7,371 (+2%, p = 0.91) | 13,723 (+90%, p = 0.004) |
+| compute seconds per run | 101 | 58 (−43%, p = 0.22) | 127 (+26%, p = 0.57) |
+| turns on unreadable files | 2.04 | 1.94 (−5%, p = 0.97) | 0.25 (−88%, p = 0.078) |
+| prompt tokens per run | 169k | 193k | 457k |
+| largest prompt, mean | 12,555 | 12,294 | 29,440 (min 13,180, max 74,865) |
+| ended by a limit | 1 | 1 (turns) | 3 (turns, compute time, context) |
+
+- Tool use (`tool_usage.py`): `cmcp-repl`: `clojure_eval` 1.6 calls per run in 6 of 16 runs (42% returning an error), `paren_repair` 5 calls in 5 runs, tests through the shell 3.6 per run. `cmcp-full`: `clojure_edit` 3.6 per run in 13 of 16 runs, `file_edit` 2.6 in 10 (24% failing), `clojure_eval` 3.1 in 7 (47% returning an error), `read_file` 5.0.
+- Reader errors (`reader_where.py`): `cmcp-repl` 11 events in 5 runs, every one found by a test run; `cmcp-full` 1 event (an edit reported as unreadable).
+- The five `paren_repair` calls, each read: st-03 r2 t13 (surplus `)` at the end of the file removed: right), st-04 r1 t12 (one closer added, one removed: right; four function bodies re-indented, and the model's next exact-text edit did not match), st-05 r2 t10 (closer added: right), st-08 r1 t21 (closer removed: right; two lines re-indented), st-08 r2 t13 (**wrong in part**: the unreadable form `describe` got its missing `)`, and a readable form was changed — `([facts rule]` lost its `]` because the clause body was indented two columns, and the closers of line 207 were rearranged; the model noticed at once and needed turns 14–21 to get back to green tests). A sixth call exists in `cmcp-repl/st-08-rules-operators/r3`, the trace of a run from the first start of E11 at 11:57 that was interrupted and has no record in `runs.jsonl`: it closed `(let [[op & args] rule])` in front of its body. Not counted.
+- Later slips in runs that had already called the tool: st-05 r2 turns 14 and 36 (fixed by hand, two turns each); st-08 r2 turn 32 (test file; eight turns of depth-counting scripts to the turn limit; the file was unreadable at the end; the run passed because the evaluation uses its own test files).
+- `cmcp-full`, where the output goes: runs with `clojure_eval` (7) average 22,325 output tokens, runs without (9) 7,033; st-04 alone 52,099 per run against 12,541 in the baseline. st-04 r1 ended on a context overflow: an evaluation at turn 28 returned 229,145 characters (a printed trace), and the next request was 207,798 tokens against a window of 109,824; hidden tests passed on the state reached. st-02 r1 ended on the compute budget after a hanging test run (300 s of clojure-mcp's bash timeout, then 336 s until the harness restarted the server); passed.
+- Failures, both read: `cmcp-repl` st-01 r1 (finished at turn 8, visible tests green, duplicate ids within one file not handled; no clojure-mcp tool called); `cmcp-full` st-04 r2 (turn limit; visible tests green at turn 10; turns 11–33 REPL experiments on realization, which found and fixed a real stack overflow in `moving-average`; `dedupe-by` rewritten at turn 34 and failing the hidden `nil` test; test file written at turn 36; no test run after turn 10).
+- End states (`final_code.py`): `cmcp-repl` one run with a file that does not read (st-08 r2, test file); `cmcp-full` none. `/tmp` collisions: none.
+
+**Reading.** The REPL profile changes nothing measurable on these tasks, and the reason can be seen in the traces: the repair tool is called in every run that needs it, but only after a test run has reported the error, and not again for the next slip. The full tool set removes the reader errors because its editing tools check on every write — the mechanism of formwork's checks, arrived at independently — and it doubles the output: the model accepts the REPL as an invitation to experiment, and nothing bounds what an evaluation returns. This supports architecture B's separation (check in the write path, tools optional) from a second implementation; it is one experiment with 16 runs per arm, not interleaved with its baseline.
+
+**[H]** The wrong `paren_repair` result is the offline finding of Section 7.2 in a live run: Indent Mode over the whole file changes forms that read when their indentation is unconventional (here a clause body indented two columns). A check that repairs only forms that do not read cannot make this error.

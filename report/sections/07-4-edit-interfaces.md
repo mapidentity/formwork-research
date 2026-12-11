@@ -82,7 +82,7 @@ Not compared with the model: zipper paths, stable node identifiers, structural s
 | Discoverability, progressive disclosure, hierarchical discovery | not tested: with four to nine tools there is nothing to discover. clojure-mcp's sixteen definitions cost 30.5k characters in every request; 7.6 | [J] disclose by event (a note appears when it applies) rather than by catalogue |
 | Batched operations | the model batches by itself: 9–16% of turns with calls carry more than one call, and 27–42% of edit calls, by arm, share a turn with another edit to the same file (38% in the baseline; Section 8) [M] | no batch tool needed; the checks run once per call and report per file |
 | Automatic validation, context enrichment, error recovery | 7.1, 7.2 [M] | the core of the design |
-| Many specialised tools or few powerful ones; clojure-mcp's tools unchanged, wrapped or selected | 7.6, 7.7 [M] | ⟨E11, E17⟩ |
+| Many specialised tools or few powerful ones; clojure-mcp's tools unchanged, wrapped or selected | 7.6, 7.7 [M] | few: clojure-mcp's three-tool REPL profile cost nothing and changed nothing measurable; its sixteen-tool set removed the delimiter turns and doubled the output tokens (+90%, p = 0.004). [J] Take the mechanism (checks in the write path), not the catalogue |
 | Declarative edit programs, direct access to Clojure data structures | not tested beyond the expression interface | finding 1 argues against: they require well-formed expressions as arguments |
 
 Characters and tokens of those payloads (`bb scripts/format_tokens.clj`; counted by the server, no generation; the last column is relative to the first row of each block):

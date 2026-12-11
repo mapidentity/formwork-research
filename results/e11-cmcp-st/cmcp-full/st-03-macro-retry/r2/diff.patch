@@ -1,0 +1,155 @@
+diff --git a/src/retry/core.clj b/src/retry/core.clj
+index 3a1f117..5a31d06 100644
+--- a/src/retry/core.clj
++++ b/src/retry/core.clj
+@@ -1,24 +1,47 @@
+ (ns retry.core
+   "Retrying flaky operations.")
+ 
++(defn sleep
++  "Sleeps for `ms` milliseconds.
++
++   `with-retry` calls this before each retry (see `:delay-ms`);
++   the var is dereferenced at call time so tests can redefine it."
++  [ms]
++  (Thread/sleep ms))
++
+ (defmacro with-retry
+   "Evaluates `body` and returns its value, evaluating it again when it throws.
+ 
+-   `opts` is a map:
++   `opts` is an expression evaluated exactly once. It may be a map:
+      :max-attempts  total number of attempts, default 3
+      :retry-on      exception class to retry on, default Exception;
+                     other exceptions are rethrown immediately
++     :on-retry      function called as (on-retry attempt exception) before
++                    each retry, where `attempt` is the number of the attempt
++                    that just failed (the first attempt is 1). Not called
++                    when the macro gives up.
++     :delay-ms      milliseconds to wait before each retry, default 0;
++                    waiting is done via `sleep`
+ 
+    When the last attempt fails its exception is rethrown."
+   [opts & body]
+-  `(loop [~'attempt 1]
+-     (let [~'result (try
+-                      {:value (do ~@body)}
+-                      (catch Exception ~'e
+-                        (if (and (< ~'attempt (:max-attempts ~opts 3))
+-                                 (instance? (:retry-on ~opts Exception) ~'e))
+-                          ::retry
+-                          (throw ~'e))))]
+-       (if (= ::retry ~'result)
+-         (recur (inc ~'attempt))
+-         (:value ~'result)))))
++  `(let [opts# ~opts
++         max-attempts# (:max-attempts opts# 3)
++         retry-on# (:retry-on opts# Exception)
++         on-retry# (:on-retry opts#)
++         delay-ms# (:delay-ms opts# 0)]
++     (loop [attempt# 1]
++       (let [outcome# (try
++                        {:value (do ~@body)}
++                        (catch Exception e#
++                          (if (and (< attempt# max-attempts#)
++                                   (instance? retry-on# e#))
++                            {:retry-exc e#}
++                            (throw e#))))]
++         (if-let [e# (:retry-exc outcome#)]
++           (do
++             (when on-retry#
++               (on-retry# attempt# e#))
++             (#'sleep delay-ms#)
++             (recur (inc attempt#)))
++           (:value outcome#))))))
+\ No newline at end of file
+diff --git a/test/retry/core_test.clj b/test/retry/core_test.clj
+index 9db5904..cf849a5 100644
+--- a/test/retry/core_test.clj
++++ b/test/retry/core_test.clj
+@@ -1,6 +1,6 @@
+ (ns retry.core-test
+   (:require [clojure.test :refer [deftest is]]
+-            [retry.core :refer [with-retry]]))
++            [retry.core :as core :refer [with-retry]]))
+ 
+ (deftest returns-the-value-of-the-body
+   (is (= 42 (with-retry {} 42)))
+@@ -21,3 +21,77 @@
+                             (swap! calls inc)
+                             (throw (ex-info "always" {})))))
+     (is (= 4 @calls))))
++
++(deftest evaluates-opts-only-once
++  (let [calls (atom 0)]
++    (is (= 42 (with-retry (do (swap! calls inc) {}) 42)))
++    (is (= 1 @calls))
++    ;; also evaluated once when retries happen
++    (reset! calls 0)
++    (let [attempts (atom 0)]
++      (is (= :ok (with-retry (do (swap! calls inc) {:max-attempts 5})
++                   (when (< (swap! attempts inc) 3)
++                     (throw (ex-info "flaky" {})))
++                   :ok)))
++      (is (= 3 @attempts))
++      (is (= 1 @calls)))))
++
++(deftest does-not-capture-locals
++  (let [attempt 5
++        result :user-result]
++    (is (= 5 (with-retry {} attempt)))
++    (is (= :user-result (with-retry {} result)))
++    ;; locals named like the macro's internals work inside the body too
++    (is (= 4 (with-retry {} (let [attempt 1
++                                  result 1
++                                  e 1
++                                  outcome 1]
++                              (+ attempt result e outcome 0)))))))
++
++(deftest on-retry-is-called-before-each-retry
++  (let [calls (atom 0)
++        seen (atom [])]
++    (is (= :ok (with-retry {:max-attempts 5
++                            :on-retry (fn [attempt ex]
++                                        (swap! seen conj [attempt (ex-message ex)]))}
++                 (when (< (swap! calls inc) 3)
++                   (throw (ex-info "flaky" {})))
++                 :ok)))
++    (is (= 3 @calls))
++    (is (= [[1 "flaky"] [2 "flaky"]] @seen))))
++
++(deftest on-retry-is-not-called-when-giving-up
++  (let [seen (atom [])]
++    (is (thrown? Exception
++                 (with-retry {:max-attempts 2
++                              :on-retry (fn [attempt _] (swap! seen conj attempt))}
++                   (throw (ex-info "always" {})))))
++    (is (= [1] @seen))
++    ;; with max-attempts 1 there is no retry at all
++    (reset! seen [])
++    (is (thrown? Exception
++                 (with-retry {:max-attempts 1
++                              :on-retry (fn [attempt _] (swap! seen conj attempt))}
++                   (throw (ex-info "always" {})))))
++    (is (empty? @seen))))
++
++(deftest delay-ms-is-passed-to-sleep-before-each-retry
++  (let [slept (atom [])]
++    (with-redefs [core/sleep (fn [ms] (swap! slept conj ms))]
++      (let [calls (atom 0)]
++        (is (= :ok (with-retry {:max-attempts 5 :delay-ms 42}
++                     (when (< (swap! calls inc) 3)
++                       (throw (ex-info "flaky" {})))
++                     :ok)))
++        (is (= 3 @calls))
++        (is (= [42 42] @slept))))))
++
++(deftest no-delay-by-default
++  (let [slept (atom [])]
++    (with-redefs [core/sleep (fn [ms] (swap! slept conj ms))]
++      (let [calls (atom 0)]
++        (is (= :ok (with-retry {:max-attempts 5}
++                     (when (< (swap! calls inc) 2)
++                       (throw (ex-info "flaky" {})))
++                     :ok)))
++        (is (= [0] @slept))))))

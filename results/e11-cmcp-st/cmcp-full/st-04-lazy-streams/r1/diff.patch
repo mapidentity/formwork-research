@@ -1,0 +1,94 @@
+diff --git a/src/streams/core.clj b/src/streams/core.clj
+index d3b1692..108894f 100644
+--- a/src/streams/core.clj
++++ b/src/streams/core.clj
+@@ -11,7 +11,12 @@
+ 
+      (take-until neg? [3 1 -2 5]) ;=> (3 1 -2)"
+   [pred coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++   (when-let [s (seq coll)]
++     (let [x (first s)]
++       (if (pred x)
++         [x]                             ; the match ends the sequence; nothing else is pulled
++         (cons x (take-until pred (rest s))))))))
+ 
+ (defn dedupe-by
+   "Returns a lazy sequence of the items of `coll` without consecutive duplicates.
+@@ -20,7 +25,38 @@
+      (dedupe-by :id [{:id 1 :v :a} {:id 1 :v :b} {:id 2 :v :c} {:id 1 :v :d}])
+      ;=> ({:id 1 :v :a} {:id 2 :v :c} {:id 1 :v :d})"
+   [f coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++   (when-let [s (seq coll)]
++     (let [x (first s)
++           k (f x)]                      ; key computed once per emitted item
++       (cons x (dedupe-by f (drop-while #(= k (f %)) (rest s))))))))
++
++(defn- sliding-average
++  "Yields the average of every window of `n` items of `coll`.
++
++   `buf` is a ring buffer of the items seen so far — it grows from empty until it holds `n`
++   of them — `total` is their sum, and `i` the index of the oldest item. While the window is
++   still being filled one item is consumed per step and nothing is yielded; once it is full
++   each item slid in both closes the current window (yielding its average) and becomes the
++   newest member of the next one.
++
++   Sliding is O(log n) per item: the outgoing item leaves `total` and the incoming one
++   overwrites it in place, so no window is ever summed from scratch. Producing `k` averages
++   consumes `n + k` items, i.e. one item of look-ahead."
++  [n buf total i coll]
++  (lazy-seq
++   (if-let [s (seq coll)]
++     (let [[x & more] s
++           j (mod i n)]
++       (if (< (count buf) n)
++         (sliding-average n (conj buf x) (+ total x) (mod (inc j) n) more)
++         (let [oldest (nth buf j)]
++           (cons (/ total n)
++                 (sliding-average n (assoc buf j x) (+ (- total oldest) x)
++                                  (mod (inc j) n) more)))))
++      ;; input exhausted; a window still in hand is one last average, and then we are done
++     (when (= n (count buf))
++       (cons (/ total n) nil)))))
+ 
+ (defn moving-average
+   "Returns a lazy sequence of the averages of every window of `n` consecutive numbers
+@@ -28,7 +64,24 @@
+ 
+      (moving-average 3 [1 2 3 4 5]) ;=> (2 3 4)"
+   [n coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (sliding-average n [] 0 0 coll))
++
++(defn- next-batch
++  "Returns `[batch remaining]` for the longest prefix of `s` whose total weight does not
++   exceed `max-weight`. A first item that is too heavy on its own is returned alone, so
++   `batch` is never empty for a non-empty `s`. Pulls exactly one item of look-ahead: the
++   one that closes the batch."
++  [max-weight weight-fn s]
++  (let [[x & more] s
++        weight (weight-fn x)]
++    (loop [batch [x] pending more total weight]
++      (if-let [pending-seq (seq pending)]
++        (let [y (first pending-seq)
++              y-weight (weight-fn y)]
++          (if (<= (+ total y-weight) max-weight)
++            (recur (conj batch y) (next pending-seq) (+ total y-weight))
++            [batch pending]))
++        [batch pending]))))
+ 
+ (defn batch-by-weight
+   "Greedily groups consecutive items of `coll` into vectors whose total weight, the sum
+@@ -37,4 +90,7 @@
+ 
+      (batch-by-weight 10 identity [4 4 4 11 1 2]) ;=> ([4 4] [4] [11] [1 2])"
+   [max-weight weight-fn coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++   (when-let [s (seq coll)]
++     (let [[batch remaining] (next-batch max-weight weight-fn s)]
++       (cons batch (batch-by-weight max-weight weight-fn remaining))))))
+\ No newline at end of file
