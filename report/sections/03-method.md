@@ -1,0 +1,60 @@
+## 3. Method
+
+### 3.1 Benchmark
+
+Three kinds of material, all in `bench/`:
+
+| | what | size | used for |
+|---|---|---|---|
+| Single-shot probes | MultiPL-E HumanEval-Clojure (repaired); own evaluation-prediction set generated from a REPL | 161; 130 | what the model knows without tools (Section 2) |
+| **Agentic tasks, standalone** (`st-*`) | eight small projects (100–400 lines) with visible tests: lazy I/O, concurrency/state, macro, lazy sequences, debugging, namespace rename, idiomatic simplification, feature inside deeply nested code | 8, all development | iteration |
+| **Agentic tasks, storefront** (`sf-*`) | one 15-namespace application (≈1,500 lines of source, 1,100 of tests; malli schemas, multimethods, protocols, macros, EDN configuration, an HTTP layer); each task injects a bug or removes a feature | 17: 9 development, 4 validation, 4 test | iteration on dev; **val and test were not looked at or run until the final evaluation** |
+| Edit items | one file of the storefront + one precise change request + an executable check; ten kinds of change (add a clause, wrap, new binding, change arguments, deep literal, threading, several sites, test edit, new form, delete) | 40 | edit-interface comparison (Section 7.4) |
+
+A task is a directory with the prompt, the initial repository, hidden tests and a reference solution. Rules the tasks obey (checked mechanically by `bench.run validate`): hidden tests fail on the initial state and pass with the reference solution; the prompt is the whole specification (hidden tests check only what it states or any reasonable reading implies); hidden tests *replace* same-named files, so edits to visible tests cannot make a wrong solution pass; nothing in the repository reveals the fix; tests are deterministic and offline. Each repository has a `deps.edn` with a `:test` alias and a two-line `AGENTS.md` saying how to run the tests — what a real project would give an agent.
+
+A run **passes** when the hidden tests are green on a fresh copy of the agent's final workspace in a fresh JVM.
+
+Task authorship: the standalone tasks and the storefront base were written by the supervisor; the storefront tasks and the edit items were written by sub-agents of the supervisor under these rules and validated mechanically (every reference solution passes, every initial state fails; for the edit items additionally 107 hand-written alternative edits: all 41 correct ones accepted, all 66 plausible mistakes rejected).
+
+### 3.2 Harness and configurations
+
+The harness (`bench/src/bench/agent.clj`, ≈200 lines of Babashka) is a plain tool-calling loop over the OpenAI-compatible endpoint: system prompt, task prompt, tools; every response and tool result is logged with token usage and server timings. It imitates the Pi coding agent's defaults (prompt style, four tools, their names and schemas) so that the baseline is the experience of a minimal general-purpose harness; Pi itself is a separate arm (Section 7.6).
+
+A **configuration** fixes everything the model sees except the task. Each one adds one thing to its predecessor:
+
+| id | adds | what the model sees differently |
+|---|---|---|
+| `conv` | — | `read`, `bash`, `edit` (exact text), `write`; generic prompt |
+| `check` | automatic checks after every change to a Clojure file | nothing but tool *results*: same tools, same schemas, same prompt |
+| `repl` | `clj_eval`, `clj_test` | two tools, two guideline lines |
+| `full` | `clj_outline`, `clj_replace_form`, `clj_insert_form` | three tools, two guideline lines |
+| `auto`, `auto-repl` | automatic test run after the last change of a turn, on top of `check` resp. `repl` | nothing but tool results |
+| `cmcp-repl`, `cmcp-full` | the tools of clojure-mcp 0.7.0 (REPL profile next to the conventional tools; full default tool set instead of them) | that server's tools, descriptions and instructions |
+| `pi`, `pi+formwork` | the Pi coding agent itself, without and with the extension built here | Pi's own prompt and tools |
+
+Modifiers: `+map` (a generated project map in the system prompt), `@effort` (reasoning effort other than the default).
+
+### 3.3 Sandbox
+
+Each run executes as its own unprivileged Linux user with a private home (mode 700); file tools are confined to the workspace; all processes of the user are killed and its home is emptied between runs; the task directory (hidden tests, reference solutions) and all results are readable by root only; processes started for a run get an explicit minimal environment; the model's API key never enters the sandbox (the Pi arm reaches the model through a local proxy that adds the key). Dependencies come from a shared read-only cache. Limits of the isolation, stated plainly: the network is not isolated and `/tmp` is shared (no mount namespaces in this container); traces were searched for use of either.
+
+Three hygiene defects were found during the work and closed before the affected data was used; for each, all existing traces were searched and none was affected: a REPL process that inherited the harness's environment, evaluation copies with hidden tests left in a worker's home, and two sub-agent scratch directories with hidden tests that were world-readable for about an hour (journal, "Method note — three hygiene defects").
+
+### 3.4 Budgets and stopping rules
+
+Per run: at most 40 turns; 15 minutes of *compute time* (server-side prompt and generation time plus tool time); 100,000 prompt tokens; a 60-minute wall-clock safety net. Compute time rather than wall-clock time, because all runs queue for one model slot and wall-clock time measures the queue. Per tool call: 180 s default for shell commands, 30 s for evaluations (both adjustable by the model up to a cap).
+
+Per experiment: fixed in advance as tasks × configurations × repetitions; an experiment was stopped early only for defects in the harness or tools (three times, all recorded), never for results.
+
+### 3.5 Metrics
+
+Per run: pass; outcome (finished, turn limit, compute limit, …); turns; prompt, cached, completion and reasoning tokens; compute seconds split into model and tool time; tool calls by tool and by failure kind; diff size; clj-kondo findings before and after; and, from the trace, a **phase attribution**: every turn is assigned to the state the agent was in when it produced it — building, or repairing a reader error, a compile error, a runtime exception or a failing test — by classifying the tool results that preceded it.
+
+Post hoc, for every run: idiom and shape metrics of the final code against the starting point and against the reference solution (splint findings, state-mutating forms, explicit loops, lines of code; `bench/scripts/idiom.clj`).
+
+### 3.6 Statistics
+
+Tasks differ far more than configurations, so configurations are compared **paired by task**: per-task means over repetitions, differences per task, bootstrap confidence intervals over tasks (10,000 resamples), and Wilson intervals for pass rates, exact McNemar tests for paired binary outcomes (`bench.compare`). With 8–17 tasks and 2–3 repetitions these intervals are wide: differences in cost of 25% and more are detectable, differences in pass rate below roughly 15 points are not. Statements are worded accordingly, and every failure was read in full instead of being counted only.
+
+Configurations that are compared were run interleaved in one experiment (same code version, same server load) wherever possible; where an arm was added later this is stated. Every run records a hash of the harness and tool sources and the git commit.

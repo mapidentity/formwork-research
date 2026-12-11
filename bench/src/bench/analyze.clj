@@ -17,9 +17,15 @@
   "Ordered: the first matching class wins when a result is reduced to a single status."
   [[:reader-error #"(?i)EOF while reading|Unmatched delimiter|Syntax error reading source|Invalid token|Unsupported character|Invalid number:|Map literal must contain an even number|Unsupported escape character|does not read as Clojure"]
    [:compile-error #"Syntax error (?:\([^)]*\) )?(?:compiling|macroexpanding)|Unable to resolve symbol|No such var:|No such namespace:|Could not locate \S+ on classpath|did not conform to spec|Can only recur from tail|requires an even number of forms|CompilerException"]
-   [:exec-error #"Execution error|ERROR in \(|Exception in thread|Uncaught exception"]
+   [:exec-error #"Execution error|ERROR in \(|Exception in thread|Uncaught exception|TEST STALLED in|TEST TIMED OUT in|Evaluation (?:timed out|stalled)|did not finish"]
    [:test-fail #"FAIL in \(|[1-9]\d* failures, \d+ errors|\d+ failures, [1-9]\d* errors"]
-   [:tests-pass #"0 failures, 0 errors"]])
+   ;; the condensed reports of clj_test ("… assertions: all passed.") and of the automatic
+   ;; verification ("all 6 pass (10 assertions)") are a clean result like the raw summary line
+   [:tests-pass #"0 failures, 0 errors|assertions: all passed\.|: all \d+ pass \("]])
+
+(def evaluating-tools
+  "Tools whose every call runs project code in a JVM, like `clojure …` through the shell."
+  #{"clj_eval" "clj_test" "clojure_eval"})
 
 (def shell-error #"(?m)^(?:bash|sh): .*(?:command not found|No such file or directory|syntax error|unexpected EOF)|unexpected EOF while looking for matching")
 (def jvm-command #"(?:^|[\s;&|(])(?:clojure|clj|bb|java|lein)\s")
@@ -32,6 +38,8 @@
       (:edit-failed meta) (conj (keyword (str "edit-" (clojure.core/name (:edit-failed meta)))))
       (and (= "bash" name) (re-find shell-error text)) (conj :shell-error)
       (and (= "bash" name) (re-find jvm-command cmd)) (conj :jvm)
+      (evaluating-tools name) (conj :jvm)
+      (re-find #"TEST STALLED in|TEST TIMED OUT in|Evaluation (?:timed out|stalled)|Command timed out after|did not finish" text) (conj :hang)
       (and (= "bash" name) (re-find bash-edit cmd)) (conj :bash-edit)
       (#{:repaired} (keyword (str (:check-status meta)))) (conj :auto-repaired)
       (seq (:check-findings meta)) (conj :diagnostics))))
