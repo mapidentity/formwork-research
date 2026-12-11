@@ -14,7 +14,7 @@
 
 **Passing hidden tests is not the same as correct.** Hidden tests check what the prompt states. Idiom and simplicity were measured by proxies — linter findings, counts of loops and state forms, lines, nesting depth, distance from a reference solution — not by expert review. No human Clojure developer read the generated code for this report.
 
-**Statistical independence.** Repetitions of a task share the task; runs of one experiment share the server's load history. The paired bootstrap over tasks accounts for the first; the second is addressed only by interleaving the configurations of an experiment. Experiment E08 was paused and resumed and its second half ran on a slightly newer code version (the two visible differences are listed in the journal); its results are reported per half as a check.
+**Statistical independence.** Repetitions of a task share the task; runs of one experiment share the server's load history. Pairing by task (t-intervals over tasks, permutation within tasks) accounts for the first; the second is addressed by interleaving the configurations of an experiment and by a cost measure that does not depend on the server's load (Section 3.5). Experiment E08 was paused and resumed and its second half ran on a slightly newer code version (the two visible differences are listed in the journal); its results are reported per half as a check.
 
 **Timing.** All runs queue for one model slot, so wall-clock time measures the queue. The report uses compute seconds (server-side model time plus tool time). Even those depend on load, because prefix-cache hits fell when many conversations were interleaved (Section 3 and journal); token and turn counts do not.
 

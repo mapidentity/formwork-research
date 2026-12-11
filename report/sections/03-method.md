@@ -31,7 +31,7 @@ A **configuration** fixes everything the model sees except the task. Each one ad
 | `full` | `clj_outline`, `clj_replace_form`, `clj_insert_form` | three tools, two guideline lines |
 | `auto`, `auto-repl` | automatic test run after the last change of a turn, on top of `check` resp. `repl` | nothing but tool results |
 | `cmcp-repl`, `cmcp-full` | the tools of clojure-mcp 0.7.0 (REPL profile next to the conventional tools; full default tool set instead of them) | that server's tools, descriptions and instructions |
-| `pi`, `pi+formwork` | the Pi coding agent itself, without and with the extension built here | Pi's own prompt and tools |
+| `pi`, `pi+formwork-next` | the Pi coding agent itself, without and with the extension built here | Pi's own prompt and tools |
 
 Modifiers: `+map` (a generated project map in the system prompt), `@effort` (reasoning effort other than the default).
 
@@ -43,18 +43,22 @@ Three hygiene defects were found during the work and closed before the affected 
 
 ### 3.4 Budgets and stopping rules
 
-Per run: at most 40 turns; 15 minutes of *compute time* (server-side prompt and generation time plus tool time); 100,000 prompt tokens; a 60-minute wall-clock safety net. Compute time rather than wall-clock time, because all runs queue for one model slot and wall-clock time measures the queue. Per tool call: 180 s default for shell commands, 30 s for evaluations (both adjustable by the model up to a cap).
+Per run: at most 40 turns; 15 minutes of *compute time* (server-side prompt and generation time plus tool time, as measured during the run); 100,000 prompt tokens; a 60-minute wall-clock safety net. Compute time rather than wall-clock time, because all runs queue for one model slot and wall-clock time measures the queue. Per tool call: 180 s default for shell commands, 30 s for evaluations (both adjustable by the model up to a cap).
 
 Per experiment: fixed in advance as tasks × configurations × repetitions; an experiment was stopped early only for defects in the harness or tools (three times, all recorded), never for results.
 
 ### 3.5 Metrics
 
-Per run: pass; outcome (finished, turn limit, compute limit, …); turns; prompt, cached, completion and reasoning tokens; compute seconds split into model and tool time; tool calls by tool and by failure kind; diff size; clj-kondo findings before and after; and, from the trace, a **phase attribution**: every turn is assigned to the state the agent was in when it produced it — building, or repairing a reader error, a compile error, a runtime exception or a failing test — by classifying the tool results that preceded it.
+Per run: pass; outcome (finished, turn limit, compute limit, …); turns; prompt, cached, completion and reasoning tokens; compute seconds; tool calls by tool and by failure kind; diff size; clj-kondo findings before and after; and, from the trace, a **phase attribution**: every turn is assigned to the state the agent was in when it produced it — building, or repairing a reader error, a compile error, a runtime exception or a failing test — by classifying the tool results that preceded it. An error counts as unresolved until a test run passes or, for anything but failing tests, until code runs to its end without an error; tests that already fail before the agent's first change (the debugging task) are the task, not an error.
+
+**Compute seconds** in the tables are generation time as the server reports it, plus tool time, plus the prompt-evaluation time the run would have needed with the server to itself (tokens added since its previous request × 0.1635 ms, the measured speed). The prompt time actually spent is not used: a conversation that loses the single slot to another one loses its cached prefix, so that figure measures the neighbours (the cached share of prompt tokens was 95% in the first experiment and 69% when four arms ran side by side). Means of compute time are carried by a few runs with hanging test runs; the tables therefore give medians next to means.
 
 Post hoc, for every run: idiom and shape metrics of the final code against the starting point and against the reference solution (splint findings, state-mutating forms, explicit loops, lines of code; `bench/scripts/idiom.clj`).
 
 ### 3.6 Statistics
 
-Tasks differ far more than configurations, so configurations are compared **paired by task**: per-task means over repetitions, differences per task, bootstrap confidence intervals over tasks (10,000 resamples), and Wilson intervals for pass rates, exact McNemar tests for paired binary outcomes (`bench.compare`). With 8–17 tasks and 2–3 repetitions these intervals are wide: differences in cost of 25% and more are detectable, differences in pass rate below roughly 15 points are not. Statements are worded accordingly, and every failure was read in full instead of being counted only.
+Tasks differ far more than configurations, so configurations are compared **paired by task** (`bench.compare`): per-task means over repetitions and their differences per task, with two readings. A paired t-interval over tasks says what to expect on other tasks like these; with eight tasks it is wide. A permutation test that reassigns the configuration labels at random *within each task* (5,000 draws) uses every run and says whether there is an effect on these tasks at all. Pass rates carry Wilson intervals; paired binary outcomes (the single-shot and edit benchmarks) use exact McNemar tests. With 8–9 tasks and 2–3 repetitions, differences in pass rate below roughly 20 points cannot be established, and statements are worded accordingly; every failed run was read in full instead of being counted only.
+
+**The analysis itself was checked.** Before any result was analysed, a reviewer that had not seen the conclusions was given the analysis scripts and a snapshot of the data and asked to recompute the main numbers independently. It confirmed the cost figures, the paired differences and the repair counts, and found fourteen defects — among them two counters that could only ever be zero, a rule that let `java -version` count as a successful verification, percentile-bootstrap intervals that were too narrow for eight tasks, and a "comments lost" measure that was vacuous because the task repositories contain almost no comments. All were fixed before the tables in this report were produced (journal, 14:08); the fixes changed several interim readings, most visibly the claim of significant cost differences between the arms of the ablation.
 
 Configurations that are compared were run interleaved in one experiment (same code version, same server load) wherever possible; where an arm was added later this is stated. Every run records a hash of the harness and tool sources and the git commit.

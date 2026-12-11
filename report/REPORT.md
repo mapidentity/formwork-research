@@ -1,0 +1,891 @@
+## 1. The question and the approach
+
+**Question.** How can the intelligence, context, computation and correction that an AI model must supply to develop correct, simple, idiomatic Clojure be minimized — in particular for an open-weight model that runs locally?
+
+**Approach.** Treat the question as an engineering measurement problem, not a design exercise:
+
+1. Establish what the model and its server actually do (Section 2).
+2. Build a benchmark of Clojure development tasks with hidden tests, a sandbox, and a minimal agent harness whose every request, response and tool call is logged (Section 3).
+3. Measure the baseline with the tools every general-purpose harness has — read, write, exact-text edit, shell — and attribute every turn of every run to what the agent was doing (Section 4). The attribution, not intuition, decides what to build.
+4. Build the smallest intervention that removes the largest measured cost, evaluate it against the baseline under identical conditions, read the traces of every failure, and iterate (Sections 5 and 7).
+5. Compare with the existing tools for the same purpose and with a real harness (Sections 6 and 7).
+6. Hold tasks out, and evaluate the final configuration on them once (Section 7).
+
+**Roles.** The experimental subject is the locally served model. The author of this report (an AI model of a different family, acting as supervisor) wrote the tasks, the harness and the tools, and analysed the results; it never wrote or repaired task solutions for the subject, and nothing from reference solutions or hidden tests entered the subject's context. Where sub-agents of the supervisor wrote tasks or integration code, their work was validated mechanically and is marked as such.
+
+**Evidence labels.** **[M]** measured here; **[J]** engineering judgment; **[H]** hypothesis that was not tested; **[S]** speculation. Numbers without a label in tables are measurements. All raw data (requests, responses, tool results, diffs, hidden-test output) is in `results/`; the chronological record is `journal/JOURNAL.md`.
+
+**What "minimize" means here.** The model's work is counted in three currencies, in this order of importance for a local deployment (Section 2 explains the order):
+
+- *inference cycles* (turns): each is a round trip, re-reads the conversation and tends to trigger new reasoning;
+- *output tokens* (including reasoning tokens): they cost ≈5 ms each on the measured server, 30 times more than an uncached input token;
+- *input tokens / context*: cheap in time when the prefix is cached, but bounded, and a source of distraction.
+
+Deterministic computation done by tools (parsing, linting, running tests) is counted too — as tool time inside "compute seconds" — but it is the currency we are willing to spend: a test run costs about a second of CPU and no model capacity.
+
+**Where the brief's topics are treated.**
+
+| topic | section |
+|---|---|
+| Clojure-specific opportunities | 5.6 (which properties of the language the design uses), 2 (what the model knows without tools) |
+| Existing ecosystem and prior art | 6; measured comparison with clojure-mcp and Pi in 7.6 and 7.7 |
+| Observed failure modes of the model | 4 (baseline and taxonomy), 8 (trajectories) |
+| Structural editing | 7.4 (edit interfaces compared), 5.3 and 7.2 (delimiter repair) |
+| Idiomatic Clojure | 7.5 |
+| Deterministic tooling | 5 (design), 7.1 (ablation), 7.2 |
+| Context engineering and retrieval | 7.7, 8 |
+| REPL-driven development | 7.1 (what the REPL tools add), 5.2 |
+| Inference optimization | 2, 7.3 |
+| Model specialization | 10 |
+| Harness integration | 7.6, 9, and the product proposal |
+| Alternative architectures | 9 |
+| Recommended architecture and roadmap | 11 |
+| Risks and limitations | 12 |
+| References | after 12; Appendix A reproduction, B defects found in existing software, C experiment index |
+
+
+## 2. The experimental subject
+
+All facts in this section were measured through the provided endpoint with the provided key [M]; details and raw probes are in journal entries E00 and E00b.
+
+| | |
+|---|---|
+| Model | `unsloth/Qwen4-35B-A3B-GGUF`, quantization file `UD-Q3_K_XL` (Unsloth "dynamic" quantization; despite the name, the file's headers show no Q3_K tensors and about 4.3 bits per weight on average), text + vision |
+| Server | Unsloth Studio (API version 2026.12.4), a FastAPI proxy in front of llama.cpp |
+| Context | 109,824 tokens loaded (native 1,048,576); the supplied harness configuration declares 102,400 with at most 16,384 output tokens per response |
+| Concurrency | **one slot**: requests are served strictly one after another |
+| Speed | ≈205–265 output tokens/s; prompt evaluation ≈2,000–5,900 tokens/s; time to first token ≈120 ms |
+| Prefix cache | works, also across interleaved conversations; **disabled when a `seed` is sent** |
+| Sampling defaults | temperature 1.0, top-k 20, top-p 0.95, min-p 0.05 |
+| Reasoning | `reasoning_effort` none / low / high (default) / xhigh; reasoning text is returned separately and kept in context |
+| Tool calls | native format with raw (not JSON-escaped) string parameters; parsed by the server into OpenAI `tool_calls` |
+| Constrained output | JSON schema and GBNF grammars are accepted; a grammar collides with thinking (it is applied inside the reasoning block) |
+| Access | **inference only**. Every management, training, adapter and metrics endpoint answers 403 |
+
+Consequences for the method:
+
+- **No fine-tuning experiments were possible** (no training endpoint, no GPU in the sandbox, no access to weights). Section 10 therefore assesses fine-tuning from the measured failure distribution and specifies a pipeline, as the brief asks for that case.
+- **No seeds.** A seed disables the prefix cache, which would change the cost profile under study. Stochasticity is handled by repetitions and paired statistics.
+- **One slot bounds the experimental capacity** at roughly 700k output tokens per hour regardless of the number of parallel workers. Experiments were sized in output tokens; the whole programme used about N million (Appendix A).
+- **Output tokens dominate latency.** A cached input token is nearly free and an uncached one costs ≈0.2–0.5 ms; an output token costs ≈4–5 ms. For this deployment the order of optimization targets is therefore: fewer inference cycles and output tokens first, input tokens second. The order would differ for a deployment that pays per input token or has no prefix cache.
+- **The JSON-escaping failure class does not exist for this model family.** Code inside tool parameters is emitted raw. Results about edit formats elsewhere that are driven by escaping errors do not transfer.
+
+What the model knows about Clojure without tools was measured in two probes (journal E01, E03):
+
+| probe | effort none | low | high |
+|---|---|---|---|
+| Write one function (MultiPL-E HumanEval-Clojure, 161 problems, prompts repaired — see below), hidden tests pass | 62.1% | 80.1% | 82.6% |
+| … generated code does not read (delimiters) | 6.8% | 0.6% | 1.2% |
+| Predict what an expression evaluates to (130 expressions, 17 categories; ground truth from the REPL) | 43.8% | 70.8% | 77.7% |
+| … no answer: reasoning ran into the 8,192-token limit | 0 | 9 | 15 |
+
+- [M] Thinking is worth about 18 points when writing a function and 27–34 points when predicting evaluation; `high` over `low` buys little (not distinguishable at these sample sizes) for 55–60% more output tokens.
+- [M] Even with thinking the model mispredicts or stalls on more than a fifth of small Clojure expressions (laziness, nil-punning, `partition` and `group-by` results, metadata, numeric edge cases). An evaluator answers these exactly in milliseconds.
+- [M] **Runaway reasoning**: in 9–15 of 130 comprehension items the model reasoned until the token limit about facts as simple as `(conj nil 1)`; the same item re-asked succeeded in ≈150 tokens two times out of three. Those few items consumed 69–74% of all output tokens of the probe.
+- [M] A dataset defect worth knowing: 71 of the 161 MultiPL-E HumanEval-Clojure prompts are not valid Clojure (unescaped double quotes inside the docstring). Scores on the unrepaired dataset understate a model's ability.
+- [M] 80% of single-shot failures are logic errors that static analysis cannot see; clj-kondo flags about a fifth of the failing solutions, and also a latent defect in 8–12% of the *passing* ones (use of `clojure.string` without requiring it).
+
+
+## 3. Method
+
+### 3.1 Benchmark
+
+Three kinds of material, all in `bench/`:
+
+| | what | size | used for |
+|---|---|---|---|
+| Single-shot probes | MultiPL-E HumanEval-Clojure (repaired); own evaluation-prediction set generated from a REPL | 161; 130 | what the model knows without tools (Section 2) |
+| **Agentic tasks, standalone** (`st-*`) | eight small projects (100–400 lines) with visible tests: lazy I/O, concurrency/state, macro, lazy sequences, debugging, namespace rename, idiomatic simplification, feature inside deeply nested code | 8, all development | iteration |
+| **Agentic tasks, storefront** (`sf-*`) | one 15-namespace application (≈1,500 lines of source, 1,100 of tests; malli schemas, multimethods, protocols, macros, EDN configuration, an HTTP layer); each task injects a bug or removes a feature | 17: 9 development, 4 validation, 4 test | iteration on dev; **val and test were not looked at or run until the final evaluation** |
+| Edit items | one file of the storefront + one precise change request + an executable check; ten kinds of change (add a clause, wrap, new binding, change arguments, deep literal, threading, several sites, test edit, new form, delete) | 40 | edit-interface comparison (Section 7.4) |
+
+A task is a directory with the prompt, the initial repository, hidden tests and a reference solution. Rules the tasks obey (checked mechanically by `bench.run validate`): hidden tests fail on the initial state and pass with the reference solution; the prompt is the whole specification (hidden tests check only what it states or any reasonable reading implies); hidden tests *replace* same-named files, so edits to visible tests cannot make a wrong solution pass; nothing in the repository reveals the fix; tests are deterministic and offline. Each repository has a `deps.edn` with a `:test` alias and a two-line `AGENTS.md` saying how to run the tests — what a real project would give an agent.
+
+A run **passes** when the hidden tests are green on a fresh copy of the agent's final workspace in a fresh JVM.
+
+Task authorship: the standalone tasks and the storefront base were written by the supervisor; the storefront tasks and the edit items were written by sub-agents of the supervisor under these rules and validated mechanically (every reference solution passes, every initial state fails; for the edit items additionally 107 hand-written alternative edits: all 41 correct ones accepted, all 66 plausible mistakes rejected).
+
+### 3.2 Harness and configurations
+
+The harness (`bench/src/bench/agent.clj`, ≈200 lines of Babashka) is a plain tool-calling loop over the OpenAI-compatible endpoint: system prompt, task prompt, tools; every response and tool result is logged with token usage and server timings. It imitates the Pi coding agent's defaults (prompt style, four tools, their names and schemas) so that the baseline is the experience of a minimal general-purpose harness; Pi itself is a separate arm (Section 7.6).
+
+A **configuration** fixes everything the model sees except the task. Each one adds one thing to its predecessor:
+
+| id | adds | what the model sees differently |
+|---|---|---|
+| `conv` | — | `read`, `bash`, `edit` (exact text), `write`; generic prompt |
+| `check` | automatic checks after every change to a Clojure file | nothing but tool *results*: same tools, same schemas, same prompt |
+| `repl` | `clj_eval`, `clj_test` | two tools, two guideline lines |
+| `full` | `clj_outline`, `clj_replace_form`, `clj_insert_form` | three tools, two guideline lines |
+| `auto`, `auto-repl` | automatic test run after the last change of a turn, on top of `check` resp. `repl` | nothing but tool results |
+| `cmcp-repl`, `cmcp-full` | the tools of clojure-mcp 0.7.0 (REPL profile next to the conventional tools; full default tool set instead of them) | that server's tools, descriptions and instructions |
+| `pi`, `pi+formwork` | the Pi coding agent itself, without and with the extension built here | Pi's own prompt and tools |
+
+Modifiers: `+map` (a generated project map in the system prompt), `@effort` (reasoning effort other than the default).
+
+### 3.3 Sandbox
+
+Each run executes as its own unprivileged Linux user with a private home (mode 700); file tools are confined to the workspace; all processes of the user are killed and its home is emptied between runs; the task directory (hidden tests, reference solutions) and all results are readable by root only; processes started for a run get an explicit minimal environment; the model's API key never enters the sandbox (the Pi arm reaches the model through a local proxy that adds the key). Dependencies come from a shared read-only cache. Limits of the isolation, stated plainly: the network is not isolated and `/tmp` is shared (no mount namespaces in this container); traces were searched for use of either.
+
+Three hygiene defects were found during the work and closed before the affected data was used; for each, all existing traces were searched and none was affected: a REPL process that inherited the harness's environment, evaluation copies with hidden tests left in a worker's home, and two sub-agent scratch directories with hidden tests that were world-readable for about an hour (journal, "Method note — three hygiene defects").
+
+### 3.4 Budgets and stopping rules
+
+Per run: at most 40 turns; 15 minutes of *compute time* (server-side prompt and generation time plus tool time); 100,000 prompt tokens; a 60-minute wall-clock safety net. Compute time rather than wall-clock time, because all runs queue for one model slot and wall-clock time measures the queue. Per tool call: 180 s default for shell commands, 30 s for evaluations (both adjustable by the model up to a cap).
+
+Per experiment: fixed in advance as tasks × configurations × repetitions; an experiment was stopped early only for defects in the harness or tools (three times, all recorded), never for results.
+
+### 3.5 Metrics
+
+Per run: pass; outcome (finished, turn limit, compute limit, …); turns; prompt, cached, completion and reasoning tokens; compute seconds split into model and tool time; tool calls by tool and by failure kind; diff size; clj-kondo findings before and after; and, from the trace, a **phase attribution**: every turn is assigned to the state the agent was in when it produced it — building, or repairing a reader error, a compile error, a runtime exception or a failing test — by classifying the tool results that preceded it.
+
+Post hoc, for every run: idiom and shape metrics of the final code against the starting point and against the reference solution (splint findings, state-mutating forms, explicit loops, lines of code; `bench/scripts/idiom.clj`).
+
+### 3.6 Statistics
+
+Tasks differ far more than configurations, so configurations are compared **paired by task**: per-task means over repetitions, differences per task, bootstrap confidence intervals over tasks (10,000 resamples), and Wilson intervals for pass rates, exact McNemar tests for paired binary outcomes (`bench.compare`). With 8–17 tasks and 2–3 repetitions these intervals are wide: differences in cost of 25% and more are detectable, differences in pass rate below roughly 15 points are not. Statements are worded accordingly, and every failure was read in full instead of being counted only.
+
+Configurations that are compared were run interleaved in one experiment (same code version, same server load) wherever possible; where an arm was added later this is stated. Every run records a hash of the harness and tool sources and the git commit.
+
+
+## 5. Design: deterministic help that arrives without being asked for
+
+The prototype is called **formwork** (working name; `formwork/` in the repository). It is a small Clojure/Babashka library with a command-line interface; a Pi extension and an MCP server are thin adapters over the CLI. Everything in it is deterministic, and nothing in it calls a model.
+
+### 5.1 Principles
+
+Each principle below is the residue of a measurement or of a defect found in a trace; the evidence is in Sections 4, 7 and 8.
+
+1. **Answers before questions.** After a change, the model's next questions are predictable: does it still read, does it still compile, do the tests still pass, what did I break. Whatever can answer them deterministically is run at once and its answer is appended to the result of the tool the model just used. Help that the model has to decide to call is called inconsistently; help that rides on tool results always arrives, needs no tool schema and no prompt text, and works in any harness that lets a third party post-process tool results.
+2. **Never silent.** Every automatic change to a file is reported with the changed lines *as they are now*. A repair the model cannot verify at a glance costs more turns than it saves (it re-reads the file and distrusts later results).
+3. **Indentation is the witness of intent; delimiters are the thing to fix.** The model keeps indentation right far more reliably than it counts closing delimiters. Repairs change closers only, only where the reader fails, only at line ends, and refuse when the evidence is ambiguous.
+4. **Deltas, not states.** Report what *this change* introduced: new diagnostics, newly failing tests, tests that now pass. Pre-existing problems and unchanged failures are mentioned in one line or not at all.
+5. **Judge finished thoughts.** When the model sends several edits to one file in one turn, the intermediate states are not checked; one check runs after the last edit, and the test run after the last tool call of the turn.
+6. **Bounded output, complete signal.** Test reports are condensed to totals plus location, expected/actual and project stack frames per failing assertion; values are printed with length and depth limits (an infinite sequence in a failing assertion must not hang the run); a hang is stopped and replaced by a report of what each thread is waiting for.
+7. **A fresh JVM for the truth, a persistent REPL for speed.** Test results that the model will rely on come from a fresh process; exploration happens in a REPL that reloads changed namespaces safely.
+8. **No new habits required.** The core benefit must not depend on the model learning tool names: with the same four conventional tools and the same prompt, only the tool results differ.
+
+### 5.2 Components
+
+| component | what it does | where |
+|---|---|---|
+| Delimiter check and repair | reads the file (edamame); when it does not read, infers the closing delimiters of the affected top-level forms from indentation and rewrites only those; reports each changed line | `formwork.repair`, `formwork.infer` |
+| Nesting note | for code that reads but whose indentation disagrees with its delimiters, says which line is indented as part of which form and where the delimiters end that form | `formwork.repair/indentation-mismatches` |
+| Diagnostics delta | runs clj-kondo on the changed file with the project's analysis cache; keeps two tiers — *broken* (will not compile or run: unresolved symbol, wrong arity, …) and *suspicious* (very likely a bug: unused value, unused binding, misplaced docstring, …) — and reports only findings the change introduced | `formwork.lint`, `formwork.check` |
+| Changes made through the shell | a snapshot of all Clojure files lets the same check run for files changed by `sed`, heredocs or scripts | `formwork.project` |
+| Automatic verification | after the last change of a turn runs the project's tests in a fresh JVM and reports: all pass (one line) / newly failing and now passing tests with the details of failures not shown before / no change (one line) / does not load (compiler message) / hang report | `formwork.verify` |
+| JVM guard | one entry in the user-level `deps.edn` puts a `user.clj` on the classpath of every Clojure JVM; when `clojure.test` gets loaded it abbreviates failure reports and starts a watchdog that stops a stalled test (no CPU use while the test thread waits without timeout on a promise, future, lock, latch or queue) with a per-thread report — for test runs started in any way, including `clojure -M:test` in a shell | `resources/formwork/guard/user.clj`, `test_guard.clj`, `hang.clj` |
+| `clj_eval` | persistent project REPL: reloads changed namespaces and their loaded dependents in dependency order after removing their old definitions, refuses to evaluate on top of a namespace that failed to load, runs each evaluation on a watched thread with timeout and stall detection, limits output | `resources/formwork/repl_server.clj`, `formwork.repl` |
+| `clj_test` | the project's own test command in a fresh JVM with the guard; condensed report | `formwork.testout` |
+| `clj_outline`, `clj_replace_form`, `clj_insert_form`, `replace-sexp` | reading and editing by top-level form (addressed by name) or by expression (whitespace-insensitive match of complete forms); every edit goes through the same checks | `formwork.forms` |
+| CLI | every capability as a plain command (`after-edit`, `after-command`, `verify`, `eval`, `test`, `outline`, `replace-form`, …, `guard on/off`, `mcp`) with text or JSON output and meaningful exit codes | `formwork.cli` |
+| Pi extension | hooks on `tool_call`/`tool_result`/`message_end`: runs `after-edit`, `after-command` and `verify` at the right moments and appends their output; registers `clj_eval` and `clj_test` (optionally the form tools) | `adapters/pi/formwork.ts` |
+| MCP server | the tools over stdio; since an MCP server cannot see the harness's own edits, the pending checks run before every tool call and their note is put in front of the result | `formwork.mcp` |
+
+Size: about 2,250 lines of Clojure for the library and CLI, 640 lines that run inside the project's JVM, 260 lines of TypeScript for the Pi extension. Runtime dependencies: Babashka (which bundles edamame, rewrite-clj and cheshire), clj-kondo, a JVM with the Clojure CLI for the project itself. The full tool definitions (six tools) are 3.5k characters.
+
+### 5.3 The repair engine
+
+The engine applies one rule — *a line that starts at column x closes every form opened at or to the right of x on earlier lines* — but only to **trails**: the run of closing delimiters at the end of a line (including lines that hold nothing else). A closer in the middle of a line is never moved. This is the restriction parinfer itself makes and that a widely used Clojure port does not; the difference produced a wrong repair in a development run with the first version of the tool (Section 7.2).
+
+The repair is refused, and the reader's message passed on unchanged, when: a mid-line closer does not match its opener; a top-level form ends in the middle of a line with code after it; an indented line lies outside every form; the form contains tabs or an unterminated string; a character-literal-like token from another language is present (`'['`, the cause of a balanced-but-wrong repair in an early experiment); more than two lines of one top-level form would change; or the result still does not read. Scope is the top-level forms that fail to read, never the whole file: healthy code whose formatting is unconventional is not touched.
+
+Example of what the model sees after an `edit` that lost a parenthesis:
+
+```
+Successfully replaced text in src/rules/engine.clj.
+
+Unbalanced delimiters were fixed automatically to match the indentation — line 206: added `)`. That line now reads:
+206|             (lookup facts path))))
+```
+
+Accuracy is measured in Section 7.2, on synthetic damage with known ground truth and on the model's own errors: every repair made in a run is logged with the text the model produced, and all of them were read.
+
+One known ambiguity remains: when the model wraps existing lines in a new form and does not re-indent them, the indentation says the new form ends at once. The repair then closes the new form on its first line. The note shows that line, and clj-kondo usually adds "missing body" or an unresolved symbol; nothing stronger was built because the case did not cost runs in the experiments.
+
+And one blind spot: a missing *opening* delimiter cannot be told from an extra closing one. The repair removes the closer, and the code then reads with a structure the model did not mean. ⟨This happened once in the N repairs of the evaluation runs (Section 7.2): the diagnostics appended to the same tool result named the real defect, and the repair cost two turns.⟩
+
+### 5.4 What the model sees: examples from the runs
+
+All excerpts are verbatim from traces of E08 and E08b (run and turn in brackets); each was appended to the result of the tool call that caused it.
+
+A diagnostics delta — only what the edit introduced [`check` st-02 r2, turn 3]:
+
+```
+clj-kondo found 1 new problem in src/kv/cache.clj:
+  58:18 error: Unresolved symbol: compare-and-swap
+```
+
+A file that does not read for a reason other than delimiters — nothing is repaired, the reader's message is passed on [`check` st-02 r2, turn 6]:
+
+```
+WARNING: this file does not read as Clojure — syntax error: Nested fn literals not allowed. at 49:39. Nothing in it can be loaded until this is fixed.
+```
+
+Code that reads but whose nesting contradicts its indentation — reported, never changed [`full` st-02 r1, turn 5]:
+
+```
+Check the nesting — the code reads, but indentation and delimiters disagree: line 65 `) "a should not block on b's in-flight load")` is indented as part of `(future (cache/fetch! c :a (fn [_] (rese…` (line 63), but the delimiters end that form on line 65.
+```
+
+Automatic verification after the last change of a turn (`auto` and above) — a first result with what changed since the previous run, code that does not load, nothing new, and done [`auto-repl` st-02 r3, turns 5 and 11; `auto` st-08 r3, turn 29; `auto-repl` st-01 r1, turn 3]:
+
+```
+Tests were run automatically after your changes: 0 failures, 3 errors in 1 of 3 tests (now passing: nil-values-are-cached, fetch-loads-once-per-key).
+
+ERROR in (invalidate-and-inspect) (RT.java:577)
+expected: (= #{:b :a} (cache/cached-keys c))
+  actual: java.lang.IllegalArgumentException: Don't know how to create ISeq from: clojure.lang.Atom
+    kv.cache$cached_keys.invokeStatic (cache.clj:55)
+    …
+```
+```
+Tests were run automatically after your changes, but the code does not load:
+Syntax error (IllegalArgumentException) compiling recur at (kv/cache.clj:23:31).
+Mismatched argument count to recur, expected: 1 args, got: 0
+```
+```
+Tests were run automatically after your changes: no change - still 1 failure, 0 errors in 1 of 4 tests (validate-test).
+```
+```
+Tests were run automatically after your changes: all 1 pass (3 assertions).
+```
+
+A hang, stopped after 20 seconds instead of at the tool's time limit, with what each thread is waiting for (any configuration with the guard; here a test run the model started itself through the shell) [`check` st-02 r2, turn 10]:
+
+```
+TEST STALLED in kv.cache-test/concurrent-fetch-runs-loader-once (running for 20 s): it waits for something that never happens - nothing in the JVM has used the CPU for 20 s. The run was stopped.
+Threads inside project code:
+  thread "main" - deref of a promise that nobody has delivered
+      kv.cache-test/fn (cache_test.clj:27)
+      kv.cache/run-loader! (cache.clj:30)
+      kv.cache/run-loader! (cache.clj:24)
+      kv.cache/fetch! (cache.clj:60)
+```
+
+### 5.5 What was deliberately not built
+
+- **No model calls inside tools** (no sub-agents, no LLM-written summaries): they multiply load on the single model slot and make results harder to attribute.
+- **No new edit format as the primary path.** The exact-text edit the model already uses lands most of the time (Section 7.4); the checks make its failures cheap. Form-level tools are offered as an option, not as a replacement.
+- **No project-wide re-formatting, no automatic style fixes.** They enlarge diffs and change text the model has in its context.
+- **No retrieval system.** On projects of the size studied the model finds what it needs with `grep` and a generated one-page map (Section 7.7); nothing suggested that embedding search would pay.
+- **No constrained decoding.** Grammars collide with the model's reasoning phase on this server (Section 2), and after repair the reader-error rate left nothing for a grammar to win.
+
+### 5.6 Which properties of Clojure the design uses
+
+| property of the language or its ecosystem | what it makes possible | used here |
+|---|---|---|
+| Code is a tree of delimited forms and is conventionally indented | structure is written down twice, in delimiters and in indentation: an unbalanced file can be repaired from the second witness, and a disagreement between the two can be detected in code that reads | repair and nesting note (5.3; measured in 7.2) |
+| Top-level forms are small, named units | reading, editing and listing by definition name instead of by line range; an exact outline of a file costs milliseconds | `clj_outline`, `clj_replace_form`, `clj_insert_form` as an option (measured in 7.4) |
+| A live image: REPL, vars, reloading | asking the runtime instead of simulating it — the model predicts the value of small expressions correctly in only 44–78% of cases (4.3) — and trying a function without starting a process | `clj_eval` with safe reload |
+| The reader and the rewriter are libraries (edamame, rewrite-clj) and the syntax is small | lexer, repair, form addressing and layout-preserving edits in about 750 lines; results as data | throughout |
+| Static analysis of names and arities needs no type system and no classpath | clj-kondo reports unresolved symbols, wrong arities and unused bindings for one file in milliseconds | lint delta after every change |
+| `clojure.test` is ordinary functions and a multimethod | condensed failure reports, print limits and a watchdog can be installed from outside the project, for test runs started in any way | JVM guard |
+| The JVM can be inspected from inside (thread states, CPU time per thread) | a hang is not only stopped but explained: which thread waits for what, at which line of project code | stall diagnosis |
+| `ns` forms declare dependencies | exact reload order after a change; a project map of namespaces and vars without any index or embedding | reload; `+map` (7.7) |
+| Immutable values and pure functions | speculative evaluation in the REPL is safe to repeat; small units are verifiable in isolation | relied on, not measured separately |
+| Schemas and specs are data (malli, spec) | schema-aware checking and retrieval | not used [H] |
+| Macros, code as data | macro expansion as an explanation in the REPL | available through `clj_eval`; not measured |
+| Laziness | here a hazard: an infinite sequence in a failing assertion or a forgotten `doall` | handled by print limits and the watchdog (4.2) |
+
+
+## 6. Prior art and what it leaves open
+
+This section condenses four desk-research reports dated 2026-12-11: 01 (model and server), 02 (Clojure-specific AI tooling), 03 (agent harnesses) and 04 (research literature). A pointer such as "(02 §1.5)" names the report and its section. Reports 02 and 03 executed no code from the tools they describe: behaviour was read from source, tests and documentation at the stated commits, and 02's own measurements used only the sandbox's Babashka and clj-kondo (02 How to read this report; 03 header). Report 04 ran no experiment (04 header). Labels are used where the distinction matters: **[source]** behaviour the reports read from code or documentation; **[own run]** a measurement the reports made themselves; **[published]** a third-party number with a stated method, not re-run; **[author claim]** a statement by a tool's author; **[anecdote]** a practitioner report without a protocol. Model names are quoted as the reports give them; they call this project's experimental model "Qwen4-35B-A3B". Star counts are approximate (02 §11).
+
+### 6.1 Landscape
+
+**MCP servers with REPL and structural editing.** bhauman/clojure-mcp is a JVM MCP server attached to the project's nREPL (release 0.7.0, HEAD 2026-12-03, about 793 stars, EPL-2.0) (02 §11.1). Its full profile offers `clojure_edit` (a top-level form addressed by `form_type` and `form_identifier`; replace, insert before, insert after), `clojure_edit_replace_sexp`, a collapsed `read_file`, `file_edit`, `file_write`, `clojure_eval` and `paren_repair` (02 §1.3–1.5) [source]. Since release 0.6.0 (README change of 2026-10-03) the README recommends the three-tool `:repl` profile and calls the editing tools "in maintenance mode and on a long path to deprecation", because "Current frontier models (recent Claude models in particular) edit Clojure reliably with the built-in editors of Claude Code and Codex"; it keeps them for anyone "driving a model that does struggle with Clojure edits" (02 §1.1) [author claim]. The repository does not mention Ollama, Qwen, llama.cpp or local models (02 §9.1, App. B.1) [source]. kmetia/kmet-agent carries a Babashka port of the same editors (`clj_edit.clj`, 1,589 lines, EPL-2.0) (02 §6.8, §10.1) [source].
+
+**Hook- and CLI-based approaches.** bhauman/clojure-mcp-light (v0.2.3, about 199 stars, EPL-2.0; README: "This is not an MCP.") consists of three Babashka programs: `clj-nrepl-eval`, `clj-paren-repair-claude-hook` and `clj-paren-repair` (02 §2.1) [source]. Its author now writes "I no longer run the paren repair hooks myself" and recommends the package mainly for `clj-nrepl-eval` (02 §2.1) [author claim]. licht1stein/brepl (v2.8.0, about 70 stars, MPL-2.0) pairs a CLI eval with Claude Code and ECA hooks that balance files with borkdude/parmezan and reload them (02 §6.2) [source]. nrepl/neorepl (0.6.0, created 2026-10-09, about 22 stars, EPL-1.0; "It's not at 1.0 yet") is an nREPL client delivered as CLI, MCP server and skill, with `eval`, `load`, `doc`, `source`, `where`, `refs`, `apropos`, `reload`, `test`, `retest`, `pst`, `interrupt` and `check [--fix]` (02 §6.2) [source]. Template packs (berzileux/clojure-ai-pack, JoinIn-AI/clojure-agent-starter) add a paren-repair hook and a clj-kondo hook that blocks on errors (02 §9.4) [source].
+
+**Editor-integrated assistants.** editor-code-assistant/eca (0.178.0, about 1,069 stars, Apache-2.0) is an editor-neutral agent server with a headless `eca-cli`. Although written in Clojure, it ships no structural editing, paren balancing, clj-kondo, formatter, nREPL evaluation or Clojure idiom prompt (02 §3.4) [source]; its relevance is as a host whose hooks and modules can rewrite tool input and output and replace built-in tools (03 §6.3). BetterThanTomorrow/calva-backseat-driver (package version 0.0.51, about 67 stars, MIT) exposes eight tools, among them `clojure_edit_files`, `clojure_evaluate_code`, `clojure_load_file`, `clojure_balance_brackets`, `clojure_symbol_info` and `clojuredocs_info`, and returns a lint delta with every edit; "It cannot run headless without VS Code." (02 §6.1) [source].
+
+**LSP-based setups.** clojure-lsp (release 2026.10.15, about 1,326 stars, MIT) has no MCP or agent interface, and its 66 refactorings are addressed by URI and 0-based position (02 §4.1, §9.5) [source]. It reaches agents through bridges such as oraios/serena (`find_symbol`, `replace_symbol_body`, `insert_after_symbol`, `rename_symbol`; application code GPL-3.0-or-later) and dazld/cclsp, through Claude Code LSP plugins, and through harnesses that append LSP diagnostics to edit results themselves: OpenCode V1 (error severity only, at most 20 per file) and crush (02 §4.1; 03 §3.5, §C.2) [source]. Cold starts of tens of seconds and 0.6–4 GB of memory are maintainers' figures, not measurements (02 §9.5).
+
+**Guidance artifacts.** Skills, rules and agent files are the most numerous family: iwillig/clojure-skills and its successor iwillig/clojure-system-prompt (one always-loaded prompt instead of a skill library), just-sultanov/clojure-skills (eight skills and the only skill benchmark found), humorless/clj-native-agent, Backseat Driver's bundled skills, clojure-mcp's `LLM_CODE_STYLE.md` (02 §7.1, §9.7) [source]. They agree on a core (evaluate early, do not hand-balance delimiters, run a deterministic gate after each edit) and contradict each other on REPL-first versus file-first and on skills versus an always-loaded prompt (02 §9.7).
+
+**Clojure-aware agents and harness packages.** hugoduncan/psi (pre-1.0) has `edit-clj`, a structure-matched replace built on rewrite-clj with "no delimiter repair and no formatting" (02 §5.1) [source]. The Pi packages pi-clojure and pi-clojure-mcp offer evaluation, port discovery and paren repair as model-invoked tools; "None intercepts Pi's own `edit`/`write` calls to repair or validate deterministically, although Pi's extension API permits it" (02 §5.2). A second generation, built in the second half of 2026 for cheaper and local models, adds deterministic gates instead of removing them: yogthos/dirge (Rust, GPL-3.0; "Built to keep weaker/cheaper models on the rails"), yogthos/samizdat (GPL-3.0, written in the Jolt dialect), jlt-commons/jolt-lsp (Jolt only), kmet-agent, and Blockether's vis with clj-parinferish (02 Executive summary, §6 headline findings, §6.3, §6.8, §11.1) [source].
+
+**Other Lisps.** cl-ai-project/cl-mcp (Common Lisp, 4.0.0, MIT) is the one mature form-addressed implementation outside Clojure (`lisp-edit-form`, `lisp-patch-form`, `lisp-check-parens`, `lisp-read-file`); Gerbil Scheme's gerbil-mcp refuses plain text edits unless the whole result balances; "The Emacs Lisp ecosystem has no form-addressed edit tool at all" (02 §7.3.1, §11.1) [source]. masatoi/cl-harness contributes the only measured runs of form-level edit tools on local models of about 35B parameters (02 §11.2).
+
+### 6.2 What is already solved, by whom
+
+Cells restate behaviour the reports read from source. Column headers carry the default pointer; a cell adds one only where the fact comes from elsewhere. A bare "no" rests on the coverage tables in 02 §9.4 and §11.2; "n.f." means not found in the source reports. The last column repeats this project's component list and is not an assessment.
+
+| Capability | clojure-mcp (02 §1) | clojure-mcp-light (02 §2) | ECA (02 §3; 03 §6) | clojure-lsp-based setups (02 §4; 03 §3.5) | Calva Backseat Driver (02 §6.1) | brepl + parmezan (02 §6.2) | neorepl (02 §6.2) | formwork (this project) |
+|---|---|---|---|---|---|---|---|---|
+| Delimiter repair after edits | yes, inside its own tools only: Parinfer Indent Mode on the input of `clojure_edit`, `clojure_edit_replace_sexp`, `file_edit`, `file_write`; `paren_repair` on call | yes: Claude Code hook on Write and Edit; whole text, Indent Mode; file restored if unfixable | no in core; hooks or modules could add it (02 §11.2) | n.f. | no automatic repair since v0.0.23: refusal plus `balanced-code` suggestion | yes: hooks run parmezan over the whole file, also for files changed through Bash | only on explicit call: `check --fix` | yes, after every edit: own indentation-based engine; closing delimiters at line ends only; only top-level forms that do not read; refuses ambiguous cases; reports changed lines |
+| Lint / diagnostics after edits | no: clj-kondo removed 2025-11-13 | no | no; `eca__editor_diagnostics` only on request and with an editor attached | yes where the host forwards them: OpenCode V1 (errors only), crush, Serena, Claude Code LSP plugins | yes: `new-problems` / `resolved-problems` in the edit result, from clojure-lsp, wait up to 2 s | no | no | yes: clj-kondo delta appended to edit results |
+| REPL evaluation | yes: `clojure_eval` | yes: `clj-nrepl-eval` CLI | no project REPL tool; via MCP or shell (02 §11.2) | no (02 §11.2) | yes: `clojure_evaluate_code`, through Calva | yes: CLI, new socket per call, no session | yes: `eval` as CLI command and MCP tool | yes: `clj_eval`, persistent project REPL |
+| Namespace reload handling | no; the tool description says to use `:reload` (02 §1.6, §1.9) | no | no | no | partial: separate `clojure_load_file` | partial: `load-file` of every changed file after each tool call | on call: `reload` (optionally with tools.namespace), `load` | yes: safe reload of changed namespaces |
+| Structural / form-level editing | yes: `clojure_edit`, `clojure_edit_replace_sexp`; maintenance mode | no | no: `eca__edit_file`, text match in four tiers | partial: Serena `replace_symbol_body`, `insert_after_symbol`; clojure-lsp refactorings by position | yes: `clojure_edit_files`, target given by line and first-line text, batched | no | no | yes: `clj_replace_form`, `clj_insert_form`, `replace_sexp` |
+| Test running, output condensation | no | no | no | n.f. | no | partial: optional Stop hooks can run tests; condensation n.f. | partial: `test`, `retest`; `pst` without tooling frames | yes: `clj_test` (fresh JVM, condensed); JVM guard abbreviates clojure.test failure output, also for tests started through bash |
+| Hang / timeout diagnostics | timeout (default 20 s), then nREPL `interrupt`; a wedged connection is abandoned after 60 s more (02 §1.6) | timeout (default 120 s), then interrupt (02 §2.3) | n.f. | n.f. | no eval timeout or interrupt found | no timeout on eval | timeout (MCP default 60 s), then interrupt | yes: timeouts; stall diagnostics reporting what each thread waits for; hanging tests stopped with a thread report |
+| Automatic verification after edits | no: no lint, load or test run follows an edit (02 §1.9) | no: delimiter balance only (02 §2.5) | no in core | diagnostics only | lint delta only | partial: reload after every change; Stop hooks can require tests before the agent stops | no: every check is an explicit call | yes: project tests run after the last file-changing tool call of a turn; delta-style result appended |
+| Project overview / context tools | full profile: collapsed `read_file`, `clojure_inspect_project`, `deps_grep`, `deps_read`; code indexer removed 2026-06 (02 §1.3, §1.7) | no | generic: `eca__directory_tree`, `eca__grep` | yes: Serena `get_symbols_overview`, `find_symbol`, `find_referencing_symbols` | partial: `clojure_symbol_info`, `clojure_repl_output_log` | no | partial, runtime only: `where`, `refs`, `apropos` | `clj_outline`; optional generated project map (measured, Section 7) |
+| Docs / API lookup | partial: helper functions called through `clojure_eval` (`doc-symbol`, `source-symbol`, `find-symbols`); dedicated symbol tools removed 2025-11-12 (02 §1.6, §1.7) | no dedicated command | n.f. | partial: LSP `hover`; clojure-lsp's ClojureDocs request reads a mirror frozen since 2024-12 (02 §6.7) | yes: `clojure_symbol_info`, `clojuredocs_info` | n.f. | yes, for loaded code: `doc`, `source` (02 §9.5) | no dedicated tool; `doc`, `source`, `apropos`, `dir` are referred into the `clj_eval` namespace |
+| Idiom guidance | prose: `LLM_CODE_STYLE.md`, edit-tool prompt (02 §1.8) | no | carriers only: path-scoped rules, skills, `AGENTS.md`; no Clojure idiom prompt (02 §3.4, §3.6.4) | custom linters possible; none delivered to agents (02 §9.7) | prose: bundled skills with numeric thresholds | skill only (02 §11.2) | skill only (02 §11.2) | none in the product; prompt, examples, linter feedback and a review pass were measured (Section 7) |
+
+First, the table records existence, not effectiveness: under "Evidence with small / local models" 02 enters "none" for clojure-mcp, clojure-lsp, Backseat Driver, brepl and neorepl (02 §11.2). Second, the reports find no prior tool that joins the rows: "No tool for ordinary JVM Clojure, outside VS Code, composes *read check → safe repair → scoped format → lint delta → reload → focused tests* and returns one compact verdict in the edit result. Every piece exists separately" (02 §10.2). Third, one ECA detail on which the two desk reports disagreed was settled by reading the source (commit `c815a32a`, 2026-12-10): the exact-match tier of `eca__edit_file` replaces the *first* of several identical matches without a warning (`text_match.clj`: `try-exact-match` → `string/replace-first`; the test says "So it will replace first occurrence only, not detect ambiguity"); only the normalized, flexible and regex tiers refuse an ambiguous match.
+
+### 6.3 How existing tools handle the delimiter problem
+
+Three mechanisms are in use (02 §6.11, §9.3) [source]:
+
+- *Indentation-driven* (Parinfer Indent Mode): indentation is trusted and closing delimiters are re-derived from it. clojure-mcp uses a Java port (`org.clojars.oakes/parinfer 0.4.0`), clojure-mcp-light uses `parinfer-rust` when it is on the PATH and parinferish 0.8.0 otherwise, Backseat Driver uses the npm `parinfer` package, and neorepl has its own implementation (02 §1.5, §2.2, §6.1, §6.2).
+- *Reader-guided*: borkdude/parmezan (a 47-line core) re-reads with edamame and inserts the expected closer at the reader's error position, or deletes an unexpected one, until the text parses; indentation is ignored (02 §6.2, §6.11, §10.1).
+- *Restricted repair, otherwise refusal*: dirge, samizdat with jolt-lsp, kmet-agent, and vis with clj-parinferish repair only where existing code cannot change parent, and otherwise refuse with positions (02 §9.3).
+
+| Tool | Engine | What it may rewrite | When it runs | What the model is told | When it refuses | Source |
+|---|---|---|---|---|---|---|
+| clojure-mcp | edamame detection, Parinfer Indent Mode, accepted if the result re-parses | the whole text passed to the tool | inside `clojure_eval`, `clojure_edit`, `clojure_edit_replace_sexp`, `file_edit`, `file_write`; `paren_repair` on call | the unified diff of the edit; a separate repair notice is not described | "Delimiter errors detected in Clojure code and automatic repair failed." | 02 §1.4, §1.5 |
+| clojure-mcp-light hook | edamame detection, Indent Mode (`parinfer-rust` or parinferish), accepted if it re-parses | whole `content` of a Write; whole file after an Edit | Claude Code `PreToolUse` (Write, through `updatedInput`) and `PostToolUse` (Edit, file rewritten in place); `MultiEdit` not handled | nothing on success; a reason only when the repair fails (checked in the hook source, see text) | Write denied; after an Edit the file is restored from backup and the call blocked | 02 §2.2, §9.4; 03 §11.3 |
+| brepl + parmezan | reader-guided | the whole resulting file | Claude Code `PreToolUse` on Edit, Write and Bash; `PostToolUse` after every tool, changed files found by modification time | "Fixed brackets in ..." or "Error in ...: ..." | only when parmezan throws: "Syntax error in <file>: unable to auto-fix delimiter errors" | 02 §6.2, §6.11 |
+| Calva Backseat Driver | Parinfer Indent Mode used as a checker | nothing (since v0.0.23) | on every eval, replace, insert, create and append input | error text plus a `balanced-code` suggestion to resubmit | "any input Parinfer would alter is rejected" | 02 §6.1, §6.11 |
+| neorepl `check --fix` | own lexer plus indentation; inserts and deletes closers | "only touches the top-level forms that don't balance" | explicit call only (CLI or MCP `check`) | the check report; the skill adds: "Read the result: it trusts the indentation, so a line indented wrong ends up in the wrong form." | unterminated strings; tabs in the indentation of a form it would change | 02 §6.2, §6.11 |
+| kmet-agent | parinferish as tokenizer, own closing rules | drops stray closers, closes unclosed openers at the end of their indentation block; "No existing delimiter or token is ever moved" | explicit `clojure_paren_repair`; before `clojure_eval`; hook around generic `write` and `edit` | veto text for `write`; delimiter report appended to `edit` | unparseable `write` is vetoed | 02 §6.8, §6.11 |
+| vis-lang-clojure + clj-parinferish | Parinfer candidate plus full reader verdict | delimiters may only be added, on lines the call edited; other text and line count unchanged | after each edit block; before `repl_eval` | yes; each refusal has its own reason | everything outside those conditions | 02 §6.3, §6.11 |
+| jolt-lsp `syntax` / samizdat | own reader-level `vet` | closers appended at a trailing truncation; trailing over-close trimmed; indentation used only if "EVERY change is an INSERTED DELIMITER" and the result reads | every agent-authored text; samizdat repairs only text wholly authored in the call | for example "auto-closed N unclosed delimiter(s) at a trailing truncation: appended `))`. If that placement is wrong, resend the corrected text." | mid-file imbalance, mismatched closer, unterminated string: refused with line and column | 02 §6.3, §9.3 |
+| dirge write gate | tree-sitter parse, trailing-only repair | closers appended at end of file for a trailing truncation; trailing extra closers trimmed | every writer tool, before bytes reach disk | `Repaired {note}` / `Rejected {message}` | any case that could re-parent a top-level form; stands down if the file was already broken | 02 §6.3, §6.11 |
+| cl-mcp `lisp-edit-form` (Common Lisp) | own Parinfer-like indent mode | the submitted form | inside the edit tool | "Repairs are never silent": `WARNING: …`, `Changed lines:`, `--- repaired form ---`; names forms moved to a different parent | `lisp-patch-form` "Does NOT auto-repair parentheses" | 02 §7.3 |
+| formwork (this project) | own indentation-based inference | closing delimiters at line ends, in top-level forms that do not read | after every edit | always: which lines changed | ambiguous cases | Background |
+
+**Limits by construction.** Indent Mode "yields *a* balanced reading consistent with the indentation"; if the indentation is wrong, the result is balanced, structurally different, and unnoticed by the pipeline (02 §1.5; stated there as a property of the algorithm, not measured). For the reader-guided approach, 02 ran four single-mistake cases through its own re-implementation, not parmezan's code: all four came out balanced but wrong, and two loaded without error (one defined `g` inside `f`, one turned an else-branch into a second body form); clj-kondo flagged all four, those two only as warnings ("inline def", "Missing else branch.") (02 App. A.2) [own run]. Parinfer itself was not run on these cases (02 App. B.2).
+
+**Reported numbers.** The clojure-mcp-light author's hook log counts 829 Writes and Edits, 35 of them (4.2 %) with delimiter errors, all 35 "fixed"; 02 notes that "fixed" means the text re-parses and that model and period are not stated (02 §2.2) [author claim, self-reported log]. A code comment in brainyard-jolt says that "of 25 unbalanced bodies haiku wrote ... the code was indented right in nearly every one and a line's run of closers was one short, one long, or in the wrong order" (02 §9.3) [author claim, no protocol]. One user estimates that repair per top-level form "works arround 80% of the time" (02 §7.2.2) [anecdote]. No study measures how often a repair restores the intended structure (04 §10).
+
+**Failure reports.** Backseat Driver added balancing before evaluation in v0.0.17 (2025-08-13) and withdrew silent use of repaired code in v0.0.23 (2025-10-25); its author wrote that "this leads to incorrect code and strange situations for the AI" (02 §6.1, §7.2.3; https://github.com/BetterThanTomorrow/calva-backseat-driver/issues/41) [author claim]. Its bundled skill and MCP instructions still say that the tool auto-balances (02 §6.1). Users report indentation-driven repair "slurping in several definitions, the thing now compiles but the vars don't exist" (xificurC, 2026-10) and a silently repairing eval tool that "really confuses Claude" (Berger, 2025-04-19) (02 §7.2.1) [anecdote]. samizdat's benchmark notes record that "A paren missing mid-file was closed at the end of the file, so the file loaded with `-main` nested inside another function and no error" (02 §6 headline findings, §9.3) [author claim]. The same pattern is documented for Emacs Lisp (efrit) and Gerbil Scheme (02 §7.3.1). Hooks also miss edits: a `PostToolUse` hook matching `Edit|Write` does not see files rewritten through `Bash` (03 §7.2), and on 2026-09-08 a user reported a model that "started writing mini Python programs to replace chunks of Clojure code in source files, instead of using its built-in file editing tools" (02 §7.2.1) [anecdote]. Repair offered as a separate tool was not called: "total failure. It never uses it" (Strömberg on Backseat Driver's first balancer; 02 §7.2.3) [anecdote].
+
+**What the model is told.** For clojure-mcp-light the two desk reports disagreed (02: `additionalContext` "only on failure"; 03: "repair-and-report"), so the hook source was read for this section (`hook.clj` at commit `aa29071`, 2026-12-03): a repaired Write is passed on as `permissionDecision: allow` with `updatedInput` and no text for the model; a repaired Edit returns nothing; only a failed repair produces a reason ("Delimiter errors found and could not be auto-fixed"; after an Edit, "File was restored from backup to previous state"). A successful repair is therefore silent in both paths (02 §2.2, §9.4; 03 §11.3). 02's conclusion is that "Repair has to be visible ... Where the repair is silent, the file diverges from what the model believes it wrote", and it summarises the 2025–2026 trend as "repair only what cannot re-parent code, otherwise refuse with positions" (02 §9.3). The elements of this project's policy have precedents in that trend: scope by unbalanced top-level form (neorepl), line-end runs of closers only (brainyard-jolt), and reporting of changed lines (cl-mcp) (02 §6.11, §7.3).
+
+### 6.4 Measured evidence in prior work
+
+| Result | Source | Kind | Weight it can bear |
+|---|---|---|---|
+| Longtail-SWE, 13 hard Clojure tasks, 3 attempts each, shell-only scaffold: Opus 5.5 82.1 %, GPT 6.1 Sol 74.4 %, Qwen 3.8 27B 38.5 %, Qwen 3.6 27B 10.3 %; Clojure has the lowest mean pass@1 of 13 languages (48.1 %) | https://arxiv.org/abs/2611.10304, Table 2 (02 §8.0, §8.2.1, §8.6) | [published] | one task is 7.7 points; the hard split was selected against Qwen 3.8 27B; no Clojure tooling in the scaffold |
+| Same trajectories re-analysed: 2,337 of 57,988 tool results (4.03 %) show a reader delimiter error; Qwen 3.8 27B 442 (4.68 %), in 37 of 39 attempts; Opus 5.5 9 (0.48 %), in 8 of 39; exact `replace` failed in 78 of 176 calls, line-range `edit` in 70 of 620 | https://huggingface.co/datasets/nebius/Longtail-SWE-trajectories (02 §8.4.1, §8.4.2, §9.2) | [own run] | regex-based; counts error messages, not distinct mistakes; more than half of the errors were outside repository files |
+| MultiPL-E `humaneval-clj`: 71 of 161 prompts unreadable or invalid; the official 0.16 pass@1 of StarCoder2-15B and DeepSeek-Coder-V2-Lite-Base becomes 27.8 % and 29.3 % on the 90 intact prompts; reader-level failures in 4.3 % and 8.7 % of completions | https://github.com/nuprl/MultiPL-E (02 §8.0, §8.1, §8.2.1, §8.4.1) | [own run] on published data | completion mode, base models; this project's own check with the Clojure reader also finds 71 (journal, E01); upstream PR #182 counts 61 corrupted prompts; an earlier 23.85 for StarCoder2-15B, the only Clojure number 04 found, is unexplained (04 §6); no leaderboard reports Clojure |
+| nibzard/clojure-llm, 558 MultiPL-E Clojure tasks in chat mode: Gemini 3.1 Pro 72.8 %, GPT-5.4 65.4 %; Qwen3-30B-A3B with LoRA 52.3 % pass@1 and 75.7 % best-of-8 on 111 held-out tasks | https://github.com/nibzard/clojure-llm (02 §8.2.1, §7.2.1) | [published], self-reported | single author, single runs; whole functions, no editing |
+| Advent of Code 2025, days 1–5 in Clojure, 10 models in the `pi` harness: 9 completed all parts, 5 solved everything at the first try | https://benjamin-thomas.github.io/posts/aoc-2025-llm-benchmark-clojure/ (02 §8.2.1; 01 §4.6) | [published] | single run; older Qwen models, not Qwen4 |
+| clojure-mcp-light hook log: 35 of 829 edits needed delimiter repair | bhauman/clojure-mcp-light README (02 §2.2) | [author claim], self-reported log | model and period unstated; success defined as re-parsing |
+| clj-surgeon logs, 81 arm-runs with two blind judges: structural MCP tool used in 0 of 4 runs when merely available, 4 of 4 after one `AGENTS.md` sentence; when expected, 677 s against 367 s for native patches | realgenekim/clj-surgeon (02 §7.2.1, §9.1, §9.2) | [published], self-reported | hosted frontier models; 3–6 runs per arm |
+| just-sultanov/clojure-skills: 46/66 runs passed without skills, 65/66 with them; local Qwen 3.8 27B alone 21/33 and 32/33 | just-sultanov/clojure-skills (02 §7.1, §9.7) | [published], self-reported | short single tasks; "A 3-run cell is a sample, not a rate" |
+| cl-harness (Common Lisp): Qwen3.6-35B-A3B passed 9 of 9 fixtures when the harness built the edit call and 1 of 12 when the model built every call; Qwen4-35B-A3B completed 12 of 40 runs, with 59 of 118 form-level edit calls applied | masatoi/cl-harness (02 §7.3.1, §8.0, §9.1) | [published], self-reported | not Clojure; author's own fixtures; small n; not re-run |
+| Aider polyglot leaderboard (225 Exercism exercises in six languages): Qwen2.5-Coder-32B `diff` 8.0 % pass with 71.6 % well-formed edits, `whole` 16.4 % with 99.6 %; a 2k default context cut well-formed edits from 90.2 % to 46.2 % | 03 §5.3; 04 §1 | [published] | separate submissions; 2024–2025 models; not about Clojure (02 §9.9) |
+| Edit formats: search/replace against unified diff, exact match 0.68 against 0.23 for Qwen2.5-Coder-32B (arXiv:2510.12487); fine-tuned Qwen2.5-Coder-7B FullCode 57.07, FuncDiff 57.32, UniDiff 33.15 (arXiv:2604.27296); CODESTRUCT on SWE-bench Verified: GPT-5-nano 19.6 to 40.4, Qwen3-32B 14.8 to 16.0, Qwen3-8B 13.2 to 13.0 (arXiv:2604.05407) | 04 §1 | [published] | such studies are "overwhelmingly Python" (04 header); "no benchmark of any kind for Serena, JetBrains MCP or ast-grep based editing" |
+| SWE-agent on SWE-bench Lite, GPT-4 Turbo: 18.0 % with the linting edit tool, 15.0 % with the edit tool without lint, 11.0 % shell only | arXiv:2405.15793 (04 §2) | [published] | a 2024-era model |
+| Constrained decoding: validity 61.5 % to 100.0 % while answer accuracy fell 19.7 % to 11.0 % (0.5B–1.7B models, arXiv:2605.26128); PDDL: no syntax errors, 98 % of files semantically wrong (Qwen2.5-32B, arXiv:2505.14763) | 04 §3 | [published] | first study on models far smaller than the subject, second without an unconstrained baseline; "no study of constrained decoding for Clojure, Scheme, Racket or Common Lisp exists" |
+| Feedback: a compiler raised compilation success by 5.3 to 79.4 points over 16 models from 135M to 70B (arXiv:2601.12146); repair success 57.9 % with test feedback, 49.2 % with compiler feedback, 63.6 % mixed (arXiv:2504.06939) | 04 §5 | [published] | benefit "diminishes after two or three iterations"; "No study compares a persistent-REPL agent with a file-and-test loop." |
+| Qwen4-35B-A3B, vendor-reported: DeepSWE v1.1 61.8, Terminal-Bench 4.1 21.2 (the latter is the figure measured at the highest reasoning effort; 11.1 at the default, 01 §4.2) | 01 §4.1 | [published] by the vendor | hosted endpoints, not the GGUF; "No evaluation of Qwen4 on Clojure, any Lisp, or low-resource programming languages. Not found." (01 §4.5) |
+| Audit of 93 Clojure projects: clj-kondo configuration in 20, a delimiter-repair hook in 2 | https://wal.sh/research/clojure-agent-environment/ (02 §9.9) | [published] | single survey |
+
+Everything else about the Clojure tools is unmeasured. "No published comparison was found for clojure-mcp, clojure-mcp-light or Calva Backseat Driver (same tasks and model, tooling on and off)" (02 §8.4.3), and the survey in the last row concludes: "The tools are good and the evidence that they help is anecdote." (02 §9.9). The "99%" figures quoted for repair are "figures of speech, not counts" (02 §7.2.4). That frontier models no longer need delimiter help is an author and user statement (02 §1.1, §7.2.1); that local models still do rests on the trace counts above and on reports such as "The path from Qwen 3.6 → 3.8 → 4 has been literally paved with stray parens" (02 §7.2.1) [anecdote]. Report 04 adds that "Almost none of this evidence is about Clojure or any Lisp" and that "There is no quantitative study of delimiter errors for current models in any Lisp" (04 header, §6). The principle that help the model must choose to call is not called has the same standing in prior work: several anecdotes and the clj-surgeon count of 0 of 4 (02 §9.2).
+
+### 6.5 Harness extension points relevant to integration
+
+| Harness | (a) Post-process tool results | (b) Add tools | (c) Replace built-in edit tools | (d) Inject context | Source |
+|---|---|---|---|---|---|
+| Pi 1.9.1 | `tool_result` event (handler can replace the result content); `tool_call` event (`event.input` is mutable, or block) | `pi.registerTool` (TypeScript, in-process); MCP since 0.99.0, default exposure `codemode`, direct with `"exposure": "direct"` | yes: registering a tool named `edit` or `write` "replaces the built-in without a warning" | `before_agent_start`, `context`, `before_provider_request`, `promptGuidelines`; `AGENTS.md`, skills | 03 §1.5, §1.8, §C.2 |
+| OpenCode V1 1.19.6 / V2 2.5.1 | V1: plugin `tool.execute.after` (mutable `output.output`) and `tool.execute.before` (mutable `output.args`); V1 appends LSP errors itself. V2: `ctx.tool.hook` on `execute.before` and `execute.after`; no LSP | V1: `.opencode/tools/*.ts`, MCP direct. V2: `Plugin.define` with `ctx.tool.transform`; MCP behind `execute` unless `codemode: false` | V1: a custom tool with a built-in's name "takes precedence". V2: n.f. | V1: `experimental.chat.system.transform`, `experimental.chat.messages.transform`. V2: `ctx.session.hook("context")`. Both: `AGENTS.md`, skills | 03 §3.4, §3.5, §C.2 |
+| Aider 0.86 | none; instead a built-in loop: tree-sitter lint after edits ("catches unbalanced delimiters out of the box"), `--lint-cmd`, `--test-cmd` with `--auto-test`, up to 3 reflections | none (no tools, no MCP) | no; only a choice among built-in edit formats (`--edit-format`) | `--read` files, repo map | 03 §5.2, §5.5, §C.2 |
+| Qwen Code 0.29.9 | `PostToolUse` hook: `additionalContext` (appended) or `decision: "block"`; `PreToolUse` `updatedInput` "replaces the tool's entire input" | `tools.discoveryCommand` / `tools.callCommand`; MCP deferred behind `tool_search` unless `"alwaysLoadTools": true` | no replacement mechanism recorded; built-ins can be excluded (`--exclude-tools`, `--core-tools`) | `SessionStart`, `UserPromptSubmit` hooks; `QWEN.md`, `AGENTS.md`, skills | 03 §4.5, §4.6, §C.2 |
+| ECA 0.178 | hook `postToolCall`: `replacedOutput` or `additionalContext`; `preToolCall` `updatedInput`; module events `:tool/before-call`, `:tool/after-call` | `customTools` (shell command templates); module `:tools`; MCP direct | yes: a module tool declared with `:replaces` takes over a built-in | `:llm/before-request`, `:chat/started`, path-scoped rules, `AGENTS.md`, skills | 03 §6.3, §C.2; 02 §3.6 |
+| Claude Code-style hooks (Claude Code 2.1; same wire format in Qwen Code and Codex CLI) | `PostToolUse`: `updatedToolOutput` ("only changes what Claude sees. The tool has already run") or `additionalContext`; `PreToolUse` `updatedInput`. Codex replaces output for MCP tools only | no custom tools without MCP (or a CLI in a plugin's `bin/`); MCP deferred by tool search unless `ENABLE_TOOL_SEARCH=false` or `"alwaysLoad": true` | no; built-ins can only be restricted (`--tools`, `--disallowedTools`) | `SessionStart`, `UserPromptSubmit`, `PostToolBatch`, `Stop` hooks; `CLAUDE.md`, skills | 03 Executive summary, §7.2, §7.5, §C.2 |
+| MCP server (any host) | no: "MCP cannot intercept built-in tools" | yes, its own tools only | no | n.f. beyond its own tool descriptions and results | 03 §11.1 |
+
+Report 03 installed and ran nothing: every mechanism above is taken from documentation or source, and for Claude Code, which is closed source, from documentation only (03 header, §7). By default MCP tools sit behind an indirection in Pi, OpenCode V2, Qwen Code and Claude Code, and each needs a setting to expose them directly (03 §C.2). Hooks bound to edit tools do not see shell writes, and Claude Code's `FileChanged` hooks "have no decision control" (03 §7.2). Among mainstream harnesses, "None ... validates the *result* of an edit syntactically before writing" (03 §C.1); the closest precedent is SWE-agent's lint gate, which lints before and after an edit, keeps only new errors, reverts the file, and tells the model "Your changes have NOT been applied" (03 §9). Report 03 gives the same advice as 02: "Always tell the model what happened — silent rewrites make its picture of the file drift" (03 §11.3).
+
+### 6.6 Gaps
+
+The list below is what the desk research found missing. This project's own runs of clojure-mcp 0.7.0 and of the Pi coding agent with the subject model — the measured counterpart to gaps 2 and 3 — are in Section 7; the repair-accuracy measurements answering gap 1 are in Sections 5.3 and 7.
+
+1. **Repair accuracy is unmeasured.** "How often does parinfer-style repair restore the intended structure, and how often does it silently produce valid code with different meaning? Unstudied." (04 §10); the one published count, 35 of 35 repaired, defines success as re-parsing (02 §2.2).
+2. **No comparison with and without Clojure tooling.** No published comparison on the same tasks and model exists for clojure-mcp, clojure-mcp-light or Backseat Driver (02 §8.4.3, quoted in 6.4).
+3. **No evidence for small local models.** "no evaluation of any kind was found for structural edit tools, repair policies or post-edit validation on a locally hosted model" (02 §9.9), and nothing on Clojure exists for Qwen4 (01 §4.5); the nearest data are Common Lisp fixtures (02 §7.3.1).
+4. **Repair is silent or optional in the best-known tools.** clojure-mcp returns only a diff (02 §1.4), the clojure-mcp-light hook adds context only on failure (02 §9.4), and pi-clojure and neorepl offer repair only as something the model must call (02 §5.2, §6.2).
+5. **Lint results are not part of edit results outside VS Code.** "No harness or edit tool examined calls clj-kondo itself as part of the edit result" (02 §9.4); Backseat Driver's delta depends on VS Code and clojure-lsp, and OpenCode V1 forwards error-level diagnostics only (02 §6.1; 03 §3.5).
+6. **No composed post-edit pipeline.** Read check, repair, scoped format, lint delta, reload and focused tests exist only as separate pieces (02 §10.2, quoted in 6.2).
+7. **Edits are not tied to reloads.** "Missing: the link from an edit to a reload and a targeted check" (02 §10.2); brepl's `load-file` after each change is the exception, and one user reports stale code after a failed reload "giving LLMs a false sense of success" (02 §9.4, §7.2.1).
+8. **Hang handling stops at timeout and interrupt.** The eval tools described either interrupt after a timeout (clojure-mcp, `clj-nrepl-eval`, neorepl) or have none (brepl, Backseat Driver) (02 §1.6, §2.3, §6.1, §6.2); a keyword search of reports 02–04 finds no tool that reports thread states or deadlocks, which is absence of evidence rather than a finding the reports state.
+9. **Nothing covers tests started through the shell.** Test support is bound to dedicated commands (neorepl `test` and `retest`, nextdoc/ai-tools' filtered stack traces, brepl Stop hooks) (02 §6.2, §9.6), while the Longtail-SWE tasks run their tests through plain shell commands (02 §8.3); no mechanism that condenses or guards such runs is described (absence, as in gap 8).
+10. **Validation bound to one edit tool is bypassed.** "Validation has to follow changed files, not one edit tool" (02 §9.4): in the Longtail-SWE traces Qwen 3.8 27B issued 1,508 heredoc or script writes against 134 edit-command calls (02 §9.2) [own run], and only brepl and samizdat track changed files (02 §9.4).
+11. **No note for code that reads but is nested against its indentation.** The structural checks 02 lists (no nested definition, definitions at column one, top-level form count) come from other projects and Lisps (02 §9.3); Backseat Driver rejects any input Parinfer would alter (02 §6.11) and cl-mcp names forms its repair moved (02 §7.3), but a report of this kind for Clojure code that reads is not described (absence).
+12. **Idiom rules are not fed back.** Rules with suggested rewrites exist (Splint, clj-kondo opt-in linters) "but no agent tool feeds them back to the model" (02 §10.2); for measuring idiomaticity, "Nothing exists for Clojure" (04 §8).
+13. **No Clojure edit benchmark and no harness-built edit mode.** "What does not exist is an edit benchmark for Clojure", and "every Clojure edit tool expects the model to construct the full call" (02 §10.2).
+14. **Open design questions without data.** Whether a first-class REPL tool or a CLI is used more readily has "two opposite claims and no data" (02 §9.6); "No study compares a persistent-REPL agent with a file-and-test loop" (04 §5); constrained decoding has not been studied for any Lisp (04 §3).
+
+### 6.7 Reuse candidates
+
+| Component | Use | Licence and form as recorded | Caveats recorded |
+|---|---|---|---|
+| clj-kondo | lint gate; analysis data for outline, definitions, callers | EPL-1.0; native binary, also a Babashka pod (02 §6.7, §11.1) | exit code 3 means any error-level finding; structural damage often appears only as a warning; 7–9 ms per file and 0.5–1.9 s per source tree [own run] (02 §9.4, App. A.1) |
+| edamame | reader with delimiter diagnostics | bundled in Babashka; EPL-1.0 (Maven metadata of the copy in the sandbox) (02 §10.1) | the `:edamame/opened-delimiter` test does not cover odd-arity maps, `::`, duplicate set keys or broken regexes, and treats an unterminated string as a delimiter error [own run] (02 §1.5) |
+| rewrite-clj | layout-preserving parse and zippers | bundled in Babashka; used by clojure-mcp (1.1.47), Psi and `clj-replace.bb`; MIT (Maven metadata of the copy in the sandbox) (02 §1.4, §5.1, §6.2, §10.1) | forms whose `sexpr` throws (reader conditionals, `#_`) cannot be matched by value (02 §5.1); value matching dropped comments and metadata in clj-native-agent (02 §7.2.3) |
+| Parinfer variants | Indent Mode repair | Java port `org.clojars.oakes/parinfer 0.4.0`, npm `parinfer`, parinferish 0.8.0 (pure Clojure; "Public Domain" per its Maven metadata), `parinfer-rust` (binary); licences of the Java and npm ports and of `parinfer-rust` not recorded; clj-parinferish: MIT, JVM (02 §1.5, §2.2, §6.3) | trusts indentation; parinferish is not among Babashka's built-ins and loads from source (02 §6 headline findings, App. A.1); clj-parinferish's speed claims are its author's (02 §6.3) |
+| parmezan | reader-guided repair | MIT per README, no licence file; 47 lines (02 §11.1, App. B.2) | ignores indentation; balanced-but-wrong results in 02's four cases (re-implementation) (02 App. A.2) |
+| neorepl `repair.clj` | repair scoped to unbalanced top-level forms | EPL-1.0; Babashka; no dependencies (02 §10.1, §11.2) | project two months old; trusts indentation |
+| kmet-agent `clj_edit.clj` | form edit, s-expression replace, repair | EPL-2.0; Babashka; needs parinferish and cljfmt (02 §10.1) | no published evaluation (02 §11.2) |
+| clojure-mcp-light `delimiter_repair.clj`, `cljfmt_scope.clj` | repair wrapper; formatting of changed top-level forms only | EPL-2.0 (02 §2.5) | 02 calls its repair policy the older "always Parinfer" one (02 §11.2) |
+| nREPL and clients | REPL transport | nrepl/nrepl 1.8.0, licence not recorded; Babashka ≥ 1.13.221 bundles its client namespaces; neorepl EPL-1.0; `clj-nrepl-eval` EPL-2.0 (02 §6.2, §9.6, §10.1) | unreleased nREPL changes (#512 sessions closed with the connection, #501 output quotas, #517 stop at first exception) affect CLI-per-call designs (02 §9.6) |
+| tools.namespace, clj-reload | reload of changed namespaces | not assessed: usage mentions only (neorepl `reload --with tools.namespace`; clj-reload as a project helper in guidance files); licences not covered by the source reports (02 §6.2, §7.1) | nextdoc/ai-tools uses its own tools.namespace tracker so that it "never mutates the REPL's global refresh-dirs" (02 §6.2) |
+| nextdoc/ai-tools | test runs with filtered stack frames, exit codes 0/1/2 | README says EPL-1.0, no LICENSE file; Babashka tasks (02 §10.1) | reached only through its own task (`bb nrepl:test`) (02 §6.2) |
+| cljfmt, zprint | formatting | cljfmt 0.16.6 EPL-1.0; zprint 1.3.0 MIT, native binary (02 §6.7) | zprint re-lays out each form; larger diffs are 02's assessment, not measured |
+| Splint | idiom rules with suggested replacement (`alt`) | MPL-2.0; Babashka ≥ 1.12.205 or JVM (02 §6.7) | autocorrect "removes all comments and uneval blocks"; start-up on Babashka not measured (02 §11.2) |
+| ClojureDocs export | examples per var | JSON, 3.7 MB; examples CC0 (02 §9.7, §10.1) | the EDN mirror is frozen since 2024-12; needs a per-symbol index |
+| Hosts: Pi, ECA | interception points | ECA Apache-2.0 (02 §10.1); Pi MIT (package metadata of the installed 1.9.1) | ECA needs native function calling and its modules must shell out (02 §10.1) |
+| Design only | ideas, not code | Backseat Driver (MIT, VS Code-bound): lint delta, refuse-with-suggestion; cl-harness (MIT, Common Lisp): harness-built edit calls; dpsutton/repl-mcp (no licence): eval contract; samizdat, dirge (GPL-3.0): repair-or-refuse gate (02 §10.1, §11.2) | licence or runtime prevents embedding |
+
+Report 02 names clj-kondo the "core dependency" and kmet-agent's `clj_edit.clj` the "best reusable edit engine on Babashka", and advises taking brepl's "simulate whole file" and "reload after edit" ideas but "not silent repair" (02 §11.2). For evaluation material it lists the Exercism Clojure track (101 exercises, MIT), MultiPL-E after prompt repair, the nibzard evaluator (Apache-2.0) and the Longtail-SWE Clojure subset, whose evaluator needs Docker (02 §10.1). Several tools named in the commissioning brief are not covered by the source reports beyond passing mentions: tools.reader, tools.analyzer, Orchard, Compliment, clj-refactor, refactor-nrepl, Kaocha, the Cognitect test-runner, Malli, clojure.spec, test.check, Specter, Meander, DataScript and Datalevin. Portal and Reveal are recorded as having no agent interface, and FlowStorm's MCP plugin as a dead prototype beside a maintained prompt file (02 §6 headline findings).
+
+
+### 7.2 How accurate is the delimiter repair?
+
+A repair that produces readable code with a different structure is worse than no repair: it converts a loud error into a quiet one. Prior work has no measurement of how often that happens (Section 6.6, gap 1), so it was measured twice — on synthetic damage with known ground truth, and on the errors the model actually made.
+
+**Synthetic damage** (`bench/scripts/repair_bench.clj`; no model; log `results/logs/repair-bench-v4.log`). 400 source files of 30–600 lines sampled from 20 open-source Clojure projects; into a random form of each, eight kinds of delimiter damage were injected (3,152 damaged files, of which 3,047 no longer read); the repaired text is compared with the original token by token. Four policies:
+
+| injected error | unreadable | **formwork** (trail-only inference, per form, ≤2 lines) exact / wrong / refused | Indent Mode over the whole file (parinferish) | closers at the end of the file only |
+|---|---|---|---|---|
+| last closer dropped | 400 | **400 / 0 / 0** | 394 / 6 / 0 | 66 / 0 / 334 |
+| two last closers dropped | 390 | **390 / 0 / 0** | 384 / 6 / 0 | 68 / 0 / 322 |
+| inner closer dropped | 387 | **386 / 0 / 1** | 381 / 6 / 0 | 0 / 17 / 370 |
+| extra closer at the end | 400 | **400 / 0 / 0** | 394 / 6 / 0 | 76 / 0 / 324 |
+| extra inner closer | 386 | **386 / 0 / 0** | 380 / 6 / 0 | 0 / 21 / 365 |
+| wrong closer type | 400 | **400 / 0 / 0** | 394 / 6 / 0 | 0 / 0 / 400 |
+| closer moved to another line | 286 | **286 / 0 / 0** | 283 / 3 / 0 | 0 / 0 / 286 |
+| *all closer errors* | 2,649 | **2,648 / 0 / 1** | 2,610 / 39 / 0 | 210 / 38 / 2,401 |
+| opener dropped | 398 | 0 / 357 / 41 | 0 / 369 / 29 | 0 / 26 / 372 |
+
+[M] What the numbers say:
+
+- For every kind of error in *closing* delimiters the repair restored exactly the original structure in 2,648 of 2,649 cases and was never wrong. The 105 further cases in which a moved closer left the file readable but mis-nested were all flagged by the nesting note.
+- A dropped *opening* delimiter cannot be restored by a policy that only touches closers: 90% of those cases come back readable and different. Structurally they are indistinguishable from an extra closer. This is the residual risk of the approach, and the reason every repair is shown to the model.
+- Inferring over the whole file instead of over the forms that fail to read is wrong on every damaged copy of the six files whose healthy formatting the inference would also change. Scoping the repair to unreadable forms removes that failure class at no cost.
+- The policy several recent tools retreated to — append or trim closers at the end of the file only — repairs 8% of closer errors and refuses the rest; where it does act on an inner error it is wrong (38 cases).
+- The two-line limit costs no exact repair (exact repairs change one line in 2,362 cases and two in 286) and stops five wrong ones. Repair time: median 5 ms, 95th percentile 17 ms per file.
+
+**The model's own errors.** ⟨to be completed from the logged repairs of E08, E08b, E17, E18: n repairs; each read against the text the model wrote; right / wrong / ambiguous; what followed.⟩ So far [M]:
+
+- Single-shot generations (E01, thinking off): 8 unreadable generations repaired by the first engine — 3 then passed their tests, 4 were structurally right but failed for unrelated reasons, 1 was balanced but wrong: the model had written `'['` for a character literal, so the reader's error was far from the cause. This case led to the rule that refuses to repair text containing such foreign literals.
+- Development runs with the first engine (E04–E07): one wrong repair in a failing run — a closing bracket moved out of the *middle* of a line by the Indent Mode port in use, which re-parents on any deeper-indented continuation line. The model noticed at once (the note showed the lines) and needed four turns to undo it. This led to the engine described in Section 5.3, which never moves a mid-line closer.
+- Which kind of error does the model make? Among the real cases that could be classified so far, none was a dropped opener: the model keeps indentation and openers right and miscounts closers — the case the repair handles exactly.
+
+**Conclusion.** [M] Indentation-based repair restricted to line-end closers of unreadable forms is exact for closer errors and blind to opener errors; [J] with the model's actual error distribution that makes it safe enough to apply automatically *provided the change is shown*, and the refusal rules keep it from guessing.
+
+
+### 7.4 Edit interfaces (E09, E09b)
+
+**Question.** Structural editing is the first idea everyone has for an AI working on Lisp code: address forms instead of text, and delimiter errors become impossible. Does this model edit more reliably through a structural interface than through the text tools every harness already has?
+
+**Set-up.** 40 edit items: one file of the storefront (25–287 lines, median 118), one precise change request, an executable check of the requested behaviour plus the project's tests. Ten kinds of change, four items each: add a clause, wrap an expression, new `let` binding, change arguments, change deep inside a literal, edit a threading pipeline, several sites, edit a test, new form, delete. The file is in the prompt; the model gets one tool and one response, and every tool call of that response is applied in order. Six interfaces × two effort levels (thinking off, default) = 480 trials.
+
+| interface | what the model has to supply |
+|---|---|
+| `write` | the whole new file |
+| `edit` | old text (exact, unique) and new text — the tool of Pi, Claude Code, Qwen Code, … |
+| `lines` | first line, last line (the listing is numbered), new lines |
+| `form` | the name of a top-level form and its complete new code |
+| `sexp` | an old expression and a new one; matched structurally, whitespace-insensitive (formwork's `replace-sexp`; the same idea as clojure-mcp's `clojure_edit_replace_sexp`) |
+| `patch` | a unified diff, applied with `patch -l -F3` |
+
+"Pass raw" is the file as the calls left it; "pass" is after formwork's delimiter repair on the result, which is what an agent would experience with the feedback layer in place.
+
+| interface | effort | pass raw | **pass** | 95% CI | output tokens | did not apply | applied, wrong |
+|---|---|---|---|---|---|---|---|
+| `write` | default | 40/40 | **40/40** | 91–100% | 1,862 | 0 | 0 |
+| | off | 36/40 | **38/40** | 84–99% | 1,756 | 0 | 2 |
+| `edit` | default | 35/40 | **36/40** | 77–96% | 226 | 0 | 4 |
+| | off | 28/40 | **28/40** | 55–82% | 150 | 0 | 12 |
+| `lines` | default | 30/40 | **36/40** | 77–96% | 258 | 0 | 4 |
+| | off | 26/40 | **32/40** | 65–90% | 148 | 0 | 8 |
+| `form` | default | 32/40 | **32/40** | 65–90% | 377 | 4 | 4 |
+| | off | 29/40 | **29/40** | 57–84% | 270 | 1 | 10 |
+| `patch` | default | 11/40 | **11/40** | 16–43% | 311 | 25 | 4 |
+| | off | 22/40 | **24/40** | 45–74% | 216 | 10 | 6 |
+| `sexp` | default | 7/40 | **9/40** | 12–38% | 225 | 30 | 1 |
+| | off | 16/40 | **17/40** | 29–58% | 176 | 19 | 4 |
+
+*E09, n = 40 per cell, one trial per item. Paired by item (exact McNemar): `edit` against `sexp` 36 vs 9 with thinking (28 items only `edit`, 1 only `sexp`; p < 0.0001) and 28 vs 17 without (p = 0.007); `edit` against `lines` and `form`: no difference at either effort (p ≥ 0.34); `write` against `edit`: 40 vs 36 (p = 0.13) with thinking, 38 vs 28 (p = 0.006) without.*
+
+**What fails, and why** (from the recorded error of every failed trial):
+
+1. **The structural interface fails on its arguments.** All 49 `sexp` failures to apply have the same cause: `old` is not a complete expression. In 23 it is the beginning of a form without its end; in 26 it begins in the middle of a form, so that it holds closing delimiters without their openers. The tool description says "one or more complete expressions exactly as they occur in the file"; the model selects *lines*. A structural tool turns the delimiter problem from "the result does not read" (which a repair step can fix afterwards) into "the request does not read" (which nothing can fix but another request).
+2. **Unified diffs fail the same way**: 35 of 80 patches are rejected by `patch` (17 "malformed patch", 18 without any hunk it recognizes).
+3. **More thinking makes both worse**: `sexp` 9/40 with thinking against 17/40 without (p = 0.04), `patch` 11/40 against 24/40 (p = 0.001). For `edit` it is the reverse (36 vs 28, p = 0.02).
+4. **Exact-text `edit` never failed to apply** — 80 of 80. With the file in view, copying text exactly is something this model does reliably. ⟨Its failure rate in agentic runs, where the model's copy of the file can be stale: from E08, failed edits per run.⟩
+5. **`edit`'s failures are incomplete changes, not wrong ones** [H]: without thinking the model made exactly one call in all 40 trials, and 10 of its 12 failures are on the three kinds whose changes usually span more than one place (several sites; a new form and its use; changed arguments and their callers). In 12 of all 16 `edit` failures the project's tests still pass and only the check of the requested behaviour fails. In an agent loop the model would continue in the next turn; this protocol does not let it. ⟨E09b: the same trials with the model told that it has one response.⟩
+6. **Addressing a form by name (`form`) is no better than `edit`** and costs 67–80% more output, because the whole form is rewritten; 5 calls named a form that does not exist.
+7. **Line ranges (`lines`) need the repair step**: 12 of the 68 passes exist only because of it — a replaced range that drops or duplicates the closing delimiters of the form around it. With repair it is level with `edit`.
+8. **Whole-file `write` is the most reliable and the most expensive**: 78 of 80, at 5–12 times the output tokens of the others on files of this size (8 times `edit` with thinking, 12 times without), and the factor grows with the file.
+
+Repair changed the result file in 28 of the 480 trials; 20 of those pass only because of it; in no trial did a result that passed without repair fail with it.
+
+**What follows for the design** [J].
+
+- Keep the harness's own text tools as the edit interface. For this model they are the interface with the best ratio of reliability to output, and they are what the harness's prompt, the model's training and its users already assume.
+- Put the Clojure knowledge on the *result* side: repair what indentation decides, report what was changed, show what the linter and the tests say. This removes the one advantage structural editing has (results that always read) without asking the model for well-formed structural arguments.
+- Do not build expression-level structural editing for this class of model. Offer form-level replacement at most as an optional tool. ⟨E08: what the `full` configuration, which offers form tools next to the text tools, did with them.⟩
+
+**Limits.** One response per trial (finding 5); small files with the current text in the prompt, which favours exact matching and whole-file rewriting; one model; items from one code base written for this purpose; one trial per cell and item.
+
+
+### 7.6 Existing tools and harnesses: clojure-mcp, Pi, Qwen Code
+
+The brief asks whether installing the existing Clojure MCP tooling already solves most of the problem, and whether results obtained in a purpose-built harness carry over to harnesses people actually use. Three checks.
+
+#### clojure-mcp (E11)
+
+**Set-up.** clojure-mcp 0.7.0 (tag commit `bbb0a9f`) runs as it ships: a JVM MCP server attached to an nREPL server that the harness starts with the project's `:test` alias. Its tool definitions and instructions are passed to the model verbatim, as an MCP host would. Two arms, matching the two ways its README offers:
+
+| arm | tools the model has | tool definitions per request |
+|---|---|---|
+| `cmcp-repl` (the README's current recommendation) | the four conventional tools + `clojure_eval`, `list_nrepl_ports`, `paren_repair` | 5.7k characters |
+| `cmcp-full` (the full tool set, without its four sub-agent tools, which need a model key of their own) | clojure-mcp's own 16 tools *instead of* the conventional ones: `read_file`, `grep`, `glob_files`, `clojure_inspect_project`, `clojure_eval`, `bash`, `clojure_edit`, `clojure_edit_replace_sexp`, `file_edit`, `file_write`, `paren_repair`, `scratch_pad`, … | 30.5k characters |
+| for comparison: `conv` / `auto-repl` | four tools / six tools | 1.9k / 3.5k characters |
+
+Fairness: server start (4.5–5.9 s) is not charged to clojure-mcp; a dead server process is restarted by the harness; its tools were checked against the live server at every start (38 scripted checks in `bench/scripts/smoke_mcp.clj`).
+
+**What its tools do with delimiter errors** [M, scripted checks without the model]: `clojure_edit` completes closers missing at the end silently (the result is a diff, empty if nothing else changed); an extra closer *inside* the form is accepted without notice and changes the meaning (`(str/join "." (map #(…) path))` became `(str/join "." (map #(…)) path)`); `file_edit` repairs three missing closers silently, and reports success for an edit that loses a string quote and leaves the file unreadable; `clojure_edit_replace_sexp` does not repair. Namespaces are not reloaded automatically after an edit. A timed-out evaluation returns no partial output.
+
+**Results.** ⟨E11: runs, pass, turns, output tokens, compute seconds vs `conv`, `repl`, `auto-repl` on the same eight tasks; tool usage (how often `paren_repair`, `clojure_eval`, `clojure_edit` were called; share of test runs through `bash`); stale-code evaluations (evaluations after an edit without a reload); delimiter-repair turns; every failure read. Storefront arm in 7.7.⟩
+
+#### Pi (E13)
+
+**Set-up.** Pi 1.9.1, headless, as the sandbox user, with its own system prompt, tools, retry and compaction logic; the model is reached through a local proxy that adds the key. The model entry is the one supplied with the task (context window 102,400 tokens, at most 16,384 output tokens, reasoning effort not sent, so the server's default applies). Two arms: Pi as installed, and Pi with the extension built here (`formwork-next.ts`, 259 lines: checks after `edit`/`write`/`bash`, automatic verification after the last tool result of a turn, two registered tools `clj_eval` and `clj_test`, the JVM guard installed for the user). Differences from the main harness that limit comparison *across* harnesses: no turn limit, no compute budget, parallel execution of the tool calls of one response, no default shell timeout; server timings are not available, so costs are in turns and tokens. Comparisons are therefore made *within* Pi.
+
+An earlier arm with the first extension (checks only, no verification) was superseded before its results were looked at and stays in the data as an incomplete arm (5 runs).
+
+**Results.** ⟨E13: runs, pass, turns, output tokens per arm; notes delivered; whether the model used the registered tools; failures read.⟩
+
+#### Qwen Code (hook adapter, verification only)
+
+Qwen Code 0.29.9 has Claude-Code-style command hooks. `formwork hook` — one command that reads a hook event on standard input and answers with additional context or a block decision — was run inside it: scripted sessions against a stub model server for every type of note, and one session with the model (nine requests; the three verification notes were in the model's context; tests green at the end). This is a functional verification, not a performance comparison.
+
+[M] All five hooks fire in headless mode; a note is appended to the result of the tool call that caused it and reaches the model with the next request. Running inside the harness exposed three defects that synthetic events written from the documentation had not: a shell command that exits non-zero raises a different event (`PostToolUseFailure`), which the adapter ignored; the harness abandons a batch hook after 15 seconds, which lost the report of a slow test suite; and a state flag was dropped when the agent ran the tests itself. All three were fixed and the first two re-verified inside the harness. Behaviours of the harness that the adapter has to live with: hook text in tool results is HTML-escaped (`->>` arrives as `-&gt;&gt;`), a `Stop` hook can block only once per prompt, and after an automatic repair the harness's own stale-file guard refuses a whole-file write until the file is read again (`formwork/adapters/qwen-code/README.md`).
+
+[J] The lesson for integration work: an adapter is not done until it has run inside the harness. The Claude Code settings in the repository are therefore labelled untested.
+
+
+## 9. Alternative architectures
+
+Four architectures were considered. Three were built and run with the model at least in part; the fourth could only be assessed. They differ in *who has to act* for Clojure-specific help to arrive, which turned out to be the property that matters most for a small model.
+
+| | A. Tools the model calls | B. Feedback on the harness's own tools | C. Clojure-native harness | D. B + specialized model |
+|---|---|---|---|---|
+| Idea | an MCP server (or skill + CLI) offers REPL evaluation, structural edit tools, repair and lint on request | a thin adapter appends deterministic findings — repair report, lint delta, test delta, stall diagnosis — to the results of the tools the harness already has; two optional tools | an agent loop of its own: form-addressed editing instead of text edits, REPL-first workflow, a structural context engine, possibly constrained decoding | B, plus a LoRA adapter trained on verified trajectories from B |
+| Exists as | clojure-mcp, neorepl, Backseat Driver, …; here: `cmcp-repl`, `cmcp-full`, and formwork's own MCP server | here: formwork (`check`, `auto`, `auto-repl`; Pi extension; hook command) | kmet-agent, samizdat, dirge, vis, Psi; here only its ingredients: `full` (form tools), the edit-interface benchmark, `+map` | nowhere for Clojure; pipeline in `training/`, not trained |
+| Who must act | the model: choose the tool, build the call | nobody: it rides on results the model reads anyway | the model, but with no alternative | nobody (B) + training |
+
+### 9.1 Evaluation
+
+*Measured effectiveness and efficiency are filled from Section 7; all other rows are engineering judgment [J] unless a measurement is cited.*
+
+| criterion | A. tools the model calls | B. feedback layer | C. Clojure-native harness | D. B + adapter |
+|---|---|---|---|---|
+| **Measured effectiveness** (pass rate) | ⟨E11, E17⟩ | ⟨E08, E08b, E17, E18⟩ | form tools next to text edit: ⟨E08 `full`⟩; edit interfaces in isolation: ⟨E09⟩; project map: ⟨E17⟩ | not measured |
+| **Efficiency** (turns, output tokens per solved task) | ⟨E11⟩; tool definitions cost context on every request: 5.7k characters (REPL profile) to 30.5k (full tool set) against 1.9k for the baseline [M] | ⟨E08b⟩; no tool definitions for the checks; notes cost ⟨n⟩ characters per run | ⟨E09: argument size and failure rate per interface⟩ | published: fewer turns in the training harness; not measured here |
+| **Technical feasibility** | available today | built and run here; needs a harness that lets an extension or hook add to tool results — Pi, Claude Code, Qwen Code, Codex, OpenCode, ECA do (Section 6.5) | feasible (several exist); the work is the harness, not the Clojure part | training route unverified for this model family; needs GPU and hundreds of tasks |
+| **Implementation complexity** | none for users of an existing server; a server of one's own is small once the functions exist (160 lines here) | ≈3,000 lines for the core, 100–250 per adapter | a whole agent: loop, context management, provider quirks, UI, permissions, sessions | B + data generation + training + adapter distribution per model and quantization |
+| **Maintenance burden** | tracks MCP revisions and each client's tool-exposure defaults (deferred tools, code mode) | tracks each harness's extension API — one small file each; clj-kondo's finding types | tracks every model provider and every expectation users have of a harness | retrain for every base model, every harness change, every quantization |
+| **Portability** | any MCP client | any harness with result post-processing; degrades to A (MCP) or to a plain CLI elsewhere | none: it *is* the harness | tied to one model file |
+| **Compatibility with existing harnesses** | high in principle; in practice MCP tools sit behind an indirection by default in Pi, OpenCode V2, Qwen Code and Claude Code (Section 6.5) | high where hooks exist; built-in tools keep their names and schemas, so the harness's own prompts stay valid | replaces them | as B |
+| **Compatibility with different models** | depends on the model's tool selection: evidence here and in prior work that offered tools go unused (Section 7.1; clj-surgeon 0 of 4) | independent of tool selection; notes are plain text | needs a model that follows an unfamiliar tool surface — the published Common Lisp runs on this model class are discouraging (Section 6.4) | one model |
+| **Reuse of existing components** | complete (use clojure-mcp) | Babashka, edamame, rewrite-clj, clj-kondo, the project's own test runner; own repair engine | could reuse B's core | B + Unsloth |
+| **Licensing** | clojure-mcp EPL-2.0 | own code (MIT proposed); dependencies EPL-1.0 / MIT, none copyleft beyond file level | mixed: samizdat and dirge GPL-3.0, kmet-agent EPL-2.0, vis Apache-2.0, Psi without a licence file | base model Apache-2.0; training data needs per-repository licences |
+| **Adoption barriers** | install a server, a running nREPL, per-client configuration | one binary and one adapter file; nothing to learn — the agent's tools look the same | switch harness | download and serve a second artifact; trust in an adapter's side effects |
+| **Security** | a server with code execution in the project JVM; network transport options | no network, no model calls; executes only the project's tests and what the agent evaluates; state in the user's cache | as any harness | adapter provenance |
+| **Extensibility** | add tools (each one more choice for the model) | add checks (each one more deterministic note); the two tool layers remain optional | unconstrained | — |
+| **Community value** | exists | new: measured, harness-neutral; plus the benchmark, which lets anyone re-measure with their own model | fragmenting: another harness | low until the tooling is stable |
+
+### 9.2 Conclusion
+
+⟨to be written from the results: which architecture; why not the others; what of A and C is kept as an optional layer.⟩
+
+
+## 10. Model specialization
+
+### 10.1 What could and could not be done
+
+No model was trained. [M] The provided key is inference-only: every training and model-management route of the server answers 403; the sandbox has no GPU and no weights. (A full-access key was offered during the work but not supplied; the plan for it — read-only discovery first, explicit consent before anything that changes the server — is in the journal.) What follows is therefore an assessment from this project's measurements and from published work, plus the parts of a training pipeline that can be built and verified without training (`training/`).
+
+### 10.2 What would there be to gain?
+
+Specialization can only pay where the model, inside the tooling, still spends effort or fails. The measurements locate that:
+
+- **Syntax** — delimiters, reader errors — is handled deterministically (Sections 5.3, 7.2). Training a model to balance parentheses would spend GPU-days to approximate what an exact algorithm does in a millisecond. [J]
+- **Predicting what code evaluates to** is unreliable in exactly the areas where Clojure differs from mainstream languages (Section 4.3) — and asking the runtime is exact and cheap. Not a training target either. [J]
+- **Language knowledge** in the narrow sense — unknown functions, wrong arities, hallucinated namespaces — is rare in the traces (Section 8) and is caught by the lint delta at the edit that introduces it.
+- **What remains** after tooling is (a) requirements that the code does not implement although the task states them, and (b) turns spent on exploration and on verification the harness now does anyway (Sections 7 and 8). The first is general reasoning and attention, not Clojure skill; the second is *harness-specific behaviour* — the one thing fine-tuning inside a fixed harness is reported to improve.
+
+Published evidence, none of it on Clojure (research notes 04 §7):
+
+- An RL-trained LoRA for a 27B model in the Pi harness cut median turns from 59 to 23 and raised the pass rate on 51 tasks from 39.2% to 64.7% with thinking off; the *same base model with thinking at maximum effort* scored 74.5%. The adapter bought efficiency (about a fifth of the generated tokens), not capability. Self-reported; checkpoint chosen partly on the test tasks. [published]
+- Supervised fine-tuning of a 27B model on 1,000–1,600 distilled trajectories *lowered* its score in the harness where the base was strongest (42.7% → 28.1% → 40.5% over two versions) and helped in another. Single runs. [published]
+- Gains from trajectory fine-tuning that held up used 5,000+ verified trajectories over hundreds to thousands of distinct tasks (SWE-smith, Skywork-SWE, SERA), or reinforcement learning with a verifier (DeepSWE: 64 H100 for six days). [published]
+- For a Lisp-family language the only validated recipe is translate-and-test (MultiPL-T, Racket): correctness rose, *style scores fell slightly*. [published]
+- LoRA on a mixture-of-experts model: 16-bit base, router frozen; whether the recipe carries over unchanged to this model's architecture is not established. [published / unknown]
+
+[J] Taken together: the expected benefit of an adapter for this model is fewer turns per solved task in one frozen harness — a constant-factor efficiency gain on top of tooling — with a real risk of regression, and no evidence of a gain in what the model can solve.
+
+### 10.3 What it would take
+
+| requirement | status here |
+|---|---|
+| Verified tasks, hundreds of distinct ones, split by repository | 25 agentic tasks exist; `training/mutants.clj` generates seeded-fault tasks from any tested project ([M] 33 tasks from 40 faults in 92 s on one project) — narrow (bug fixing with visible failing tests) but fully verified and model-free |
+| Trajectories from the frozen harness | [M] ≈80 standalone runs per hour on the single slot; E05's `repl` runs yield 11 eligible trajectories on 6 tasks. 5,000 trajectories ≈ 60 slot-hours |
+| Selection by execution | `training/build_dataset.clj` (verified): passed, self-terminated, lint-clean, no syntax spiral, cheapest K per task; refuses validation and test tasks |
+| Sequence length | [M] whole conversations: median 7,367 tokens, maximum 24,091 — the published recipe trains at 1,024; memory at 16k tokens must be measured before anything else |
+| Training route | not executed: `training/train_unsloth.py` (16-bit LoRA, attention modules, loss on assistant turns) or the Studio's own job API on the serving machine, which trains adapters against the served GGUF and attaches them at load time |
+| Hardware | estimate from the vendor's tables: 76–96 GB for a 32–40B model at short sequences; the Studio route claims to fit smaller GPUs by spilling to disk — unverified |
+| Evaluation | exists: the benchmark, base against base + adapter on held-out tasks, including the idiom metrics |
+
+### 10.4 Recommendation
+
+**Not now.** Fine-tuning is not justified by the evidence of this project: the tooling removes the costs that are specific to Clojure, the remaining failures are not Clojure-specific, the available task pool is two orders of magnitude too small, and the one honest target — efficiency inside a frozen harness — presupposes a harness that has stopped changing.
+
+It becomes worth a controlled experiment when three conditions hold: (1) the tool surface is frozen and released; (2) at least several hundred verified tasks from a few dozen repositories exist; (3) measurements with the released tooling show a stable, harness-specific inefficiency worth a constant factor (for example, verification turns that duplicate what the harness reports). The experiment should then be the smallest one: one adapter, trained on selected trajectories of the model itself (no teacher), evaluated on held-out repositories for turns and tokens per solved task *and* pass rate *and* idiom metrics, and discarded if the pass rate drops.
+
+The order of spending, by expected return: tooling first; then inference settings (Section 7.3: the reasoning-effort setting is a larger lever than any adapter reported so far); then, possibly, an adapter.
+
+
+## 12. Risks and limitations
+
+### 12.1 What the evidence does not support
+
+**One model, one quantization, one server.** Every model result is for `Qwen4-35B-A3B` at 3-bit quantization behind one llama.cpp build. The measured failure distribution — delimiters right at writing time and wrong after repeated edits, exact-text edits that mostly apply, no malformed tool calls — is a property of this model. A weaker model, a different quantization or a model with JSON-escaped tool arguments will have a different distribution, and the ranking of interventions may change with it: the prior-art survey found that the main Clojure tool author reversed his advice on structural editing within a year as models changed (Section 6). What transfers is the method — attribute every turn, remove the largest measured cost, measure again — and the benchmark that makes repeating it cheap.
+
+**Small benchmark, wide intervals.** Eight standalone tasks and seventeen tasks on one application, two or three repetitions each. Per-task differences dwarf per-configuration differences; cost differences of a quarter or more are detectable, pass-rate differences below about fifteen points are not (Section 3.6). Where the report says two configurations "do not differ", it means "not distinguishable here".
+
+**Development data was reused.** All design iteration used the eight standalone tasks and the nine development tasks of the storefront; the tool's rules (for example what the repair refuses) were shaped by failures on exactly those tasks. The held-out evaluation (Section 7.8) is the only result free of that; it is eight tasks on the same application as the development tasks, written by the same process, and therefore measures generalization to new tasks in a known codebase, not to new codebases.
+
+**Tasks are small and well specified.** The largest codebase has 1,500 lines of source. Every task has a precise prompt, a fast deterministic test suite and a `deps.edn` project. Nothing here measures: vague requirements, large legacy codebases, slow or flaky test suites, ClojureScript, Leiningen or shadow-cljs projects, multi-module repositories, long sessions with context compaction, or interactive use with a human in the loop. The project map was tested at 15 namespaces; whether it still pays at 300 is an open question [H].
+
+**Synthetic authorship.** Tasks, the application, the edit items and the evaluation-prediction set were written by AI systems (the supervisor and its sub-agents), not sampled from real repositories. They were validated mechanically, but their distribution is what such systems think Clojure development looks like. HumanEval is very likely in the subject's training data; the storefront is not.
+
+**Passing hidden tests is not the same as correct.** Hidden tests check what the prompt states. Idiom and simplicity were measured by proxies — linter findings, counts of loops and state forms, lines, nesting depth, distance from a reference solution — not by expert review. No human Clojure developer read the generated code for this report.
+
+**Statistical independence.** Repetitions of a task share the task; runs of one experiment share the server's load history. The paired bootstrap over tasks accounts for the first; the second is addressed only by interleaving the configurations of an experiment. Experiment E08 was paused and resumed and its second half ran on a slightly newer code version (the two visible differences are listed in the journal); its results are reported per half as a check.
+
+**Timing.** All runs queue for one model slot, so wall-clock time measures the queue. The report uses compute seconds (server-side model time plus tool time). Even those depend on load, because prefix-cache hits fell when many conversations were interleaved (Section 3 and journal); token and turn counts do not.
+
+**The supervisor is an AI model.** The harness, tools, tasks, analysis scripts and this text were produced by an AI model under time pressure, with no human review. Mechanical validation, tests and re-derivation of reported numbers from raw data reduce the risk of error but do not remove it; three hygiene defects and several analysis errors were found and corrected during the work (all recorded in the journal), and there is no reason to believe those were the last.
+
+### 12.2 What could not be done
+
+- **No fine-tuning**: the key allows inference only, the sandbox has no GPU and no access to the weights. Section 10 is an assessment and a pipeline, not a result.
+- **No constrained decoding in the agentic loop**: on this server a grammar is applied inside the reasoning block and collides with thinking (Section 2).
+- **No controlled server-side settings**: quantization, context length, number of slots, cache size and chat template were whatever the server had.
+- **No seeds**: a seed disables the prefix cache on this server, so no run is exactly reproducible; reproduction means "same distribution".
+- **Existing harnesses were compared selectively**: Pi was run as a full arm; Qwen Code was used to verify the hook adapter (one real-model session); OpenCode, ECA, Aider and Psi were studied from source and documentation only (Section 6). The Claude Code hook configuration was written from documentation and has not been run inside Claude Code.
+
+### 12.3 Risks of the recommended design
+
+| risk | why it is real | mitigation in the design | residual |
+|---|---|---|---|
+| A wrong automatic repair goes unnoticed | a dropped *opening* delimiter cannot be told from an extra closing one; 90% of such synthetic cases are "repaired" to a different structure (Section 7.2) | repairs only where the file does not read, only line-end closers, at most two lines, never with foreign literals; every repair is shown with the changed lines; tests run right after | a repair in code that no test covers, accepted by a model that does not look |
+| Automatic test runs are slow or have side effects | the tool runs the project's test command without being asked | fresh JVM, time limit, a budget for harnesses that wait only seconds, off by configuration; never runs anything but the project's own test alias | projects whose tests touch shared databases or cost money must turn it off |
+| Tests that hang or print forever | observed in the baseline (115 s and an out-of-memory error per occurrence) | watchdog on output progress; print limits for assertion values | a test that hangs silently is cut at the time limit only |
+| The project's tests are weak | verification notes say "all pass" when nothing checks the change | the note reports what ran (counts), not "correct" | false confidence remains possible; the tool cannot know what is untested |
+| Code evaluation is an injection surface | a REPL executes what the model sends | REPL process runs as the user, loopback only, token file readable by the user only; no network listener beyond that | the model can already run shell commands in every harness considered; the REPL adds no new power |
+| Linter false positives mislead the model | macros and generated vars confuse static analysis | only findings the change introduced; only errors and thirteen linter types that indicate a likely bug, never style; the project's own clj-kondo configuration is respected | a new false positive costs a turn |
+| Harness hooks change | adapters depend on hook protocols of fast-moving harnesses; two of three defects were found only by running inside the harness | one generic command, thin per-harness settings; adapter tests against the real harness | each harness release can break an adapter |
+| Dependence on upstream tools | clj-kondo, Babashka, rewrite-clj | all three are stable, widely used, permissively licensed; one workaround for a clj-kondo cache defect is isolated in one function | upstream regressions |
+| The model gets better | the largest measured saving comes from errors better models may stop making | the layer is silent when nothing is wrong: its cost is then near zero (Section 7.1) | the value shrinks to verification and feedback shaping |
+
+
+## References
+
+The sources below were retrieved on 2026-12-11 by the desk research for this report (reports 01–04 in `research/prior-art/`). Those reports record for each source what was read (source code at a stated commit, documentation, or a paper) and what could not be verified. The list contains only works that this report names and relies on; works it names only in passing are marked. URLs, repository names, versions, commit ids and licences are copied in the form in which the research reports give them, so some repositories appear without `https://` and some works only as a package coordinate or an `owner/repo` name; "licence not recorded" means that those reports state none; where a licence is given with "Maven metadata", "`package.json`" or "repository `LICENSE`" as its source, it was read for this list from the copy installed in the sandbox or from the named file. Notes in square brackets carry over caveats from the research reports. Grades are report 04's evidence grades (A: peer-reviewed, venue confirmed; B: preprint, workshop paper, vendor post, model card or leaderboard; C: anecdote or a sample too small to carry weight); report 04 read 115 of the 138 arXiv papers it cites from the abstract page only.
+
+### Model and server
+
+- **llama.cpp** — inference backend of the model server — https://github.com/ggml-org/llama.cpp/releases/tag/b13042 — read: upstream source and docs at tag `b13042` (commit `90a6562cd4bdf1b920af4e129f37ca3ef0347684`); the server runs Unsloth's prebuilt bundle `b13042-mix-4eb7550`, https://github.com/unslothai/llama.cpp/releases/tag/b13042-mix-4eb7550 — licence not recorded. [exact merged build source is not public]
+- **Qwen4-35B-A3B** — base model of the experimental subject, published by Alibaba's Qwen team — https://huggingface.co/Qwen/Qwen4-35B-A3B — read: model card (updated 2026-12-07) and repository metadata — licence tag `apache-2.0`. [official scores are vendor-reported]
+- **Qwen4-35B-A3B-GGUF** (`unsloth/Qwen4-35B-A3B-GGUF`) — the served quantized files of that model, quantization `UD-Q3_K_XL` — https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF — read: GGUF headers and repository metadata on 2026-12-11 (repository last modified 2026-12-09) — licence not recorded. [labelled Q3_K_M; averages about 4.31 bits per weight]
+- **Unsloth and Unsloth Studio** — fine-tuning library and the Studio server that serves the model — https://github.com/unslothai/unsloth — read: Studio source on branch `main` on 2026-12-11 (the server reports version 2026.12.4, two releases older); guides https://unsloth.ai/docs/models/qwen4 (last updated 2026-12-08), https://unsloth.ai/docs/models/qwen4/train and https://unsloth.ai/docs/get-started/fine-tuning-for-beginners/unsloth-requirements — core package Apache 2.0, Studio UI AGPL-3.0. [Studio details need an empirical check]
+
+### Clojure tooling for AI agents
+
+- **ai-tools** (`nextdoc/ai-tools`) — Babashka tasks that run tests through nREPL with filtered stack traces — https://github.com/nextdoc/ai-tools — read: HEAD `9b9c869493a248629a318e79942df3370673ef02` (2026-07-13) — README says EPL-1.0 (no LICENSE file).
+- **ast-grep** — syntax-tree search tool; Clojure is not among its built-in languages — https://ast-grep.github.io/reference/languages.html (fetched 2026-12-11) — read: MCP wrapper https://github.com/ast-grep/ast-grep-mcp at HEAD `51d5a23f` (2026-11-05), which is MIT — licence of ast-grep itself not recorded. [named in a quotation only; Clojure use unverified]
+- **brepl** (`licht1stein/brepl`) — Babashka eval CLI with Claude Code and ECA hooks (balance, reload) — https://github.com/licht1stein/brepl — read: HEAD `c9e57a027a4ed4fbf10fe6209be3b47caf34e7a5` (2026-11-17), version 2.8.0 — MPL-2.0.
+- **Calva Backseat Driver** (`BetterThanTomorrow/calva-backseat-driver`) — VS Code extension offering Clojure edit, eval and lint-delta tools to agents — https://github.com/BetterThanTomorrow/calva-backseat-driver — read: HEAD `6eb4ec46f0171a37f152658f1af8ec8e5ab49331` (2026-11-29), `package.json` version 0.0.51, latest tag v0.0.50; issue https://github.com/BetterThanTomorrow/calva-backseat-driver/issues/41 — MIT.
+- **cclsp** (`@dazld/cclsp`) — generic LSP-to-MCP bridge; this fork adds `execute_command` — https://github.com/dazld/cclsp — read: HEAD `66d1767aad85ad301d9b85f17401e31b7c71bdb4` (2026-03-10), package version 0.8.2 — MIT.
+- **cl-mcp** (`cl-ai-project/cl-mcp`) — Common Lisp MCP server with form-level edit tools — https://github.com/cl-ai-project/cl-mcp — read: HEAD `2bab96b8993a61b2525c6233648679dbd4dc47cb` (2026-12-10), version `4.0.0` — MIT.
+- **Claude Code LSP plugins for clojure-lsp** — plugin manifests that register clojure-lsp in Claude Code — https://github.com/Bigsy/claude-clojure-lsp (v1.0.1), https://github.com/boostvolt/claude-code-lsps, https://github.com/hugoduncan/claude-marketplace — read: `3d26315` (2026-01-28), `351b4e0` (2026-03-10), `026a133` (2025-12-23) — MIT (boostvolt); none stated in the other two.
+- **clj-native-agent** (`humorless/clj-native-agent`) — skill pack with one structural-replace script, `clj-replace.bb` — https://github.com/humorless/clj-native-agent — read: `b9e3e15` (2026-12-02), v2.1.0 — MIT.
+- **clj-surgeon** (`realgenekim/clj-surgeon`) — Babashka CLI and experimental MCP server for structural Clojure edits — https://github.com/realgenekim/clj-surgeon — read: HEAD `9b9ad16` (2026-11-28) — MIT. [measurements self-reported; hosted frontier models only]
+- **clojure-agent-starter** (`JoinIn-AI/clojure-agent-starter`) — `CLAUDE.md` with the "write first, then eval" rule, and hooks — https://github.com/JoinIn-AI/clojure-agent-starter — read: `0c72b48` (2026-10-07) — MIT.
+- **clojure-ai-pack** (`berzileux/clojure-ai-pack`) — VS Code extension pack and project template with agent hooks — https://github.com/berzileux/clojure-ai-pack — read: `ea9a165` (2026-12-01) — MIT.
+- **clojure-mcp** (`bhauman/clojure-mcp`) — JVM MCP server attached to the project's nREPL — `github.com/bhauman/clojure-mcp` — read: release `0.7.0` (2026-12-03), HEAD `b74ffa7100aa2562cfff38b34a1fed5ad563a11b` — EPL-2.0.
+- **clojure-mcp-light** (`bhauman/clojure-mcp-light`) — three Babashka CLIs: paren-repair hook, paren repair, nREPL eval — https://github.com/bhauman/clojure-mcp-light — read: HEAD `aa29071c5932f5e79210d391d7397249f1435e82` (2026-12-03, "Release v0.2.3") — EPL-2.0. [hook statistics are the author's own log]
+- **clojure-skills** (`iwillig/clojure-skills`) — skill library with a SQLite search CLI — https://github.com/iwillig/clojure-skills — read: `c363e80` (2025-12-02) — README says MIT; no LICENSE file exists in the repo.
+- **clojure-skills** (`just-sultanov/clojure-skills`) — eight skills, a whole-form edit CLI and a benchmark harness — https://github.com/just-sultanov/clojure-skills — read: `0aaf9bc` (2026-12-10), v0.13.3 — Apache-2.0 plus per-skill upstream licenses. [benchmark as published, not reproduced]
+- **clojure-system-prompt** (`iwillig/clojure-system-prompt`) — one always-loaded system prompt; successor to the iwillig skill library — https://github.com/iwillig/clojure-system-prompt — read: `1e5ef23` (2026-05-13), prompt version `v1.9.1` — MIT.
+- **flow-storm-mcp-plugin** — two-commit prototype of an MCP server over FlowStorm recordings — `github.com/flow-storm/flow-storm-mcp-plugin` — read: HEAD `f62dd0e` (2025-05-30), version `0.0.1` — no LICENSE file (pom data says Unlicense). [untouched for 18 months: "treat as dead"]
+- **gerbil-mcp** (`ober/gerbil-mcp`) — Gerbil Scheme MCP server with balance-gated text edits — https://git.cons.io/ober/gerbil-mcp — read: HEAD `4f77330230bcee42c434cfe2fca361f5829b1aaa` (2026-12-09), `VERSION` 1.1.0 — README says MIT; no LICENSE file.
+- **JetBrains IDE built-in MCP server** — MCP server integrated in IntelliJ IDEA — https://www.jetbrains.com/help/idea/mcp-server.html — read: documentation page (fetched 2026-12-11) — licence not recorded. [named in a quotation only; Clojure support unverified]
+- **jolt-lsp** (`jlt-commons/jolt-lsp`) — agent-first language server for the Jolt dialect — `github.com/jlt-commons/jolt-lsp` — read: HEAD `449f474f8ed0ee8ef8968ed9350a35ec429eba28` (2026-12-10, "Release 0.6.2") — EPL-2.0 with NOTICE. [results on JVM Clojure projects unverified]
+- **neorepl** (`nrepl/neorepl`) — nREPL client delivered as CLI, MCP server and skill — https://github.com/nrepl/neorepl — read: HEAD `cc037ab5779c74e30aaa340f446c94123f515fb3` (2026-12-09), release 0.6.0 (2026-11-28) — EPL-1.0.
+- **pi-clojure** — Pi extension for nREPL evaluation, port discovery and paren repair — npm package `pi-clojure` 1.1.0 (no repository URL in the npm metadata) — read: unpacked tarball; v1.1.0 published 2026-05-18 — EPL-2.0.
+- **pi-clojure-mcp** — Pi package that registers clojure-mcp as an MCP server — https://github.com/harismh/pi-clojure-mcp — read: unpacked npm tarball; v0.1.0 published 2026-10-23 — MIT.
+- **repl-mcp** (`dpsutton/repl-mcp`) — Babashka MCP server over a plain socket REPL — `github.com/dpsutton/repl-mcp` — read: HEAD `ffb9646` (2026-12-07), server version 0.2.0 — no LICENSE file.
+- **Serena** (`oraios/serena`) — MCP server with symbol-level tools on top of language servers — https://github.com/oraios/serena — read: HEAD `09b14b9b` (2026-12-10), `pyproject.toml` version `2.1.1.dev0` — SolidLSP MIT; Serena application GPL-3.0-or-later.
+- **vis-lang-clojure** (`Blockether/vis-lang-clojure`) — Clojure extension of the vis agent: delimiter repair, lint, REPL — `github.com/Blockether/vis-lang-clojure` — read: HEAD 6e20912 (2026-12-10), version 2.1.2 — Apache-2.0.
+
+### Clojure tooling used or built upon
+
+- **Babashka** — Clojure scripting runtime; host of the prototype and of several tools — `babashka/babashka` (owner/repo name only); changelog https://raw.githubusercontent.com/babashka/babashka/master/CHANGELOG.md (fetched 2026-12-11) — read and run: 1.13.231, the latest release (2026-12-07) — EPL-1.0 (repository `LICENSE`, https://raw.githubusercontent.com/babashka/babashka/master/LICENSE, fetched 2026-12-11 for this list).
+- **Calva** — VS Code Clojure extension on which Backseat Driver depends — `BetterThanTomorrow/calva` (owner/repo name only) — read: only `.github/copilot-instructions.md` at HEAD `ecba0682ec` — licence not recorded.
+- **Cheshire** — JSON library bundled in Babashka; used by the prototype and the benchmark — Maven `cheshire/cheshire` (6.2.1 in the sandbox); no URL in the research reports — MIT (Maven metadata of the copy in the sandbox).
+- **clj-kondo** — linter and static analyser, native binary — `github.com/clj-kondo/clj-kondo` — read: HEAD `182f366` (2026-12-10); run: installed binary v2026.12.07 — EPL-1.0.
+- **clj-parinferish** (`Blockether/clj-parinferish`) — Parinfer engines in Java with Clojure facades; repair library behind vis — `github.com/Blockether/clj-parinferish` — read: HEAD 81a355e (2026-09-27, v0.2.4), Maven `com.blockether/parinferish` — MIT. [speed claims are its author's]
+- **clj-reload** — library for reloading changed namespaces — `tonsky/clj-reload` (owner/repo name only) — no version or commit recorded — licence not recorded. [usage mentions only; not assessed]
+- **cljfmt** — code formatter — `github.com/weavejester/cljfmt` — read: HEAD `f9d4cfd` (2026-12-08); last release 0.16.6 (2026-09-24) — EPL-1.0.
+- **Clojure** — the language implementation and its CLI, run in the project JVM — `clojure/clojure` (owner/repo name only) — sandbox: Clojure CLI 1.12.8.1686 with Clojure 1.12.8; the benchmark projects pin Clojure 1.12.3 — EPL-1.0 (Maven metadata of the copies in the sandbox).
+- **clojure-lsp** — language server with CLI, JVM API and Babashka pod; no agent interface — https://github.com/clojure-lsp/clojure-lsp — read: HEAD `efc953ab04d0546a3d936df0436829a1b71f02ed`; latest release tag `2026.10.15-11.42.38` — MIT. [never executed; performance figures are maintainers']
+- **ClojureDocs export** — community examples for Clojure vars as one JSON file — https://clojuredocs.org/clojuredocs-export.json — checked 2026-12-11 (`last-modified: Wed, 09 Dec 2026 06:50:03 GMT`) — examples CC0. [licence of user notes not stated]
+- **ClojureScript** — Clojure implementation for JavaScript hosts; test support is a roadmap item — `clojure/clojurescript` (owner/repo name only) — no version or commit recorded — licence not recorded. [passing mention only; not assessed]
+- **Datalevin** — library named in the commissioning brief, not covered beyond a mention — `juji-io/datalevin` (owner/repo name only) — no version or commit recorded — licence not recorded. [passing mention only; not assessed]
+- **DataScript** — library named in the commissioning brief, not covered beyond a mention — `tonsky/datascript` (owner/repo name only) — read: only its `CLAUDE.md` at `34915cf673` — licence not recorded. [passing mention only; not assessed]
+- **edamame** — Clojure reader with positions and delimiter diagnostics, bundled in Babashka; the prototype's reader — Maven `borkdude/edamame` (1.5.35 in clojure-mcp, 1.6.44 in the sandbox); no URL in the research reports — EPL-1.0 (Maven metadata of the copies in the sandbox).
+- **FlowStorm** (`flow-storm-debugger`) — debugger whose maintained agent path is a prompt file, `llm-prompt.txt` — `github.com/flow-storm/flow-storm-debugger` — read: HEAD `6e8217e` (2026-08-21), latest release 4.8.1 — Unlicense.
+- **Jolt** — Clojure compiler on Chez Scheme; dialect of samizdat and jolt-lsp — `github.com/jolt-lang/jolt` (site https://jolt-lang.net) — read: `38b3ea2` (2026-12-11) — licence not recorded.
+- **Leiningen** — build tool; support for its test command is a roadmap item — `technomancy/leiningen` (owner/repo name only) — no version or commit recorded — licence not recorded. [passing mention only; not assessed]
+- **Malli** — schema library; named as not used by the design — `metosin/malli` (owner/repo name only) — no version or commit recorded — licence not recorded. [passing mention only; not assessed]
+- **nREPL** (`nrepl/nrepl`) — network REPL server and protocol behind the surveyed eval tools — `github.com/nrepl/nrepl` — read: HEAD `612f63fd1d6659477d9d177160be55c2a0b947f8` (2026-11-19); latest release 1.8.0 (2026-10-02) — EPL-1.0 (Maven metadata of the 1.3.1 copy in the sandbox).
+- **Orchard** — library named in the commissioning brief; reads the frozen ClojureDocs mirror — `github.com/clojure-emacs/orchard` — read: HEAD `0032cf0` (2026-12-09) — licence not recorded. [passing mention only; not assessed]
+- **Parinfer** (parinfer.js) — indentation-driven delimiter inference; its Indent Mode drives most repair tools — npm package `parinfer` (3.13.1 in pi-clojure, `^3.13.1` in Backseat Driver); no URL in the research reports — licence not recorded.
+- **Parinfer, Java port** — Parinfer for the JVM, used by clojure-mcp — `org.clojars.oakes/parinfer 0.4.0` (class `com.oakmac.parinfer.Parinfer`); no URL in the research reports — licence not recorded.
+- **parinferish** — Parinfer-style delimiter inference in pure Clojure; the prototype's first repair engine, kept in the benchmark for comparison — Maven `parinferish/parinferish` 0.8.0; no URL in the research reports — "Public Domain" with the Unlicense URL (Maven metadata of the copy in the sandbox).
+- **parinfer-rust** — Parinfer binary, used by clojure-mcp-light when on the PATH — `eraserhd/parinfer-rust` (owner/repo name only) — no version or commit recorded — licence not recorded.
+- **parmezan** (`borkdude/parmezan`) — 47-line reader-guided delimiter fixer built on edamame — `github.com/borkdude/parmezan` — read: HEAD `772feae8ae7fe08cda829033788c677d21599c43` (2026-01-01) — README says MIT (no LICENSE file).
+- **Portal** — data viewer for humans; no agent interface — `github.com/djblue/portal` — read: HEAD `1c51ceb` (2026-11-15), release 0.69.2 — MIT.
+- **Reveal** — runtime-introspection tool; nothing agent-related found — `github.com/vlaaad/reveal` — read: HEAD `66c2d5e` (2026-03-03), latest tag `v1.3.327` — licence not recorded.
+- **rewrite-clj** — layout-preserving Clojure parser with zippers — https://github.com/clj-commons/rewrite-clj — bundled in Babashka 1.13.231; version 1.1.47 in clojure-mcp — MIT (Maven metadata of the copies in the sandbox).
+- **shadow-cljs** — ClojureScript build tool; support for its test command is a roadmap item — `thheller/shadow-cljs` (owner/repo name only) — no version or commit recorded — licence not recorded. [passing mention only; not assessed]
+- **Splint** (`NoahTheDuke/splint`) — idiom linter with machine-readable suggested replacements (`alt`) — `github.com/NoahTheDuke/splint` — read: HEAD `f67b078` (2026-11-24), release 1.26.0 — MPL-2.0.
+- **zprint** — code formatter, native binary — `github.com/kkinnear/zprint` — read: HEAD `118d10b` (2025-05-07); the sandbox binary reports `zprint-1.3.0` — MIT.
+
+### Agent harnesses
+
+- **Aider** (`Aider-AI/aider`) — coding agent with built-in edit formats and a lint and test loop — https://github.com/Aider-AI/aider — read: `5dc9490b` (2026-05-22), version 0.86.3.dev (PyPI 0.86.2) — licence not recorded.
+- **brainyard-jolt** (`grumatic/brainyard-jolt`) — behaviour-tree agent on Jolt — `github.com/grumatic/brainyard-jolt` — read: HEAD `d935a92` (2026-12-11) — MIT. [delimiter observation is a code comment]
+- **cl-harness** (`masatoi/cl-harness`) — Common Lisp agent harness with benchmark logs on local models — https://github.com/masatoi/cl-harness — read: HEAD `3932ff6` (2026-12-10), version 0.7.0 — MIT (no LICENSE file). [results as published; nothing re-run]
+- **Claude Code** — closed-source coding agent whose hook format other harnesses share — `https://code.claude.com/docs/en/` (documentation, fetched 2026-12-11) — npm `@anthropic-ai/claude-code` 2.1.341 — licence not recorded. [documentation only; no source inspection possible]
+- **Codex CLI** (`openai/codex`) — coding agent CLI with Claude Code-style hooks — https://github.com/openai/codex — read: `a68d0012` (2026-12-11); npm `@openai/codex` 0.177.1 — licence not recorded.
+- **crush** (`charmbracelet/crush`) — coding agent that appends LSP diagnostics to edit results — `github.com/charmbracelet/crush` — read: `e833ada3` (2026-12-10); npm 1.0.0 — licence not recorded.
+- **dirge** (`yogthos/dirge`) — Rust coding agent with a parse gate on every write — https://github.com/yogthos/dirge (the `Cargo.toml` repository field names dirge-code/dirge, https://github.com/dirge-code/dirge) — read: HEAD 969ab37 (2026-11-23), crate `dirge-agent` 0.27.1 — GPL-3.0-only.
+- **ECA** (`editor-code-assistant/eca`, with `eca-cli`) — editor-neutral agent server written in Clojure, with a headless CLI — https://github.com/editor-code-assistant/eca — read: HEAD `c815a32ad04dffe878961c7b1a7fe90c8c6fba7d` (2026-12-10; 4 commits after tag `0.178.0`); `github.com/editor-code-assistant/eca-cli` at `17227d3` (2026-12-09), tag `0.1.110` — Apache-2.0.
+- **efrit** (`steveyegge/efrit`) — Emacs-native agent centred on an `eval_sexp` tool — https://github.com/steveyegge/efrit — read: HEAD `a4d9001` (2026-07-04), version 0.4.1 — Apache-2.0.
+- **kmet-agent** (`kmetia/kmet-agent`) — pi-like agent on Babashka carrying a port of clojure-mcp's editors (`clj_edit.clj`) — https://github.com/kmetia/kmet-agent — read: HEAD `85c800e` (2026-12-10) — EPL-2.0. [no published evaluation]
+- **Model Context Protocol (MCP)** — protocol through which servers offer tools to agent hosts — https://modelcontextprotocol.io/specification/2026-07-28/changelog — read: changelog of the current revision, `2026-07-28`.
+- **OpenCode** (`anomalyco/opencode`) — coding agent in two lines, V1 and V2, with different extension APIs — https://github.com/anomalyco/opencode — read: V2 on branch `dev` at `34610ce6` (2026-12-11), 2.5.1; V1 at tag `v1.19.6`, `f4e363c8` (2026-11-17), 1.19.6 — licence not recorded.
+- **Pi** (`earendil-works/pi`) — coding agent with in-process TypeScript extensions; host of the prototype's extension — https://github.com/earendil-works/pi — read: `df52288c` (2026-12-11); npm `@earendil-works/pi-coding-agent` 1.9.1 — MIT (`package.json` of the installed package).
+- **Psi** (`hugoduncan/psi`) — coding-agent harness in Clojure with a structural `edit-clj` extension — https://github.com/hugoduncan/psi — read: HEAD `b86d135b` (2026-11-30); Clojars `org.hugoduncan/psi` latest `0.1.2166` — no LICENSE file; EPL-2.0 per POM. [pre-1.0; report 03 calls it unlicensed]
+- **Qwen Code** (`QwenLM/qwen-code`) — coding agent with Claude Code-style hooks — `github.com/QwenLM/qwen-code` — read: `02af715b` (2026-12-11), 0.29.9 — licence not recorded.
+- **samizdat** (`yogthos/samizdat`) — agent harness written in Jolt with a single syntax gate — `github.com/yogthos/samizdat` — read: HEAD 6242a8f (2026-12-10) — GPL-3.0 (SPDX GPL-3.0-or-later headers). [now served as samizdat-code/samizdat]
+- **vis** (`Blockether/vis`) — Rust agent gateway; its Clojure repair logic lives in an extension — `github.com/Blockether/vis` — read: HEAD cc72133 (2026-12-11, "v1.3.0") — Apache-2.0.
+
+### Research literature
+
+- Cassano et al. (2024). "MultiPL-T". OOPSLA 2024, arXiv:2308.09895 — https://arxiv.org/abs/2308.09895 — translate-and-test fine-tuning recipe for low-resource languages, including Racket.
+- Cheng et al. (2026). "To Diff or Not to Diff?". ACL Findings 2026, arXiv:2604.27296 — https://arxiv.org/abs/2604.27296 — edit formats compared on a fine-tuned 7B model.
+- Dai et al. (2025). "FeedbackEval". arXiv:2504.06939 — https://arxiv.org/abs/2504.06939 — repair success by type of feedback. [no venue given; report 04 grade B]
+- Glukhov et al. (2025). "Diff-XYZ" (JetBrains). arXiv:2510.12487 — https://arxiv.org/abs/2510.12487 — diff formats for applying and generating edits. [regraded A to B: no venue stated]
+- Kagitha et al. (2025). "Unifying Inference-Time Planning Language Generation" (PDDL). arXiv:2505.14763 — https://arxiv.org/abs/2505.14763 — constrained decoding and solver feedback for PDDL. [no venue given; report 04 grade B]
+- Kim et al. (2026). "CODESTRUCT". ACL 2026, arXiv:2604.05407 — https://arxiv.org/abs/2604.05407 — structure-aware edit interface evaluated on SWE-bench Verified.
+- Kjellberg et al. (2026). "The Impact of Providing an LLM with a Compiler". arXiv:2601.12146 — https://arxiv.org/abs/2601.12146 — compiler feedback across 16 models. [no venue given; report 04 grade B]
+- Luo et al. (2025). "DeepSWE". Blog post — https://www.together.ai/blog/deepswe — reinforcement learning of a coding agent on verifiable rewards. [report 04 grade B]
+- Ray (2026). "The Constraint Tax". arXiv:2605.26128 — https://arxiv.org/abs/2605.26128 — accuracy cost of hard schema decoding on small models. [grade B; body-level numbers rest on a mirror]
+- Shen et al. (2026). "SERA" (Allen Institute for AI). arXiv:2601.20789 — https://arxiv.org/abs/2601.20789 — cheaper synthetic trajectories for fine-tuning coding agents. [ICML 2026 reported, not confirmed; grade B]
+- Skywork-SWE. arXiv:2506.19290 — https://arxiv.org/abs/2506.19290 — fine-tuning on about 8,000 agent trajectories. [authors and year not given in report 04]
+- Walsh, Jason (2026). "Building a Clojure Agent Environment". Web article, 2026-09-24 — https://wal.sh/research/clojure-agent-environment/ — survey of Clojure agent tooling with an audit of 93 projects. [one survey; quotes confirmed 2026-12-11]
+- Yang et al. (2024). "SWE-agent". NeurIPS 2024, arXiv:2405.15793 — https://arxiv.org/abs/2405.15793 — coding agent with a linting edit tool; source also read: `github.com/SWE-agent/SWE-agent` at `3ea751c0` (2026-07-16), 1.1.0.
+- Yang et al. (2025). "SWE-smith". NeurIPS 2025, arXiv:2504.21798 — https://arxiv.org/abs/2504.21798 — task instances and expert trajectories for fine-tuning a coding model.
+
+### Benchmarks and datasets
+
+- **Advent of Code 2025 LLM benchmark, Clojure post** (Thomas) — web benchmark: 10 models, days 1–5, in the `pi` harness — https://benjamin-thomas.github.io/posts/aoc-2025-llm-benchmark-clojure/ — posted 2026-02-27. [single run per cell; report 04 grade C]
+- **Aider polyglot leaderboard** — 225 Exercism exercises in six languages; edit-format results per model — https://aider.chat/docs/leaderboards/ — dated Nov 2025 in report 04. [separate submissions; not about Clojure]
+- **clojure-llm** (`nibzard/clojure-llm`, "clj-bench") — 558 MultiPL-E Clojure tasks in chat mode, with evaluator and results — https://github.com/nibzard/clojure-llm — read: `8ed80ac5` (2026-04-23) — Apache-2.0. [single author; self-reported single runs]
+- **Exercism Clojure track** — 101 practice exercises with stubs, tests and example solutions — https://github.com/exercism/clojure — read: `a762b49` (2026-11-27) — MIT. [no LLM evaluation using it found]
+- **Longtail-SWE** — issue-resolution benchmark in 13 long-tail languages, with published trajectories — Dobrovolskii, Badertdinov, Golubev (Nebius), November 2026, arXiv 2611.10304, https://arxiv.org/abs/2611.10304; code https://github.com/SWE-rebench/Longtail-SWE at `87afdd6` (2026-11-16); data https://huggingface.co/datasets/nebius/Longtail-SWE and https://huggingface.co/datasets/nebius/Longtail-SWE-trajectories — code MIT, data CC BY 4.0. [trace counts are report 02's own analysis]
+- **MultiPL-E** — function-level benchmark translated into many languages; Clojure split `humaneval-clj` — Cassano et al. (2022-24), "MultiPL-E", IEEE TSE 2023 (per the project's `CITATION.cff`), arXiv:2208.08227, https://arxiv.org/abs/2208.08227; repository `github.com/nuprl/MultiPL-E` at `c9c7ed0` (2026-12-08); dataset https://huggingface.co/datasets/nuprl/MultiPL-E at sha `28441b6024e71d4a1c1c0f6bf171c935cd5a43f2`; Clojure added in https://github.com/nuprl/MultiPL-E/pull/136; prompt fix https://github.com/nuprl/MultiPL-E/pull/182 closed unmerged — dataset licence MIT. [71 of 161 Hub prompts broken, own count]
+- **SWE-bench** — benchmark behind the SWE-bench Lite and SWE-bench Verified results cited — Jimenez et al. (2024), "SWE-bench", ICLR 2024, arXiv:2310.06770, https://arxiv.org/abs/2310.06770. [no separate source given for Lite or Verified]
+
+### Named in the report without a locatable source
+
+The research reports give no URL, package coordinate or repository name for these; nothing was added from memory. (Cheshire, edamame and parinferish are listed above with the coordinates and licences found in the sandbox's own package metadata.)
+
+- **babashka.process** — `PROPOSAL.md` §4 (component table: dependency of `formwork.project`). Report 02 uses only the namespace name.
+- **bbin** — `PROPOSAL.md` §6 ("bbin install …") and §12 (roadmap item 1). Report 02 names it only as the install command of other tools.
+- **clj-refactor** — `sections/06-prior-art.md` §6.7, last paragraph (tools named in the commissioning brief, "not covered by the source reports beyond passing mentions").
+- **clojure.spec** — `sections/05-design.md` §5.6 ("Schemas and specs are data (malli, spec)", not used); `sections/06-prior-art.md` §6.7, last paragraph.
+- **Cognitect test-runner** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
+- **Compliment** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
+- **DeepSWE v1.1** (benchmark) — `sections/06-prior-art.md` §6.4 (vendor-reported score 61.8). Report 01 §4.1 takes the score from the Unsloth guide listed above and gives no source for the benchmark; its name "could not be cross-checked" (04 App. A.5). The reports do not say whether it is related to Luo et al., "DeepSWE".
+- **Kaocha** — `sections/06-prior-art.md` §6.7, last paragraph; `PROPOSAL.md` §12 (roadmap item 7).
+- **Meander** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
+- **refactor-nrepl** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
+- **Specter** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
+- **Terminal-Bench 4.1** — `sections/06-prior-art.md` §6.4 (vendor-reported score 21.2). Report 01 §4.1 takes the score from the Unsloth guide listed above and notes that it equals the measurement published by Artificial Analysis (https://artificialanalysis.ai/models/qwen4-35b-a3b); neither is a source for the benchmark itself. Report 02 cites a repository only for Terminal-Bench 2.0, a different version.
+- **test.check** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
+- **tools.analyzer** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
+- **tools.namespace** — `sections/06-prior-art.md` §6.2 (neorepl `reload`) and §6.7 (reuse candidates, "not assessed: usage mentions only").
+- **tools.reader** — `sections/06-prior-art.md` §6.7, last paragraph (same list).
+- **tree-sitter** — `sections/06-prior-art.md` §6.3 (dirge write gate) and §6.5 (Aider's lint after edits). The research reports name only the `tree-sitter-clojure` crate.
+
+
+## Appendix B. Defects and hazards found in existing software and data
+
+Found in passing; each was reproduced here [M] unless marked. None was reported upstream from this sandbox (no accounts, and the brief does not authorize outward communication); they are listed so that someone can.
+
+| where | what | how it was found | effect | workaround used |
+|---|---|---|---|---|
+| MultiPL-E, `humaneval-clj` (and `mbpp-clj`) | 71 of 161 prompts (1 of 397) are not readable Clojure: the docstring contains unescaped double quotes | a smoke run scored 6 of 12; the prompts fail in the Clojure reader | a model that keeps the prompt verbatim fails for a reason that is not its own; published Clojure scores on this dataset are understated | `bench/scripts/prepare_multipl_e.clj` escapes the quotes → `humaneval-clj-fixed` |
+| clj-kondo v2026.12.07 | `NullPointerException` in `clj-kondo.impl.cache/skip-write?` (cache.clj:51) when `--cache-dir` is given without a configuration directory | linting a project without `.clj-kondo/` using an external cache | no findings, exit with a stack trace | always pass `--config-dir` (the project's, or an empty one) — `formwork.lint/cache-args` |
+| parinferish (Indent Mode port) | (a) a closing delimiter in the *middle* of a line is moved when a later line is indented deeper, which re-parents code that was correct; (b) 6 of 400 healthy real-world files are changed by a whole-file pass | (a) one wrong repair in a development run, (b) the repair benchmark | a readable file with a different structure | not used any more; formwork's own inference moves line-end closers only and only in forms that fail to read (Section 5.3) |
+| llama.cpp build b13042 behind Unsloth Studio 2026.12.4 | a request with `seed` never hits the prompt cache | same 8.2k-token prompt twice with and without seed | seeded runs pay full prompt evaluation every turn | no seeds; repetitions instead |
+| same | with thinking on, a GBNF grammar is applied from the first generated token, i.e. inside the reasoning block: the constrained text lands in `reasoning_content` and `content` is empty | probe with thinking on | grammar-constrained output needs thinking off (or a raw prompt with a prefilled reasoning block) | constrained decoding not used in agentic runs |
+| same | with thinking switched off the server keeps the thinking-mode sampling defaults (temperature 1.0, top-p 0.95) instead of the model card's non-thinking settings | seeded probe comparing token streams | "thinking off" results depend on whether the client sets sampling itself (Section 7.3) | explicit sampling parameters where it matters |
+| same | `/v1/embeddings` does not answer (30 s timeout) | probe | no server-side embeddings; retrieval experiments would need another model | none needed (no embedding retrieval in the design) |
+| Qwen Code 0.29.9 | text a hook adds to a tool result is HTML-escaped (`->>` arrives as `-&gt;&gt;`) | captured requests of a headless session | code in hook notes is harder to read for the model; an edit copied from it would not match | none (noted in the adapter's README) |
+| Qwen Code 0.29.9 | a `PostToolBatch` hook is abandoned after 15 s and its output dropped, without a message to the model | stub-server scenario with an 18 s test suite | a slow hook's report is lost silently | `formwork hook --batch-budget` |
+| ECA (commit `c815a32a`), read from source, not run | the exact-match tier of its file-edit tool replaces the *first* occurrence when the old text occurs more than once | reading `try-exact-match` → `string/replace-first` | an ambiguous edit is applied to a place the model may not have meant, silently | — (the benchmark's `edit`, like Pi's, refuses an ambiguous match) |
+
+
+## Appendix C. Experiment index
+
+Every experiment that produced data, including those stopped early and those superseded. "Runs" are agent runs unless stated. Raw data: `results/<id>/`; record with all numbers and decisions: the journal entry of the same name.
+
+| id | question | design | status | reported in |
+|---|---|---|---|---|
+| E00, E00b | what is the model, what does the server do | probes of every endpoint and request field | done | 2, Appendix B |
+| E01 | single-shot competence by reasoning effort | 161 problems × none / low / high | done | 2 |
+| E01c | how idiomatic are those solutions | offline metrics on E01's passing solutions | done | 7.5 |
+| E02 | agentic baseline, conventional tools | 8 standalone tasks × 3 | done | 4 |
+| E03 | can the model predict evaluation | 130 expressions × none / low / high | done | 2 |
+| E04 | checks after every change, first version | `check`, 8 × 3 | **stopped after 13 of 24 runs** (tool defects: a repair note the model could not verify and therefore distrusted; checks after each of several edits of one turn judged states the model never intended) | 7.1 (history) |
+| E05, E06, E07 | second version: + REPL tools, + form tools, checks alone | `repl`, `full`, `check`, 8 × 3 each | **stopped after 20, 20 and 16 of 24 runs** (a wrong repair by the inference library then in use; two code versions mixed across the three experiments; nesting notes that repeated) | 7.1 (history), 7.2 |
+| repair-bench | accuracy of delimiter repair on synthetic damage | 400 files × 8 kinds of damage × 4 policies; no model | done (v4 with the final code) | 7.2 |
+| E08 | the ablation, final tools | `conv`, `check`, `repl`, `full` × 8 × 3, interleaved | ⟨status⟩ (paused and resumed once; second half on a slightly newer code version) | 7.1 |
+| E08b | does automatic verification add to it | `auto`, `auto-repl` × 8 × 3 | ⟨status⟩ | 7.1 |
+| E09 | edit interfaces in isolation | 40 edit items × 6 interfaces × none / high; one request each | done (480 trials) | 7.4 |
+| E09b | is E09 biased against interfaces that need several calls | 40 items × `edit`, `sexp`, `lines`, `form` × none / high, the model told that it has one response | ⟨status⟩ | 7.4 |
+| E09c | do the non-thinking sampling settings hurt exact-text edits | 40 items × `edit`, `write` × two sampling variants, thinking off | ⟨status⟩ | 7.3 |
+| E10 | does the Pi arm work | 2 smoke runs, stub scenarios | done (not evidence) | 7.6 |
+| E11 | does clojure-mcp already solve it | `cmcp-repl`, `cmcp-full` × 8 × ⟨reps⟩ | ⟨status⟩ (paused once for server load) | 7.6 |
+| E13 | does the effect carry over to an existing harness | Pi without / with the extension, 8 × 2 | ⟨status⟩ (the extension arm was restarted with the version that also runs the tests; 5 runs of the earlier version are kept but not compared) | 7.6 |
+| E14 | which idiom intervention changes the code | 161 problems × default / skill text / examples / lint feedback / review pass | ⟨status⟩ | 7.5 |
+| E15 | storefront pilot | 1 run recorded | stopped on purpose (pilot for load, not analysed) | — |
+| E16 | can tooling substitute for reasoning | `conv` vs tooling arm × effort none / low, 8 × 2 | ⟨status⟩ | 7.3 |
+| E17 | larger project; project map; clojure-mcp again | 9 storefront development tasks × 2 × 5 arms (`conv`, `auto`, `auto-repl`, `auto-repl+map`, `cmcp-repl`) | ⟨status⟩ | 7.7 |
+| E18 | confirmation on tasks never used for design | 8 held-out storefront tasks × 3 × 2 arms | ⟨status⟩ | 7.8 |
+| E19 | do sampling settings matter with thinking off | 161 problems × 4 sampling variants | ⟨status⟩ | 7.3 |
+| Qwen Code | does the hook adapter work in a real harness | stub scenarios + 1 real-model session | done (verification, not a comparison) | 7.6 |
+
+Not run, and why: fine-tuning (no training access, Section 10); grammar-constrained decoding in the agentic loop (collides with thinking on this server, Section 2); embedding retrieval (the embeddings endpoint does not answer; the largest project fits a one-page map, Section 7.7); OpenCode, ECA, Aider and Psi as harness arms (time; studied from source, Section 6).
+
+

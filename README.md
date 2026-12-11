@@ -47,7 +47,7 @@ bb -m bench.run list                           # tasks with tier, category, spli
 bb -m bench.oneshot --exp my-e01 --dataset humaneval-clj-fixed --variants none,low,high --workers 2
 bb -m bench.run run --exp my-e08 --configs conv,check,repl,full,auto,auto-repl \
      --tier agentic --tasks 'st-*' --reps 3 --workers 6
-bb -m bench.compare my-e08:conv my-e08:check my-e08:auto-repl     # paired by task, bootstrap intervals
+bb -m bench.compare my-e08:conv my-e08:check my-e08:auto-repl     # paired by task: t-intervals, permutation test, medians
 bb -m bench.analyze phases --exp my-e08                           # where the turns went
 python3 scripts/combined.py conv=my-e08:conv auto-repl=my-e08:auto-repl
 python3 scripts/taxonomy.py my-e08:conv
