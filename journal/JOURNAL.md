@@ -1084,7 +1084,7 @@ By phase over all 25 tasks (`phase_compare.py` with the three experiments pooled
 
 **Reading.** I should have made this table before E18: it shows that the saving in whole runs on the development tasks was the exception among the experiments already in hand (the same arm on the standalone tasks: −6% turns, +7% tokens), and that the pooled figures I led with in Section 7.7 (four arms with checks together, −19% and −24%) rested on one task set. The held-out evaluation is what made me look. A fourth independent number check (Opus sub-agent) of everything written from E18 is running.
 
-## 18:26 — Fourth independent number check (the held-out text): what it found, what I re-derived
+## 18:23 — Fourth independent number check (the held-out text): what it found, what I re-derived
 
 **[M]** A fourth reader without the conclusions (Opus sub-agent, 80 tool calls; scratch `/tmp/verify-opus-4/`) recomputed about 190 statements of Section 7.8, the additions to 7.2, 8.11, 9, 11, 12, the summary, the proposal and the journal entries of 17:51 and 17:57 from `runs.jsonl` and the traces. About 165 matched, among them every table of 7.8, the phase table, the pooled figures and the repair counts. It reported 4 statements as wrong and 14 as imprecise. I re-derived each one before changing the text; one of its own claims did not survive that.
 
