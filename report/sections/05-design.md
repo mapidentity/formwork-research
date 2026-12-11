@@ -168,3 +168,28 @@ The operations the brief lists, classified by its five classes (1 fully determin
 | Managing revisions and rollbacks | 1 | a snapshot for deltas only; an unreadable edit is kept and reported, not reverted | SWE-agent's revert gate was considered and not adopted: with repair, 11 changes in 120 runs were left unreadable and reported [J] |
 
 Two answers to the brief's direct questions. *Can deterministic components eliminate whole inference cycles?* Yes where the cycle exists only to fetch a deterministic answer: the turns spent on unreadable files, and the turn that only runs the tests. The first is a net saving; the second was not, on small tasks, because the model spent the saved turns elsewhere (7.1). *Do combined operations beat separate low-level calls?* Not as tools the model must choose: the combined form edit was reliable and changed nothing measurable. Combination pays when it needs no choice — the check, the lint and the test run that ride on an ordinary edit.
+
+### 5.8 Prototypes built, and what became of them
+
+The brief lists prototypes worth trying and asks that those without sufficient value be discarded (§24). "Verified" says how the component was exercised; nothing is called working that was not run.
+
+| Prototype | What was built | Verified by | Fate |
+|---|---|---|---|
+| Deterministic validation pipeline | the check on every change: repair, diagnostics delta, nesting notes | unit tests; repair benchmark (7.2); every agent run of the tooling arms | core |
+| Compact tool-response formatter | condensed test reports; the test-run delta | unit tests; agent runs | core |
+| Bounded execution | the guard for any test run of the user; deadline and stall report for evaluations | scripted scenarios (deadlock, spin, sleep); agent runs | core |
+| REPL-aware debugging tool | `clj_eval`: a project REPL started on demand, changed namespaces reloaded first | scripted scenarios; agent runs (7.1) | optional tool |
+| Automatic verification | the project's tests after the last change of a turn, reported as a delta | unit tests; agent runs (7.1, 7.7) | ⟨E17: default or optional⟩ |
+| First repair engine (Indent Mode over the whole file, library port) | used in the first four experiments | repair benchmark: 39 wrong repairs in 2,649, and healthy files changed | **discarded**; kept in the benchmark as a comparison |
+| Simplified structural editing interface; rewrite-clj-based transformation | outline, replace and insert by form name, expression replacement | unit tests; hard cases (7.4); agent runs (`full`, 7.1); edit benchmark (7.4) | form tools kept behind a switch, off by default: used in a third of runs, no measurable benefit. Expression replacement **discarded** as an agent interface |
+| Context provider | a generated project map (one line per file: namespace, size, names), from the prototype's own outline | agent runs (7.7) | ⟨E17⟩ |
+| Retrieval | none built; five methods evaluated offline against the definitions that tasks change (7.9) | offline evaluation, no model | not built |
+| Semantic symbol inspection; clojure-lsp adapter | not built | — | not built: names and `grep` sufficed at this size (7.9), and a language server adds a daemon to manage |
+| Pi extension | two versions: checks only (214 lines); checks, verification and the two tools (259 lines) | scripted stub server; runs with the model (7.6) | ⟨E13⟩ |
+| Hook adapter | one command for hook-based harnesses, with settings for Qwen Code and Claude Code | Qwen Code 0.29.9: scripted sessions for every note type and one session with the model; Claude Code: synthetic events only | kept; the Claude Code settings are marked unverified |
+| MCP server | the optional tools over MCP, pending checks riding on the next call | scripted protocol session | experimental |
+| Clojure MCP extension; Psi extension | not built; clojure-mcp was measured as it is (7.6, 7.7) | — | not built |
+| Idiomatic Clojure skill | a page of guidance and four worked examples, as prompt variants | single-request experiment (7.5) | ⟨E14⟩ |
+| Benchmark execution framework | tasks, sandbox, runners, analysis (`bench/`) | task validation; every experiment of this report | deliverable |
+| Training trajectory generator | selection and export of verified trajectories; repair episodes; tasks from seeded faults | run on this study's own data (Section 10) | kept as a pipeline |
+| Unsloth fine-tuning pipeline | a training script following the vendor's recipe | **not executed** (no training access, no GPU) | specification only |
