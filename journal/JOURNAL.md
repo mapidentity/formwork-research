@@ -347,3 +347,67 @@ Consequences for interpretation:
 - Compute seconds of runs made between about 11:55 and 12:36 contain inflated prompt-evaluation time. Turn counts, token counts and outcomes are unaffected. Compute seconds are therefore reported per experiment with the cached share next to them, and compared only between arms that ran interleaved.
 - The Pi runner's per-run wall-clock limit (45 min) could be reached under this load by long runs; finished Pi runs are checked for that outcome before use.
 - [J] For any deployment of this server with several agents, concurrency above the cache's capacity is counter-productive: it lowers total throughput. Capacity planning for local inference has to count *conversations kept warm*, not requests per second.
+
+## Method note — the slot is saturated; budget and stopping plan for the remaining experiments (2026-12-11, 12:50)
+
+[M] After pausing E11 and E13 (11 agent workers + 2 edit-benchmark workers left): 79% of prompt tokens cached and 32 s per turn at 12:40 (200 s window); 75% cached and 35 s per turn over the ten minutes to 12:45. In that window the agentic runs completed 16.1 turns per minute with a mean slot time of 2.73 s per turn and 29.9 s of waiting per request; tool execution took 2.2 s per turn. Together with the edit benchmark's requests the slot is busy about 90% of the time. For comparison, E02's own traces: 2.34 s slot time and 3.4 s tool time per turn.
+
+[J] So the programme is bounded by generation time, not by the number of workers: about 20 requests per minute whatever the concurrency, and more workers only lengthen the queue (and, above about ten conversations, destroy the cache). The remaining experiments are therefore budgeted in slot time.
+
+**Plan (decided before seeing any result of E08–E13)** — in order of information per slot minute:
+
+| # | experiment | size | est. slot time | question it answers |
+|---|---|---|---|---|
+| 1 | E08, E08b (running) | 96 + 48 runs | ≈60 min left | do the effects of E04–E07 hold on a second task family; does automatic verification add to them |
+| 2 | E09 (running) | 480 trials | ≈20 min left | edit interfaces in isolation |
+| 3 | E16 effort × tooling | conv and best arm at effort `none` and `low`, 8 st tasks × 2 reps = 64 runs | ≈25 min | can tooling substitute for reasoning (the central question) |
+| 4 | E14 idiom interventions | 161 problems × 5 variants, single shot | ≈60 min | which idiom intervention changes the code, and at what cost |
+| 5 | E13 Pi (resume) | 23 runs left | ≈30 min | does the effect carry over to an existing harness |
+| 6 | E11 clojure-mcp (resume) | 45 runs left; cut to one repetition (13 runs) if E08 reproduces the pattern of E04–E07 | 10–30 min | does clojure-mcp already solve the problem on the second task family |
+| 7 | E17 storefront, development split | 9 tasks × 2 reps × 3 arms (conv, best, best+map) | ≈70 min | larger project; choose the final configuration; does a project map help |
+| 8 | E18 final evaluation, held-out val + test | 8 tasks × 3 reps × 2 arms (conv, final configuration) | ≈65 min | confirmatory comparison on tasks never used for design |
+
+**Stopping criteria.** No experiment beyond this list. No further design iteration after E17: whatever configuration E17 selects is evaluated once in E18, and E18 is not repeated or extended whatever it shows. If the slot budget runs out, items are dropped from the bottom of 3–6 (not 7–8). An arm is stopped early only for a harness defect, never for its results.
+
+## E01c — How idiomatic are the single-shot solutions? Offline baseline (2026-12-11; no model calls)
+
+**Question.** Before testing idiom interventions (E14): how much is there to improve, by measures that do not need a judge?
+
+**Method.** `bench/scripts/idiom_oneshot.clj` over the stored E01 generations (161 problems, three effort levels), passing solutions only: splint 1.26.0 findings (style and idiom rules; `naming/lisp-case` ignored because the dataset dictates snake_case names, `lint/prefer-method-values` ignored because it is a matter of taste on Clojure 1.12); clj-kondo warnings; explicit loop forms (`loop`, `recur`, `dotimes`, `while`); state forms (`atom`, `swap!`, `volatile!`, transients, …); code lines; maximum nesting depth; number of definitions.
+
+**Results** [M] — means over passing solutions
+
+| effort | passing | splint findings / solution | solutions with ≥1 finding | solutions with a loop form | with a state form | code lines | max depth | definitions |
+|---|---|---|---|---|---|---|---|---|
+| none | 100 | 0.33 | 28.0% | 16.0% | 1.0% | 15.5 | 6.0 | 1.05 |
+| low | 129 | 0.38 | 25.6% | 24.0% | 1.6% | 18.6 | 6.5 | 1.23 |
+| high | 133 | 0.38 | 27.8% | 24.8% | 0.0% | 20.0 | 6.6 | 1.35 |
+
+Most frequent splint rules: `style/apply-str` (`(apply str …)` where `clojure.string/join` is meant), `style/prefer-clj-math` (`Math/abs` instead of `clojure.math`), `style/apply-str-reverse`. clj-kondo warnings: 0.02–0.05 per solution.
+
+**Interpretation.**
+- [M] Mutable state is practically absent (0–2 of 100–133 solutions). The "imperative translation with atoms" failure that the brief anticipates does not occur for this model on small functions.
+- [M] About a quarter of the solutions use an explicit loop; not all of those are un-idiomatic (early exit, several accumulators). More thinking produces *more* loops and longer code, not fewer.
+- [M] The findings a style linter raises are mostly small library-choice nits; three rules account for most of them.
+- [J] On single functions there is little headroom for idiom interventions as far as mechanical measures can see. Whether prompts, examples, lint feedback or a review pass change even that, and what they cost in correctness and tokens, is E14.
+
+**Limitations.** Mechanical proxies only; "simple" and "well named" are not measured. HumanEval functions are small and algorithmic — design-level idiom (data orientation, pure core, namespaces) does not arise here; it is examined on the project tasks with `bench/scripts/idiom.clj`.
+
+## Model specialization — data pipeline built, no training run (2026-12-11)
+
+**Constraint.** [M] Every training and model-management route of the server answers 403 to the provided key; the sandbox has no GPU and no weights. The user offered a full-access key; none was provided during the session. No training was attempted.
+
+**Built and verified** (`training/`, details and commands in `training/README.md`):
+- `build_dataset.clj trajectories`: selection of passed, self-terminated, lint-clean, spiral-free runs of development tasks; chat-format JSONL with tool definitions. [M] E05 `repl`: 20 runs → 12 eligible → 11 trajectories over 6 tasks; conversation length median 7,367 tokens, maximum 24,091; 6 of 11 fit in 8,192 tokens, 8 in 16,384.
+- `build_dataset.clj episodes`: [M] E02/E05–E07 (80 runs): 170 repair episodes — 77 runtime exceptions, 46 failing tests, 30 compile errors, 17 reader errors; 114 resolved within two turns, 15 longer than five turns, 28 open at the end.
+- `mutants.clj`: seeded single-token faults verified by a project's own tests. [M] On the storefront base: 245 candidate faults; 40 tried in 92 s → 33 tasks, 6 not detected by the tests, 1 no longer loads; 10 of 10 generated tasks passed the benchmark validator. The output was deleted because that project carries the evaluation tasks.
+- `train_unsloth.py`: **not executed** (syntax-checked only). Follows Unsloth's published Qwen4 recipe; deviations are marked in the file.
+
+**Interpretation.** [J] The project's own runs are a format test, not a training set: 11 usable trajectories on 6 tasks against the ≥1,000 trajectories over hundreds of tasks that published gains used. The bottleneck for specialization here is verified tasks, then slot time to generate trajectories (≈80 runs per hour), then a training route. [H] If done, the target should be efficiency inside the frozen harness (fewer turns per solved task), since the remaining failures after tooling are requirement misses, not Clojure knowledge — to be revisited with the final results.
+
+## Integration work without model results — hook adapter, own lexer (2026-12-11)
+
+- `formwork hook [--verify batch|each|off]`: one command for harnesses with Claude-Code-style command hooks (event JSON on stdin; `additionalContext` / `decision: block` on stdout). SessionStart → snapshot; PostToolUse → the after-edit or after-command check; PostToolBatch → automatic verification; Stop → blocks once when the tests fail. [M] Verified with synthetic events only (`scratchpad/hooktest.sh`: nine scenarios incl. repair note, verify delta, no duplicate after the agent's own full test run, `stop_hook_active`, malformed input). Not run inside Claude Code. A test inside Qwen Code (same hook protocol family) was delegated; see the entry on it.
+- `formwork-next.ts` (Pi): verification after the last tool result of an assistant message; [M] exercised against a scripted stub model (eight scenarios), not yet with the real model.
+- `formwork.forms` now tokenizes with `formwork.infer/lex`; the parinferish dependency is gone from the product (it remains in `bench/` for the repair comparison). [M] 20 tests, 187 assertions pass.
+- [M] Limit found while testing the JVM guard: a project that has its own `user.clj` on the classpath shadows the guard's `user.clj`; the guard is then not loaded (hanging test → the outer 60 s timeout). Documented in the README; a fix would have to load the guard another way (e.g. a `-e` in the alias or a Java agent).

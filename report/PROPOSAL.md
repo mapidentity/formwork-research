@@ -1,0 +1,262 @@
+# Open-source product proposal: formwork
+
+*Deliverable D of the research brief. The evidence behind each claim is in `REPORT.md`; numbers
+quoted here are taken from there. "formwork" is a working name (one web search on 2026-12-11
+found no Clojure library or coding-agent tool of that name; a flat-file CMS uses it. Clojars and
+GitHub should be checked properly before a release).*
+
+## 1. Identity
+
+**One sentence.** formwork gives a coding agent the answers a Clojure developer gets from the
+editor, the linter and the REPL — in the results of the tools the agent already uses, without a
+model call and without asking the model to learn anything.
+
+**For whom.** People who let an agent work on Clojure code — in particular with a local
+open-weight model, where every extra inference cycle is slow and every confused turn is
+expensive — and authors of agent harnesses who want Clojure support without writing it.
+
+**What it is not.** Not an agent, not a harness, not an editor plugin, not a prompt collection,
+not a replacement for clojure-mcp's REPL integration or for clojure-lsp. It has no opinion on
+which model or harness is used.
+
+## 2. Scope
+
+In scope — each item is implemented in the prototype and was exercised in the experiments
+unless marked otherwise:
+
+1. **After-change checks** on results of the harness's own edit, write and shell tools:
+   delimiter repair from indentation with a full report, nesting notes, clj-kondo delta
+   (broken / suspicious tiers only).
+2. **Automatic verification** after the last change of a turn: the project's tests in a fresh
+   JVM, reported as a delta.
+3. **JVM guard**: abbreviated failure reports and a stall watchdog for every test run of the
+   user, however it is started.
+4. **Two tools the model may call**: `clj_eval` (persistent REPL with safe reload and stall
+   detection) and `clj_test` (fresh JVM, condensed report).
+5. **Optional form-level tools**: `clj_outline`, `clj_replace_form`, `clj_insert_form`,
+   `replace-sexp`.
+6. **Adapters**: Pi extension; hook command for Claude-Code-style hooks; MCP server; plain CLI.
+
+Out of scope, deliberately (reasons in the report, section "What should not be built"):
+model calls inside tools, sub-agents, retrieval infrastructure (embeddings, vector stores),
+project-wide reformatting or automatic style fixes, constrained decoding, an own agent loop,
+editor integration, a fine-tuned model as a prerequisite.
+
+## 3. Architecture
+
+```
+            harness (Pi, Claude Code, Qwen Code, Codex, OpenCode, ECA, …)        model
+                 │  its own tools: read / edit / write / shell                     ▲
+                 │                                                                 │ tool results
+   ┌─────────────▼──────────────┐      ┌───────────────────────────────┐          │ (+ formwork notes)
+   │ adapter (≈100–250 lines)   │      │ MCP server / extra tools       │          │
+   │ extension · hooks · plugin │      │ clj_eval clj_test clj_outline… │──────────┘
+   └─────────────┬──────────────┘      └───────────────┬───────────────┘
+                 │ formwork after-edit / after-command / verify / hook        │ formwork eval / test / …
+                 ▼                                                            ▼
+   ┌──────────────────────────────────────────────────────────────────────────────────┐
+   │ formwork CLI (Babashka)                                                           │
+   │   check ── repair (infer) · lint delta (clj-kondo) · nesting                       │
+   │   verify ─ test run in fresh JVM · delta against what the agent has seen           │
+   │   forms ── outline · replace-form · insert-form · replace-sexp                     │
+   │   repl ─── client of the project REPL                                              │
+   │   project ─ snapshot of files · per-project state outside the repository          │
+   └───────────────┬───────────────────────────────────────────┬──────────────────────┘
+                   │ starts, talks to                           │ puts on the classpath
+                   ▼                                            ▼
+        project REPL JVM (repl_server.clj:               every test JVM of the user
+        safe reload, watched evaluation)                 (guard/user.clj → test_guard.clj, hang.clj)
+```
+
+Principles the architecture encodes:
+
+- **One core, thin adapters.** Every adapter shells out to the same CLI, so behaviour is
+  identical across harnesses and in the benchmark. An adapter contains no Clojure knowledge.
+- **Push before pull.** The valuable part rides on tool results the model reads anyway. Tools
+  the model must choose are an optional second layer.
+- **State outside the project and outside the model.** What the agent has been told (snapshot
+  of files, known diagnostics, known failing tests) is kept per project in the user's cache
+  directory; this is what makes deltas possible in a stateless CLI.
+- **The project's own commands.** Tests run through the project's `:test` alias; nothing is
+  configured twice.
+
+## 4. Component boundaries and public interfaces
+
+| component | interface (stable) | depends on |
+|---|---|---|
+| `formwork.infer` | `(infer text) → {:text … :edits […]} \| {:refused reason}`; pure; no dependencies | — |
+| `formwork.repair` | `(check text)`, `(repair text)`; block-scoped policy, refusal rules, notes | infer, edamame |
+| `formwork.lint` | `(lint-text …)`, `(lint-paths …)`, `(new-findings before after)`; tiers | clj-kondo binary |
+| `formwork.check` | `(change {:path :old-text :new-text …}) → {:status :text :note :findings}` | repair, lint |
+| `formwork.verify` | `(report …) → {:status :note …}` from a test run's output and what the agent has seen before; pure | testout |
+| `formwork.forms` | `outline`, `replace-form`, `insert-form`, `replace-sexp`; pure text → text | repair, rewrite-clj |
+| `formwork.project` | snapshot, state directory, test command, REPL process | the above, babashka.process |
+| CLI | commands, exit codes, `--json` (section 5) | all |
+| JVM resources | `repl_server.clj` (line protocol on a local socket), `test_guard.clj`, `hang.clj`, `guard/user.clj` | Clojure ≥ 1.10 in the project |
+| adapters | harness-specific; no interface of their own | CLI |
+
+The CLI is the compatibility contract: commands, the text of notes (models read them, so a
+change in wording is a behaviour change and belongs in the changelog), exit codes (0 nothing
+to act on, 1 the agent should look, 2 usage or internal error) and the JSON shape.
+
+## 5. Repository structure
+
+```
+formwork/
+  README.md  CHANGELOG.md  LICENSE
+  bb.edn                      tasks: test, uberjar, bench-smoke
+  bin/formwork                launcher (source checkout or formwork.jar)
+  src/formwork/*.clj          core + CLI (≈2,300 lines)
+  resources/formwork/         code that runs inside project JVMs (≈640 lines)
+  test/formwork/              unit tests; scenario scripts for REPL, guard, verify, MCP, hooks
+  adapters/
+    pi/formwork.ts            Pi extension
+    claude-code/              hook settings (same protocol: Qwen Code, Codex CLI)
+    qwen-code/                …as tested there
+    mcp/                      example client configurations
+  doc/
+    notes.md                  every note the model can see, with the rule that produces it
+    design.md                 the rules of repair and verification, with their evidence
+bench/                        (separate directory or repository) the benchmark: tasks, runner,
+                              sandbox, analysis — so that anyone can re-measure with their model
+```
+
+## 6. Installation workflow
+
+Target: three commands, no configuration file.
+
+```sh
+bbin install io.github.<org>/formwork      # or: brew install <org>/tap/formwork   (planned; today: git clone + symlink)
+formwork guard on                          # once per user
+pi install formwork                        # or copy one settings file for hook-based harnesses   (planned packaging)
+```
+
+Prerequisites the user already has in a Clojure project: JDK, Clojure CLI; plus Babashka and
+clj-kondo (both single binaries, both in the common package managers). First use in a project
+needs no setup: the snapshot and the lint cache are created on the first check.
+
+Sensible defaults: all checks on; automatic verification on when the project has a `:test`
+alias and the suite runs in under 45 s; `clj_eval` and `clj_test` offered; form tools off.
+Everything can be switched by environment variable in the adapter, nothing has to be.
+
+## 7. Representative usage
+
+*Agent edits a file and loses a parenthesis* — the edit result ends with the repair note and
+the line as it now reads; the next turn continues with the task (in the baseline this is where
+delimiter spirals start).
+
+*Agent changes a function and breaks a caller* — the same edit result carries
+"Tests were run automatically after your changes: 1 failure … (newly failing: x-test)" with
+expected/actual; no test-running turn was needed.
+
+*Agent writes a test that deadlocks* — after 20 s: "TEST STALLED in ns/test … thread main —
+deref of a promise that nobody has delivered — kv.cache/fetch! (cache.clj:27)" instead of a
+silent three-minute timeout.
+
+*Agent wonders what an expression returns* — `clj_eval`, against the code as it is on disk
+now (changed namespaces reloaded first), answer in milliseconds.
+
+*A human* uses the same commands: `formwork check src/…`, `formwork test all`, and the guard
+protects their own `clojure -M:test` runs.
+
+## 8. Integration strategy
+
+| harness | mechanism | status |
+|---|---|---|
+| Pi | extension: `tool_result` post-processing + two registered tools | implemented; run with the model |
+| Qwen Code | command hooks → `formwork hook` | see `adapters/qwen-code/README.md` |
+| Claude Code, Codex CLI | command hooks → `formwork hook` | implemented against the documented protocol; tested with synthetic events only |
+| any MCP client | `formwork mcp` (tools; pending checks ride on the next tool call) | implemented; scripted protocol test |
+| OpenCode, ECA | plugin (`tool.execute.after`) / hooks (`postToolCall`) calling the CLI | not implemented; mechanisms exist per documentation |
+| Aider | `--lint-cmd "formwork check"`, `--test-cmd "formwork test"` | not tested |
+| clojure-mcp users | keep its `clojure_eval`; add formwork's checks through hooks | not tested together |
+
+Order of work: harnesses that allow post-processing of built-in tool results first (that is
+where the measured benefit is); MCP last (it cannot see built-in edits).
+
+## 9. Why this is more than installing clojure-mcp
+
+- clojure-mcp helps through tools the model must select; its own README now recommends the
+  three-tool REPL profile and calls its editing tools maintenance-mode, written for frontier
+  models. formwork's main effect needs no tool selection and no schema in context.
+- clojure-mcp repairs delimiters silently inside its own edit tools, and not at all for the
+  harness's edit tool or the shell; formwork repairs wherever the file changed, restricts
+  itself to cases indentation decides, and always shows what it did.
+- Nothing in clojure-mcp tells the agent that an edit broke a caller or a test; formwork
+  appends lint and test deltas to the edit result.
+- Tool definitions: 30.5k characters for clojure-mcp's default tool set against 3.5k for all
+  six formwork tools, and none for the checks.
+
+Measured comparison on the same tasks and model: report, section "Comparison with clojure-mcp".
+The two are complementary where a team already runs nREPL: clojure-mcp's `clojure_eval` talks
+to the developer's live REPL, which formwork does not try to do.
+
+## 10. Licensing
+
+All code in `formwork/` was written for this project; no file derives from another project
+(the first repair engine used parinferish and was replaced by an own implementation; the old
+code lives only in the benchmark for comparison). Runtime dependencies and their licences:
+Babashka (EPL-1.0) with its bundled edamame (EPL-1.0), rewrite-clj (MIT) and Cheshire (MIT);
+clj-kondo as an external binary (EPL-1.0); Clojure (EPL-1.0) in the project JVM. None of
+these constrains the licence of formwork's own source.
+
+Recommendation: **MIT** for everything (core, JVM resources, adapters). Reasons: adapters are
+meant to be copied into harness ecosystems that are mostly MIT/Apache-2.0; the JVM resources
+are loaded into arbitrary user projects; a single licence is simpler than a split. EPL-2.0
+would follow Clojure community custom and is equally workable. This is the owner's decision.
+
+The benchmark contains third-party material that keeps its own terms: MultiPL-E prompts
+(repaired copy) and, at run time only, splint (MPL-2.0) and clojure-mcp (EPL-2.0) as
+comparison tools, and parinferish (public domain) in the repair comparison.
+
+## 11. MVP
+
+The smallest release that carries the measured benefit:
+
+1. `formwork after-edit`, `after-command`, `snapshot`, `verify`, `check`, `fix`, `test`,
+   `eval`, `guard`, with the notes exactly as evaluated.
+2. Pi extension and the hook command, each with a tested settings file.
+3. `README.md`, `doc/notes.md`, the unit tests, and CI on Linux and macOS.
+
+Explicitly not in the MVP: form-level tools (kept as experimental flags), MCP server
+(shipped as experimental), project map, Leiningen and ClojureScript test support, Windows.
+
+Definition of done for the MVP: the repair benchmark, the scenario scripts and one smoke run
+per supported harness pass in CI; a fresh machine reaches a working agent session by
+following the README only.
+
+## 12. Roadmap
+
+Ordered by measured impact first, then information gain per effort. Items marked [H] rest on
+hypotheses, not measurements.
+
+| # | item | why | effort |
+|---|---|---|---|
+| 1 | Package the MVP (bbin/brew, Pi package, CI) | turns the prototype into something installable | days |
+| 2 | Independent replication: publish the benchmark with a one-command runner for any OpenAI-compatible endpoint; run two more local models and one hosted model | the results here are one model, one quantization, small tasks | days |
+| 3 | Hook adapters verified in Claude Code and Codex CLI; OpenCode plugin; ECA hooks | reach | days each |
+| 4 | Test selection for automatic verification (affected namespaces first, whole suite at turn end) and a prewarmed JVM for fresh test runs [H: keeps verification under 2 s on projects 10× larger] | removes the suite-size limit | 1–2 weeks |
+| 5 | "Wrapped but not re-indented" detection in repair [H] | the one known systematic repair error | days |
+| 6 | Requirement checklist at the end of a run [H: the dominant remaining failure is an unimplemented edge case that the task states] | targets what is left after syntax and feedback | 1–2 weeks incl. evaluation |
+| 7 | Leiningen, shadow-cljs/ClojureScript test commands, Kaocha | reach | week |
+| 8 | Windows | reach | week |
+| 9 | Fine-tuning study (data pipeline exists; needs tasks and a GPU) [H] | efficiency, not capability | weeks |
+
+## 13. Maintenance strategy
+
+- **Small surface.** ≈3,000 lines in total; no dependency beyond Babashka and clj-kondo; the
+  JVM side uses only `clojure.core`, `clojure.test` and the JDK.
+- **Behaviour is pinned by examples.** Every note has a test with the exact text; the repair
+  engine has a synthetic benchmark with ground truth (`bench/scripts/repair_bench.clj`) that
+  must not regress: wrong repairs are counted separately from refusals.
+- **Changes to what the model sees are releases.** Wording changes go through the benchmark
+  smoke set before release, because they can change agent behaviour.
+- **Upstream tracking** is limited to two things: clj-kondo's finding types (tier lists) and
+  each harness's extension API (one small file per harness, version noted in its README).
+- **Contributions**: adapters for further harnesses and test-runner integrations are the
+  natural community contributions; the core stays deliberately closed to features that need
+  the model to change its habits.
+- **Security posture**: no network access, no model calls, no code execution other than the
+  project's own test command and what the agent asks to evaluate; the REPL listens on the
+  loopback interface only and answers only requests that carry a token from a file readable
+  by the user alone; state lives in the user's cache directory.
