@@ -12,6 +12,7 @@
             [clojure.string :as str]
             [formwork.check :as check]
             [formwork.config :as config]
+            [formwork.discovery :as discovery]
             [formwork.format :as fmt]
             [formwork.forms :as forms]
             [formwork.guard :as guard]
@@ -366,7 +367,9 @@ Common options: --project DIR (default: nearest project root above the current d
       :else
       (let [t0 (System/nanoTime)
             proc (apply p/process {:dir root :out :string :err :out :in ""
-                                   :extra-env {"FORMWORK_TEST_DEADLINE_S" (str deadline-s)}}
+                                   ;; paths in reports relative to where the agent works
+                                   :extra-env {"FORMWORK_TEST_DEADLINE_S" (str deadline-s)
+                                               "FORMWORK_REPORT_ROOT" (str (or (:report-root opts) root))}}
                         (:command @plan))
             result (deref proc (* 1000 (or budget-s (+ deadline-s 20))) ::timeout)
             timed-out? (= ::timeout result)
@@ -400,7 +403,7 @@ Common options: --project DIR (default: nearest project root above the current d
       (do (remember-seen-run! root (slurp *in*) (:command opts))
           {:status :ok})
       (let [mods (if (:project opts) [root] (project/modules root))
-            all (vec (for [m mods] (assoc (verify-module m opts) :module m)))
+            all (vec (for [m mods] (assoc (verify-module m (assoc opts :report-root root)) :module m)))
             ran (filterv #(not= :skipped (:status %)) all)
             label (fn [{:keys [module text]}]
                     (if (and (> (count mods) 1) (seq text))
@@ -682,42 +685,48 @@ Common options: --project DIR (default: nearest project root above the current d
         command (when (string? (:command input)) (:command input))
         opts (cond-> opts (not (:project opts)) (assoc :project (str (project/root cwd))))
         root (project-root opts)
-        mode (name (config/value (:config (project/context root opts)) :verify/auto))
+        mode (delay (name (config/value (:config (project/context root opts)) :verify/auto)))
         budget (:batch-budget opts)
         verify! (fn [between-calls?]
-                  (when-not (= "off" mode)
+                  (when-not (= "off" @mode)
                     (verify-cmd nil (cond-> opts (and between-calls? budget) (assoc :budget budget)))))
         context (fn [& texts]
                   (when-let [texts (seq (filter seq texts))]
                     {:hookSpecificOutput {:hookEventName event-name
                                           :additionalContext (str/join "\n\n" texts)}}))]
-    (case event-name
-      "SessionStart" (do (project/snapshot! root) nil)
-      ("PostToolUse" "PostToolUseFailure")
-      (let [note (if (and file (check/clojure-file? file) (fs/exists? (fs/path cwd file)))
-                   (:text (after-edit [(str (fs/path cwd file))] opts))
-                   (cond-> (str (:text (after-command nil opts)))
-                     (not command) (str/replace ran-before-fix "")))]
-        (when command
-          (remember-seen-run! root (str/join "\n" (concat (strings (:tool_response event)) (strings (:error event)))) command))
-        (context note
-                 (when file (auto-format! root opts :edit [(str (fs/path cwd file))]))
-                 (when (= "each" mode) (:text (verify! true)))))
-      "PostToolBatch" (context (auto-format! root opts :batch nil)
-                               (:text (verify! true)))
-      "Stop" (when-not (:stop_hook_active event)
-               (auto-format! root opts :finish nil)
-               (let [r (or (verify! false)
+    (cond
+      ;; installed globally: stay out of projects that are not Clojure projects (a Clojure
+      ;; file edited outside any project is still checked)
+      (not (or (discovery/module-root cwd) (and file (check/clojure-file? file))))
+      nil
+      :else
+      (case event-name
+        "SessionStart" (do (project/snapshot! root) nil)
+        ("PostToolUse" "PostToolUseFailure")
+        (let [note (if (and file (check/clojure-file? file) (fs/exists? (fs/path cwd file)))
+                     (:text (after-edit [(str (fs/path cwd file))] opts))
+                     (cond-> (str (:text (after-command nil opts)))
+                       (not command) (str/replace ran-before-fix "")))]
+          (when command
+            (remember-seen-run! root (str/join "\n" (concat (strings (:tool_response event)) (strings (:error event)))) command))
+          (context note
+            (when file (auto-format! root opts :edit [(str (fs/path cwd file))]))
+            (when (= "each" @mode) (:text (verify! true)))))
+        "PostToolBatch" (context (auto-format! root opts :batch nil)
+                          (:text (verify! true)))
+        "Stop" (when-not (:stop_hook_active event)
+                 (auto-format! root opts :finish nil)
+                 (let [r (or (verify! false)
                            ;; without automatic verification, still: does every changed file read?
-                           (when-let [u (seq (unreadable-changes root))] {:status :skipped :unreadable u}))]
-                 (cond
-                   (= :failed (:status r)) {:decision "block" :reason (:text r)}
-                   (seq (:unreadable r))
-                   {:decision "block"
-                    :reason (str (str/join "\n" (for [[rel message] (:unreadable r)]
-                                                  (str rel " does not read as Clojure: " message)))
-                                 "\nThe tests were not run.")})))
-      nil)))
+                             (when-let [u (seq (unreadable-changes root))] {:status :skipped :unreadable u}))]
+                   (cond
+                     (= :failed (:status r)) {:decision "block" :reason (:text r)}
+                     (seq (:unreadable r))
+                     {:decision "block"
+                      :reason (str (str/join "\n" (for [[rel message] (:unreadable r)]
+                                                    (str rel " does not read as Clojure: " message)))
+                                   "\nThe tests were not run.")})))
+        nil))))
 
 (def commands
   {"after-edit" [after-edit #{}]

@@ -3,23 +3,28 @@
 ;; It changes how failures are reported, never what the tests do:
 ;;   * values in failure and error reports are printed with limits: an infinite lazy
 ;;     sequence in a failing assertion would otherwise print until memory runs out;
-;;   * file names in reports are relative to the working directory (the project root);
+;;   * paths in failure and error reports are relative to the directory the agent works in
+;;     (FORMWORK_REPORT_ROOT, else the working directory);
 ;;   * FORMWORK_TEST_DEADLINE_S ends a run that takes too long, naming the running test.
 ;;     (A JVM run is also stopped when it stalls; Babashka cannot see thread CPU time, so
 ;;     here only the deadline applies.)
 ;; Loading it twice does nothing the second time.
-(require '[clojure.string :as str]
+(require '[babashka.fs :as fs]
+         '[clojure.string :as str]
          '[clojure.test :as t])
 
 (when-not (System/getProperty "formwork.bb-test-guard")
 (System/setProperty "formwork.bb-test-guard" "installed")
 
-(def ^:private guard-root (System/getProperty "user.dir"))
+(def ^:private guard-root
+  (str (fs/absolutize (or (not-empty (System/getenv "FORMWORK_REPORT_ROOT")) (System/getProperty "user.dir")))))
 
-(defn- relative [file]
-  (let [f (str file)
-        prefix (str guard-root java.io.File/separator)]
-    (if (str/starts-with? f prefix) (subs f (count prefix)) f)))
+(defn- shorten
+  "Report text with the project root removed from the paths in it. (Babashka's printer takes
+   the file of a `FAIL in` header from the test var, not from the report, so the text is
+   rewritten rather than the report.)"
+  [text]
+  (str/replace text (str guard-root java.io.File/separator) ""))
 
 ;; Babashka's built-in report printer does not see *print-length* bound here, so the values
 ;; are rendered with limits first and handed on as symbols that print as they are.
@@ -34,8 +39,12 @@
 (doseq [k [:fail :error]]
   (let [original (get-method t/report k)]
     (defmethod t/report k [m]
-      (original (cond-> (-> m (update :expected bounded) (update :actual bounded))
-                  (:file m) (update :file relative))))))
+      (let [w (java.io.StringWriter.)]
+        (binding [t/*test-out* w]
+          (original (-> m (update :expected bounded) (update :actual bounded))))
+        (t/with-test-out
+          (print (shorten (str w)))
+          (flush))))))
 
 (def running (atom {:var nil :since (System/currentTimeMillis)}))
 

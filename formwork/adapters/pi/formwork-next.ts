@@ -5,22 +5,26 @@
 //     delimiters when that is safe, and appends the problems the change introduced to the
 //     tool result (one check per file per assistant turn, after its last edit);
 //   * after `bash`: `formwork after-command` — the same check for files a command changed;
-//   * after the last tool call of an assistant turn: `formwork verify` — when Clojure files
-//     changed since the tests last ran, the tests are run and what is new (newly failing,
-//     now passing, does not load, hangs) is appended to that tool result;
-//   * tools `clj_eval` (persistent project REPL with safe reload) and `clj_test` (fresh-process
-//     test run, condensed report); optionally the form-level tools.
+//   * when switched on (off by default, as in the research): after the last tool call of an
+//     assistant turn `formwork verify` — the project's tests, and what is new (newly failing,
+//     now passing, does not load, hangs) appended to that tool result; formatting of the
+//     changed forms after an edit, after a turn, or when the agent finishes;
+//   * when switched on: tools `clj_eval` (persistent project REPL with safe reload) and
+//     `clj_test` (fresh-process test run, condensed report), and the form-level tools.
 //
-// Configuration (environment):
-//   FORMWORK_BIN    path of the formwork launcher (default: `formwork` on PATH)
-//   FORMWORK_TOOLS  comma list of extra tools: eval,test,outline,replace-form,insert-form
-//                   (default: eval,test; `none` = checks only)
-//   FORMWORK_VERIFY `off` = do not run the tests automatically (default: on)
+// Settings come from formwork itself (`formwork config --json`), with the same precedence
+// as every other adapter: environment (FORMWORK_VERIFY, FORMWORK_TOOLS, FORMWORK_FORMAT_AUTO,
+// …) > .formwork.edn > the project's tooling > ~/.config/formwork/config.edn > defaults.
+// Outside a Clojure project (no deps.edn, bb.edn, project.clj or shadow-cljs.edn) the
+// extension does nothing at all.
 //
-// Install: copy to ~/.pi/agent/extensions/formwork.ts, or run `pi -e /path/to/formwork.ts`.
+//   FORMWORK_BIN    path of the formwork launcher (default: the one in this package)
+//
+// Install: `pi install git:github.com/<owner>/formwork` (add -l for this project only), or
+// `pi -e /path/to/formwork-next.ts`.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { resolve } from "node:path";
 
 import { fileURLToPath } from "node:url";
@@ -31,13 +35,26 @@ const BIN =
     new URL("../../bin/formwork", import.meta.url)
   );
 
-const TOOLS = new Set(
-	(process.env.FORMWORK_TOOLS ?? "eval,test")
-		.split(",")
-		.map((s) => s.trim())
-		.filter((s) => s && s !== "none"),
-);
-const VERIFY = (process.env.FORMWORK_VERIFY ?? "on") !== "off";
+type Settings = { clojureProject: boolean; tools: Set<string>; verify: string; formatAuto: string };
+
+// The effective settings for the project Pi runs in, or undefined when formwork cannot run.
+function loadSettings(cwd: string): Settings | undefined {
+	try {
+		const out = execFileSync(BIN, ["config", "--json"], { cwd, encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] });
+		const c = JSON.parse(out);
+		const v = (k: string) => c.settings?.[k]?.value;
+		return {
+			clojureProject: Boolean(c["clojure-project"]),
+			tools: new Set<string>(v("tools") ?? []),
+			verify: String(v("verify/auto") ?? "off"),
+			formatAuto: String(v("format/auto") ?? "off"),
+		};
+	} catch (e) {
+		console.error(`formwork: not active — ${(e as Error).message.split("\n")[0]}`);
+		return undefined;
+	}
+}
+
 const CLOJURE_FILE = /\.(clj|cljs|cljc|cljd|bb|edn)$/;
 const TEST_SUMMARY = /Ran \d+ tests containing \d+ assertions/;
 
@@ -66,6 +83,13 @@ function formwork(args: string[], cwd: string, opts: { input?: string; timeoutMs
 const text = (s: string) => [{ type: "text" as const, text: s }];
 
 export default function (pi: ExtensionAPI) {
+	const settings = loadSettings(process.cwd());
+	if (!settings?.clojureProject) return; // not a Clojure project: stay out of the way
+	const TOOLS = settings.tools;
+	const VERIFY = settings.verify !== "off";
+	const FORMAT = settings.formatAuto; // off | edit | batch | finish
+	const formatted = (r: Run) => (r.code === 0 && /formatted \d+ form/.test(r.out) ? r.out : "");
+
 	// Edits to one file inside one assistant turn are checked once, after the last of them:
 	// the intermediate states of a multi-step change are often unbalanced on purpose.
 	const pending = new Map<string, number>();
@@ -121,7 +145,9 @@ export default function (pi: ExtensionAPI) {
 			if (!event.isError) dirty.add(path);
 			if (left > 0 || !dirty.has(path)) return "";
 			dirty.delete(path);
-			return (await formwork(["after-edit", path], cwd, { signal })).out;
+			const note = (await formwork(["after-edit", path], cwd, { signal })).out;
+			if (FORMAT !== "edit") return note;
+			return [note, formatted(await formwork(["format", path], cwd, { signal }))].filter((n) => n).join("\n\n");
 		}
 		if (event.toolName === "bash") {
 			if ([...pending.values()].some((n) => n > 0)) return ""; // an edit in this turn is still running
@@ -143,12 +169,18 @@ export default function (pi: ExtensionAPI) {
 		const running = check(event, ctx.cwd, ctx.signal);
 		checks.add(running);
 		const notes = [await running];
-		if (VERIFY && last) {
+		if (last && (VERIFY || FORMAT === "batch")) {
 			await Promise.allSettled([...checks]); // repairs of sibling results come first
-			notes.push((await formwork(["verify"], ctx.cwd, { timeoutMs: 150_000, signal: ctx.signal })).out);
+			if (FORMAT === "batch") notes.push(formatted(await formwork(["format"], ctx.cwd, { signal: ctx.signal })));
+			if (VERIFY) notes.push((await formwork(["verify"], ctx.cwd, { timeoutMs: 150_000, signal: ctx.signal })).out);
 		}
 		const extra = notes.filter((n) => n);
 		if (extra.length > 0) return { content: [...event.content, ...text(extra.join("\n\n"))] };
+	});
+
+	// formatting when the agent has finished: nothing can collide with a later edit
+	pi.on("agent_end", async (_event, ctx) => {
+		if (FORMAT === "finish") await formwork(["format"], ctx.cwd, { signal: ctx.signal });
 	});
 
 	if (TOOLS.has("eval")) {
