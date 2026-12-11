@@ -20,7 +20,7 @@ It does not solve what the remaining failures are made of: semantics of laziness
 - Turns spent repairing unreadable files: −81% (2.3 → 0.4 per run; 48 baseline runs against 120 runs with checks; p < 0.001), and no run lost to a delimiter spiral in 120 (3 of 48 without). Section 7.1.
 - Compute time per run in the three arms with bounded evaluation: −50%, −61% and −64% (p = 0.04, 0.002, 0.003), all of it from hangs that no longer happen. Section 7.1.
 - Total turns per run: −13% pooled over the tooling arms (17.8 → 15.4, p = 0.051). Section 7.1.
-- Repair accuracy: ⟨synthetic benchmark numbers; n real repairs read, n wrong⟩. Section 7.2.
+- Repair accuracy: on synthetic damage with known ground truth, 2,648 of 2,649 errors in closing delimiters restored exactly and none wrongly; in the agent runs, 63 of 67 repairs gave the structure the model meant, and the four others (opener errors, a deleted line, a map closed twice) were noticed by the model in its next turn. Section 7.2.
 - No final code with linter errors in 120 runs with checks (2 of 48 without).
 - ⟨E17: the same on the larger project.⟩ ⟨E18: on held-out tasks.⟩
 - **Not demonstrated:** a higher pass rate. On the standalone tasks all arms lie between 20 and 23 of 24; ⟨E17, E18⟩. Output tokens per run did not change measurably either.
