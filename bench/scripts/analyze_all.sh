@@ -1,0 +1,93 @@
+#!/bin/sh
+# Regenerates the tables the report cites, from the stored results. No model is called.
+#
+#   sh scripts/analyze_all.sh [OUT_DIR]        (default: /workspace/results/analysis)
+#
+# One text file per analysis; experiments that do not exist (yet) are skipped. Run as root from
+# bench/ (the results are readable by root only; splint runs as a sandbox user).
+cd "$(dirname "$0")/.." || exit 1
+R=/workspace/results
+OUT=${1:-$R/analysis}
+mkdir -p "$OUT"
+have() { [ -f "$R/$1/runs.jsonl" ]; }
+run() { name=$1; shift; echo "  $name"; "$@" > "$OUT/$name.txt" 2>&1 || echo "  ($name: exit $?)"; }
+
+# ---- Section 4: baseline (conventional tools), both experiments that ran it
+BASE="e02-baseline:conv"
+have e08-st && BASE="e02-baseline:conv,e08-st:conv"
+run baseline-taxonomy   python3 scripts/taxonomy.py $(echo $BASE | tr ',' ' ')
+run baseline-behaviour  python3 scripts/behaviour.py "$BASE"
+run baseline-final-code python3 scripts/final_code.py "$BASE"
+run baseline-combined   python3 scripts/combined.py "conv=$BASE"
+
+# ---- Section 7.1: the ablation
+if have e08-st && have e08b-st-auto; then
+  A="e08-st:conv e08-st:check e08-st:repl e08-st:full e08b-st-auto:auto e08b-st-auto:auto-repl"
+  run e08-compare       bb -m bench.compare $A
+  run e08-combined      python3 scripts/combined.py conv=e08-st:conv check=e08-st:check repl=e08-st:repl full=e08-st:full auto=e08b-st-auto:auto auto-repl=e08b-st-auto:auto-repl
+  run e08-by-code-version python3 scripts/combined.py \
+        "conv-1=e08-st:conv#d560a53" "conv-2=e08-st:conv#7b04b84" "check-1=e08-st:check#d560a53" "check-2=e08-st:check#7b04b84" \
+        "repl-1=e08-st:repl#d560a53" "repl-2=e08-st:repl#7b04b84" "full-1=e08-st:full#d560a53" "full-2=e08-st:full#7b04b84"
+  run e08-phases        bb -m bench.analyze phases --exp e08-st
+  run e08b-phases       bb -m bench.analyze phases --exp e08b-st-auto
+  run e08-events        python3 scripts/events.py e08-st --failures
+  run e08b-events       python3 scripts/events.py e08b-st-auto --failures --verify-notes
+  run e08-taxonomy      python3 scripts/taxonomy.py $A
+  run e08-behaviour     python3 scripts/behaviour.py $A
+  run e08-final-code    python3 scripts/final_code.py $A
+  run e08-idiom         bb scripts/idiom.clj e08-st e08b-st-auto
+  run e08-lint-findings python3 scripts/lint_findings.py e08-st e08b-st-auto
+  run e08-repair-audit  python3 scripts/repair_audit.py --show none e08-st e08b-st-auto
+fi
+
+# ---- Section 7.3: effort and sampling
+have e16-effort && run e16-compare  bb -m bench.compare $(python3 - <<'EOF'
+import json
+seen = []
+for l in open("/workspace/results/e16-effort/runs.jsonl"):
+    c = json.loads(l)["config"]
+    if c not in seen: seen.append(c)
+print(" ".join("e16-effort:" + c for c in sorted(seen)))
+EOF
+)
+have e16-effort && run e16-events python3 scripts/events.py e16-effort --failures
+
+# ---- Section 7.4: edit interfaces
+for e in e09-edit e09b-edit-oneresponse e09c-edit-sampling; do
+  [ -f "$R/$e/trials.jsonl" ] && run "$e-summary" bb -m bench.editbench summary --exp "$e"
+done
+
+# ---- Section 7.6: existing tools
+if have e11-cmcp-st; then
+  run e11-compare bb -m bench.compare e08-st:conv e08-st:repl e08b-st-auto:auto-repl e11-cmcp-st:cmcp-repl e11-cmcp-st:cmcp-full
+  run e11-events  python3 scripts/events.py e11-cmcp-st --failures
+fi
+if have e13-pi-st; then
+  run e13-compare bb -m bench.compare e13-pi-st:pi e13-pi-st:pi+formwork-next
+  run e13-events  python3 scripts/events.py e13-pi-st --failures
+fi
+
+# ---- Sections 7.7 and 7.8: storefront
+if have e17-sf-dev; then
+  S="e17-sf-dev:conv e17-sf-dev:auto e17-sf-dev:auto-repl e17-sf-dev:auto-repl+map e17-sf-dev:cmcp-repl"
+  run e17-compare   bb -m bench.compare $S
+  run e17-combined  python3 scripts/combined.py $S
+  run e17-events    python3 scripts/events.py e17-sf-dev --failures --verify-notes
+  run e17-behaviour python3 scripts/behaviour.py $S
+  run e17-taxonomy  python3 scripts/taxonomy.py $S
+fi
+if have e18-sf-heldout; then
+  H=$(python3 - <<'EOF'
+import json
+seen = []
+for l in open("/workspace/results/e18-sf-heldout/runs.jsonl"):
+    c = json.loads(l)["config"]
+    if c not in seen: seen.append(c)
+print(" ".join("e18-sf-heldout:" + c for c in sorted(seen, key=lambda c: (c != "conv", c))))
+EOF
+)
+  run e18-compare  bb -m bench.compare $H
+  run e18-combined python3 scripts/combined.py $H
+  run e18-events   python3 scripts/events.py e18-sf-heldout --failures --verify-notes
+fi
+echo "tables in $OUT"
