@@ -138,9 +138,16 @@ Prerequisites the user already has in a Clojure project: JDK, Clojure CLI; plus 
 clj-kondo (both single binaries, both in the common package managers). First use in a project
 needs no setup: the snapshot and the lint cache are created on the first check.
 
-Sensible defaults: all checks on; automatic verification on when the project has a `:test`
-alias and the suite runs in under 45 s; `clj_eval` and `clj_test` offered; form tools off.
-Everything can be switched by environment variable in the adapter, nothing has to be.
+Defaults follow the measurements (report, Sections 7.1, 7.7, 7.8). **On: the checks on every
+change** — they carry the whole demonstrated effect and ask nothing of the model. Everything
+else is a switch in the adapter (an environment variable), off until it is set:
+
+| Switch | What the measurements say |
+|---|---|
+| `clj_eval`, `clj_test` | the model adopts them unprompted (16 of 18 runs); compute time per run fell by half or more where its shell experiments used to hang; no measured effect on passes, turns or tokens beyond the checks. Recommended for projects with concurrency or slow start-up |
+| automatic verification | 1–2.3 s per run on the suites used; no measured gain over the checks alone. Switches itself off when the suite is slow |
+| project map | the agent starts changing code 1.7 turns earlier on a 15-namespace project; no measured effect on a whole run. Costs 1,500 tokens of prompt |
+| form tools | used in 10 of 24 runs; no measured gain |
 
 ## 7. Representative usage
 
@@ -148,16 +155,19 @@ Everything can be switched by environment variable in the adapter, nothing has t
 the line as it now reads; the next turn continues with the task (in the baseline this is where
 delimiter spirals start).
 
-*Agent changes a function and breaks a caller* — the same edit result carries
-"Tests were run automatically after your changes: 1 failure … (newly failing: x-test)" with
-expected/actual; no test-running turn was needed.
+*Agent changes a function's parameters and misses a caller* — the same edit result carries
+"clj-kondo found 1 new error … `lookup` is called with 1 arg but expects 2" with file and
+line; without it this surfaces as an exception at the next test run. With automatic
+verification switched on, the result also carries "Tests were run automatically after your
+changes: 1 failure … (newly failing: x-test)" with expected and actual.
 
 *Agent writes a test that deadlocks* — after 20 s: "TEST STALLED in ns/test … thread main —
 deref of a promise that nobody has delivered — kv.cache/fetch! (cache.clj:27)" instead of a
 silent three-minute timeout.
 
-*Agent wonders what an expression returns* — `clj_eval`, against the code as it is on disk
-now (changed namespaces reloaded first), answer in milliseconds.
+*Agent wonders what an expression returns* (with the REPL tools switched on) — `clj_eval`,
+against the code as it is on disk now (changed namespaces reloaded first), answer in
+milliseconds.
 
 *A human* uses the same commands: `formwork check src/…`, `formwork test all`, and the guard
 protects their own `clojure -M:test` runs.
