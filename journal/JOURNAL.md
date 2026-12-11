@@ -853,7 +853,7 @@ The error in 8.9 is the one that mattered: an inference of mine ("warnings are i
 
 *16:20 — the verdict on E18 is generated too.* `bench/scripts/verdict_e18.py` applies the rule of 16:18 to the two comparison tables (development and held-out) and prints the table that Section 7.8 includes; tested on stand-in data from E08 (it reports "same direction (lower/higher with X), not established" where p ≥ 0.05, names the direction, and makes no claim for the pass rate). A second independent number check (Sections 2, 4.1–4.2, 7.1, 7.3, 7.4 and the synthetic part of 7.2) was started at 16:16 on the same terms as the first.
 
-## 16:28 — result of the second independent number check (Sections 2, 4.1–4.2, 7.1, 7.3, 7.4, synthetic part of 7.2)
+## 16:25 — result of the second independent number check (Sections 2, 4.1–4.2, 7.1, 7.3, 7.4, synthetic part of 7.2)
 
 About 465 numeric claims checked by the second sub-agent: 7.3 (70), 4.1–4.2 (60) and the synthetic part of 7.2 (60) without a discrepancy; six mismatches and four groups without a source elsewhere. Each re-derived by me before changing the text:
 
@@ -872,3 +872,5 @@ About 465 numeric claims checked by the second sub-agent: 7.3 (70), 4.1–4.2 (6
 Without a source for the checker but fine: the character counts of result formats in 7.4 (the output of `format_tokens.clj --dry`, which it was not allowed to run; the file arrives in `results/tables/` when the token counts are taken).
 
 Both checks together: about 800 numeric claims, 17 corrected, one of them a wrong conclusion (8.9). Not checked by an independent reader: Sections 5, 6, 7.6, 7.9, 9–12 and the appendices (few measured numbers, most of them repeated from the checked sections), and everything that depends on the experiments still running.
+
+*16:28 — Section 7.9 re-derived by me.* `python3 scripts/retrieval_eval.py --set both` re-run (deterministic, no model): every row of the section's table without embeddings is identical to the output (the two embedding rows were not re-run); map 19 of 24 and 33 of 45 names, 1,486 and 27,293 tokens. One wording made exact: of the 40 edit instructions 39 concern Clojure sources (one edits an EDN file) and 36 of those change an existing definition.

@@ -5,7 +5,7 @@
 **Set-up** (`bench/scripts/retrieval_eval.py`). The unit is a top-level definition of the storefront project, in `src/` or `test/` (251 definitions; about 27,300 tokens in all, 13,100 of them sources). The gold set of a task is the existing definitions that its reference solution modifies or removes. This is evaluator-side use of the references; nothing of it reaches the agent. Two sets of queries:
 
 - the prompts of the 9 storefront **development tasks**, which describe symptoms the way a bug report does (8 of them change an existing definition; 24 gold definitions). The held-out tasks were not read;
-- the 40 **edit-benchmark instructions**, one sentence each, most of which name the function to change (36 usable; 45 gold definitions).
+- the 40 **edit-benchmark instructions**, one sentence each, most of which name the function to change (39 concern Clojure source files, and 36 of those change an existing definition; 45 gold definitions).
 
 Each method produces a ranked list of definitions. Recall is read off at a context budget, because a method that returns whole files or adds neighbours must pay for them.
 
