@@ -51,4 +51,21 @@ Repair changed the result file in 28 of the 480 trials; 20 of those pass only be
 - Put the Clojure knowledge on the *result* side: repair what indentation decides, report what was changed, show what the linter and the tests say. This removes the one advantage structural editing has (results that always read) without asking the model for well-formed structural arguments.
 - Do not build expression-level structural editing for this class of model. Offer form-level replacement at most as an optional tool. In the `full` configuration of E08, which offers form tools next to the text tools, the model replaced a form by name 29 times in 8 of 24 runs and inserted one 7 times; all 36 calls applied. It still made 117 exact-text edits (6 without a match), and the arm did not differ from `repl`, the same configuration without the form tools, in passes (20 against 21 of 24), turns or tokens (Section 7.1).
 
+**The hard cases of structural editing** (brief §11), as the prototype's optional form tools treat them [M: unit tests and `formwork/test/scenarios/hard_cases.clj`; no model involved]:
+
+| Case | Behaviour |
+|---|---|
+| Metadata, docstrings, multiple arities | a form is addressed by its name whatever precedes it (`(defn ^:private f …)` is `f`); the whole form is replaced, all arities at once |
+| Multimethods | `defmulti` is `area`, each method is `area :circle`: distinct addresses |
+| Protocols, records, custom defining forms | addressed by the name after the head (`defprotocol Store`, `defrecord Mem`, `defroute home`); `extend-protocol Store` shares its address with the protocol, and such an ambiguous address is refused with the candidates listed |
+| Reader conditionals, discarded forms (`#_`), `comment` blocks at top level | listed in the outline, no address: they can only be changed with the text tools |
+| Comments and whitespace | everything outside the replaced form is kept byte for byte, including the comment above it |
+| Strings, comments, quoted and syntax-quoted code | expression matching works on parsed forms: a match inside a string or a comment is not a match; code inside a syntax quote is matched like any other |
+| Ambiguous structural matches | an expression that occurs more than once is refused unless all occurrences are asked for |
+| Unbalanced new code | repaired by the same rule as file edits, and reported; code that cannot be read is refused and the file is untouched |
+| Stale revisions | none possible: every call reads the file as it is; there are no node identifiers to go stale |
+| Namespace changes, multi-file refactorings | no dedicated operation; done with the conventional tools and validated by the diagnostics delta |
+
+Not compared with the model: zipper paths, stable node identifiers, structural selectors, pattern-based rewriting, declarative edit programs and transactional multi-file edits. The one result that bears on them is finding 1: this model fails to deliver well-formed *expressions* as arguments in most attempts, and every one of those interfaces asks for at least that.
+
 **Limits.** One response per trial (finding 5); small files with the current text in the prompt, which favours exact matching and whole-file rewriting; one model; items from one code base written for this purpose; one trial per cell and item.
