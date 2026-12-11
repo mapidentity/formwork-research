@@ -529,7 +529,7 @@ So no component misbehaved, and the run counts as it is. But the rule is wrong f
 
 **Provenance note for E08b (13:46).** [M] E08b (`auto`, `auto-repl`) was run throughout by one process started at 11:50 from commit `1011474` (clean tree). Against the commit of E08's first half (`d560a53`) the shared components differ in one model-visible point (`git diff d560a53 1011474 -- bench/src formwork/src formwork/resources` read): the condensed report of a test run that dies while loading already lacks the runner's `Running tests in …` / `Testing ns` lines — the same change (1) that separates the two halves of E08. Everything else in the diff is the verification tool itself, the `:last-in-turn?` flag it needs in the agent loop, and two functions made public. E02 (the first `conv` baseline, 24 runs) predates the code stamp; its system prompt and first user message are byte-identical to E08's `conv` runs (hashes compared on st-05), its tool schemas were not recorded.
 
-### 13:57 — Plan amendment: E20, a context-dilution probe on the edit items (one request per trial) [design, before any run]
+### 13:55 — Plan amendment: E20, a context-dilution probe on the edit items (one request per trial) [design, before any run]
 
 Why: the brief asks for the *effective* context capacity (§17) and for "full-file context" against less (§15); the programme so far only varies context through the project map (E17). Cost: 160 one-request trials in the edit-benchmark queue after E09b (2 workers), no agent runs.
 
