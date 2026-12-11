@@ -573,3 +573,30 @@ Effect on the comparison (partial data, still not a result) [M] + [J]: with t-in
 Full-file rewrites and untouched text (`collateral.py`, E09c `write` trials stored so far, thinking off) [M]: 43 rewrites of files of about 150 lines; 4,896 non-blank lines lie outside the top-level forms the reference change touches, among them 39 comment lines and 925 docstring lines; **none was changed or dropped**, not even in whitespace. The script was checked with synthetic damage (a changed docstring line, a dropped code line and a re-indented line were all found). So "lost comments" is not a failure of whole-file writing on files of this size; whether it stays that way for larger files is not measured.
 
 Not done: the reviewer was not asked for a second pass; the fixes were checked by me on the cases it named (the three always-zero or always-false counters now give the values it computed by hand).
+
+### 14:15 — Offline retrieval evaluation (no model calls): the phrasing of the task matters more than the method [M] + [J]
+
+Question (brief §15): which retrieval methods bring the code that has to change into view, given only the text of the task, and at what context cost? Tool: `bench/scripts/retrieval_eval.py` (announced 13:55). Units are top-level definitions of the storefront in `src/` and `test/` (clj-kondo's analysis: 251 definitions, 27,300 tokens at 3.4 characters per token; 13,100 of them in `src/`). Gold = the existing definitions the reference solution modifies or removes (evaluator-side use of the references; nothing of it reaches the agent). Two query sets: the prompts of the 9 storefront *development* tasks, which describe symptoms (8 of them change at least one existing definition, 24 gold definitions in all; held-out tasks were not read), and the 40 edit-benchmark instructions, which usually name the function (36 usable, 45 gold definitions). Each method returns a ranked list; recall is read off at a context budget.
+
+| Method | dev tasks: MRR | recall ≤1k | ≤2k | ≤4k | ≤8k tokens | all gold ≤4k | edit items: MRR | recall ≤1k |
+|---|---|---|---|---|---|---|---|---|
+| names from the task text that are project vars/namespaces | 0.35 | 29% | 53% | 55% | 57% | 3/8 | 0.88 | 99% |
+| BM25 over definitions | 0.47 | 33% | 56% | 67% | 86% | 4/8 | 0.91 | 100% |
+| BM25 over files (definitions returned per file) | 0.14 | 43% | 66% | 82% | 84% | 6/8 | 0.26 | 62% |
+| embeddings over definitions (bge-small-en-v1.5, CPU) | 0.63 | 59% | 63% | 72% | 77% | 4/8 | 0.88 | 97% |
+| rank fusion: names + BM25 + embeddings | 0.70 | 48% | 60% | 79% | 86% | 5/8 | 0.99 | 100% |
+| rank fusion: names + BM25 | 0.48 | 26% | 61% | 78% | 86% | 5/8 | 0.94 | 100% |
+| BM25 + one hop in the call graph (callees, callers) | 0.45 | 30% | 38% | 68% | 79% | 4/8 | 0.90 | 95% |
+| names, BM25 + the tests that use each hit | 0.32 | 29% | 44% | 61% | 71% | 4/8 | 0.86 | 99% |
+| *reference:* project map, names only, 1,490 tokens | names 19 of 24 gold definitions | | | | | | names 33 of 45 | |
+| *reference:* everything, 27,300 tokens | 100% | | | | | | 100% | |
+
+Reading [J]:
+- **Instruction-style tasks ("In `match-path`, add …") need no retrieval machinery**: exact names or keywords put the definition first or second and everything needed inside 1,000 tokens.
+- **Symptom-style tasks are a different problem**: no method gets every definition the reference changes into 4,000 tokens for more than 5–6 of 8 tasks, and the methods disagree by task (names find nothing for two tasks whose prompts name no function; BM25 puts the only gold definition of sf-08 at rank 25). Embeddings give the best first hit (MRR 0.63 against 0.47 for BM25), fusion of all three the best overall (0.70), but nothing is reliable at a small budget.
+- **Graph expansion and attached tests cost more context than they return** at equal budget (recall at 2,000 tokens falls from 56% to 38% with one call-graph hop). They are navigation aids for an agent that already stands at the right place, not a way to fill the context in advance.
+- **For a project of this size the simple options dominate**: the map costs 1,490 tokens and names 79% of the definitions to change (the others are private or new); the whole project costs 27,300 tokens. Whether the map helps the agent is what E17 measures (`auto-repl+map`); whether having the whole project in context hurts is what E20 measures. A retrieval index (embeddings, a second model, an index to keep fresh) is not justified by this data for projects up to this size.
+
+Limits: 8 symptom-style tasks from one small project; the reference solution is one of several possible sets of changes; recall of definitions says nothing about whether the model would use them (the brief asks for downstream success — that part is E17 and E20, not this table). Token counts are estimates (characters / 3.4).
+
+Side effect to remember when reading run times [M]: the embedding run occupied most of the 24 cores from about 14:11 to 14:14 (load average 16) while E08, E08b, E09c and E19 were running; tool times of agent runs in that window may be inflated. Another reason to read cost through medians and through generation time, which does not depend on the sandbox CPU.
