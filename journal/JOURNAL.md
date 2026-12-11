@@ -943,3 +943,32 @@ Complete: 6 arms × 9 tasks × 2 runs, no harness error, 3,131 turns. Tables: `r
 *17:19 — Two independent readings started on the E17 material* (Opus sub-agents; no model calls to the experimental subject, read-only, own scratch directories, the held-out results and all task definitions excluded): (1) every one of the 80 delimiter repairs of E17 against the model's text, with the brief used for the standalone tasks (15:25); (2) a third number check, of the text written from E17 today: Sections 7.7, 8.4, 8.11, the prompt-size table of 7.3, 9.1/9.3, two paragraphs of 12.1, question 3 of Section 11, summary items 5 and 7, two rows of 5.8, the proposal's table of switches, and the two journal entries on E17. As before, nothing they report is taken over without being re-derived.
 
 Text written from E17 since 17:07 (all committed): the readings of 7.7 (results, map, clojure-mcp, failures by cause, selection, reading); 8.11 "the larger project: what changes"; the storefront paragraph of 8.4; a table of exact-text edits without a match by prompt size in 7.3; the architecture conclusion 9.3 and the measured cells of 9.1; a limitation paragraph on the turn limit (12.1); the defaults in the proposal (§6) and in Section 11 (questions 1, 3, 4, 10; hypotheses 15 and 16); the idiom-intervention block of 7.5 rebuilt on generated tables. New scripts: `explore_compare.py`, `tmp_collisions.py`.
+
+## 17:25 — The 80 repairs of E17, read one by one
+
+The independent reader (Opus sub-agent, 81 tool calls; its report is kept as `results/repair-audit/storefront-80-repairs.md`, the script listing as `storefront-audit.txt`) judged **72 RIGHT, 8 WRONG, 0 UNCLEAR**. I re-read all eight WRONG cases in the traces (edit arguments, result, the next two or three turns) and ten RIGHT ones (three from the listing with a count of the closers due; seven in the traces: `auto` sf-06 r2 turn 5 and the six repairs of `auto-repl` sf-06 r2). No verdict changed.
+
+| # | Run | Turn | What the model's text was | What the repair did | Signal in the same result | Turns to recover |
+|---|---|---|---|---|---|---|
+| 13 | `auto-repl` sf-02 r2 | 31 | new `(testing "…"` header, body not indented under it | closed it empty | none (all 77 pass) | 2 |
+| 14 | `auto-repl+map` sf-13 r2 | 26 | edit replaced the header `(testing "max-price is inclusive"` and did not write it back | removed `))`, joining the orphaned assertion to the block before | 2 failing tests (about values) | 3 |
+| 16 | `auto` sf-02 r1 | 31 | scratch test file assembled with `echo`/`tail`/`sed`: a `defn` inside the `ns` requires | four changes; file loads nowhere | lint error + load error | 1 (file rewritten) |
+| 33 | `auto-repl+map` sf-08 r1 | 27 | edit deleted the line `(is (= {:sku "TEA-100"` | removed `}` and `))`: map entries became bare forms | none: "all 76 pass (373 assertions)", before 374 | 2 |
+| 37 | `auto-repl+map` sf-04 r1 | 34 | `(range 24)` indented two columns too deep | kept it inside the `fn` | test error (ISeq from a transducer) | 2 |
+| 50 | `auto` sf-10 r1 | 12 | edit deleted the header `(defn- keywordize-discount-type` | removed the `)` of the `def` before it | 4 lint errors + load error | 2 |
+| 63 | `auto-repl+map` sf-16 r1 | 28 | `[= a b)]` sent to the REPL (missing `(`) | removed the `)` | the value printed (`[#function a b]`) | not needed: answer read off the values |
+| 66 | `auto` sf-08 r2 | 24 | edit deleted the line `(let [app …]` | removed the `let`'s closer | lint error + load error | 1 |
+
+All eight runs passed; none of the eight structures is in a final diff. Thirteen turns of recovery together. By kind: one closer added 25 right / 2 wrong; one removed 36 / 3; other 11 / 3. By arm: `check` 14 / 0, `auto` 12 / 3, `auto-repl` 25 / 1, `auto-repl+map` 21 / 4.
+
+With the 67 of the standalone tasks: **147 repairs, 135 right (92%), 12 wrong**, none in final code; five of the twelve follow an edit that deleted a line that opens a form.
+
+**Two things the standalone reading had not shown** [M]:
+1. *A wrong repair that nothing but the note reports* (#33): valid code, green tests, one assertion gone. The model caught it from the two lines the note printed. This is the residual risk of the design, seen once in 147.
+2. *A right repair that the model disputes*: `auto-repl` sf-06 r2 — the `ns` docstring slip of 7.7. The repair removed the stray `)` at turn 5; the model, believing the docstring needed it, put it back at turns 7, 25 (whole-file write), 26 and 30 (`sed`), inspected the file with `sed -n`, `grep` and `cat -A` in turns 27–33 ("The file is genuinely missing `)`. But the tests pass??"), and at turn 34 compared with `system.clj`: "The auto-fix was actually correct, and the version I manually added was the broken one." About ten of 35 turns; the run passed.
+
+**What the reader found wrong with `repair_audit.py`** (a listing tool, not used for any number in the report except the counts by tool and file, which are right): repairs of evaluated code print without their change (the note has another wording), so "repairs by change" shows 15 "?"; "kept" is a substring test and calls two wrong repairs kept; "rewritten" does not mean wrong; "next tests" ignores the automatic test report in the same result. The report's statements about repairs rest on the reading, not on these labels. Not fixed today: the script's verdict columns are superseded by the two reading files.
+
+[H], not acted on while the evaluation runs: (a) when the edit that left a file unreadable deleted a line that opens a form, report that instead of repairing — the 147 read repairs are a regression set for such a rule; (b) a note that names the form a removed closer would have ended.
+
+Report: 7.2 (new part "On the larger project", totals, conclusion), 7.7 (repairs sentence; "One slip, four runs"), 12.3 (risk row), summary item 3, 11 (question 3, hypothesis 8), proposal (small items).
