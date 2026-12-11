@@ -72,11 +72,11 @@ the hook settings for your harness; nothing to configure per project.
 
 ## State of the report
 
-`report/REPORT.md` is built from `report/sections/` by `sh report/build.sh`, which also lists any
-passage still marked ⟨like this⟩: a result that was not available when that version was written.
-The last experiments run unattended to designs fixed in advance (`bench/scripts/programme.sh`,
-progress in `results/logs/programme.log`); their tables appear under `results/tables/` when they
-end, and `journal/JOURNAL.md` says what was decided when.
+`report/REPORT.md` is complete: it is built from `report/sections/` by `sh report/build.sh`
+(`--strict` fails if any passage is still marked ⟨like this⟩; none is). Every experiment of the
+plan has ended (`results/logs/programme.log`); the tables the report includes are generated into
+`results/tables/` by `bench/scripts/analyze_all.sh`, and `journal/JOURNAL.md` says what was
+decided when, including what was corrected after each of the independent number checks.
 
 ## Honesty notes
 
@@ -86,4 +86,12 @@ end, and `journal/JOURNAL.md` says what was decided when.
 - The experimental subject is one model in one quantization on one server. The benchmark is
   small. The report's limitations section says what that does and does not support.
 - The validation and test tasks of the storefront were not run or inspected before the final
-  evaluation.
+  evaluation. That evaluation found one of three development-task findings again (fewer turns
+  on unreadable files) and two not (shorter runs, fewer output tokens); the report's summary
+  is written around the narrower result.
+- Results of single requests made at different times of the day differed by up to ten points
+  for an identical request, for no cause that was found (report, Sections 7.5 and 12). The
+  agent experiments ran their arms interleaved; the single-request experiments did not.
+- The numbers in the report were recomputed by independent readers several times, and each
+  time some statements were corrected (journal). Sections 5, 6 and 10 and the appendices
+  were not checked that way.
