@@ -239,8 +239,11 @@
         new-text (slurp (str f))
         old-text (or before (:text (get (read-snapshot project-root) rel)))
         project (kondo-project project-root)
+        cfg (:config (context project-root))
         r (check/change {:path rel :old-text old-text :new-text new-text :project project
-                         :repair? repair? :lint? lint?})]
+                         :repair? repair?
+                         :lint? (and lint? (boolean (config/value cfg :lint/enabled)))
+                         :report (config/value cfg :lint/report)})]
     (when (= :repaired (:status r)) (spit (str f) (:text r)))
     (when (and (not= :unreadable (:status r)) (#{"clj" "cljc" "cljs" "bb"} (fs/extension f)))
       (try (lint/lint-paths [f] project) (catch Exception _ nil)))

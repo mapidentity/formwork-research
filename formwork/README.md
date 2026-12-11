@@ -1,15 +1,15 @@
 # formwork
 
-Deterministic help for coding agents that edit Clojure — delivered in the results of the tools
-the agent already uses.
+Formwork is a lightweight, model-agnostic tooling layer that gives AI coding agents automatic
+Clojure syntax repair, actionable diagnostics, and bounded execution.
 
 > *Formwork*: the temporary mould that holds concrete in shape while it sets. Here: the tooling
-> that holds forms in shape while a model writes them. (Working name of a research prototype.)
+> that holds forms in shape while a model writes them.
 
-After every change an agent's next questions are predictable: *does it still read? does it still
-compile? do the tests still pass? what did I break?* formwork answers them at once, without a
-model, and appends the answer to the result of the edit or shell command that made the change.
-The agent does not have to learn a new tool or spend a turn on asking.
+After every change an agent's next questions are predictable: *does it still read? what did I
+break?* formwork answers at once, without a model, and appends the answer to the result of the
+edit or shell command that made the change. The agent does not learn a new tool or spend a turn
+asking.
 
 ```
 Successfully replaced text in src/rules/engine.clj.
@@ -17,186 +17,303 @@ Successfully replaced text in src/rules/engine.clj.
 Unbalanced delimiters were fixed automatically to match the indentation — line 206: added `)`. That line now reads:
 206|             (lookup facts path))))
 
-Tests were run automatically after your changes: 1 failure, 0 errors in 1 of 14 tests (newly failing: between-test).
-
-FAIL in (between-test) (engine_test.clj:88)
-expected: (= true (engine/matches? {:op :between :path [:age] :lo 18 :hi 65} {:age 65}))
-  actual: (not (= true false))
+clj-kondo found 1 new problem in src/rules/engine.clj:
+  212:5 error: Unresolved symbol: lookup-path
 ```
 
-Everything is plain Babashka and Clojure. No model calls, no daemon you have to manage, no
-editor required. Measured effects, method and limitations are in the research report
-(`report/REPORT.md` in this repository).
+**Formwork adapts to the project; the project does not adapt to formwork.** It uses the
+project's clj-kondo configuration, the project's formatter and its settings, and the project's
+own test command. It needs no configuration file, writes nothing into the project, and stays
+silent in directories that are not Clojure projects.
 
 ## What it does
 
-| | when | what the agent sees |
+| | default | what the agent sees |
 |---|---|---|
-| **Delimiter repair** | a changed Clojure file does not read | closing delimiters are re-derived from the indentation — only at line ends, only in the top-level forms that do not read, only if unambiguous — and every changed line is shown as it now is; otherwise the reader's message with position |
-| **Nesting note** | a changed file reads, but indentation and delimiters disagree | "line 6 `:else 2)` is indented as part of `(cond` (line 4), but the delimiters end that form on line 5" |
-| **Diagnostics delta** | after every change | clj-kondo findings *this change introduced* that mean the code is broken (unresolved symbol, wrong arity, …) or very likely wrong (unused value, unused binding, misplaced docstring, …); nothing about style, nothing that was there before |
-| **Automatic verification** | after the last change of a turn | the project's tests run in a fresh JVM; one line when all pass or nothing changed; otherwise which tests are newly failing or now passing, details only of failures not shown before; a compiler message when the code does not load |
-| **Hang protection** | a test or an evaluation waits forever | stopped after 20 s without CPU use, with what each thread inside project code is waiting for and where |
-| **Short, complete test reports** | any `clojure.test` run of the user, also `clojure -M:test` in a shell | failing assertions with location, expected/actual and project stack frames; values printed with limits (an infinite sequence in a failing assertion does not hang the run) |
-| `clj_eval` | on request | evaluation in a persistent project REPL; changed namespaces and their dependents are reloaded first, in dependency order, without stale definitions |
-| `clj_test` | on request | all tests, one namespace or one test, in a fresh JVM, condensed |
-| `clj_outline`, `clj_replace_form`, `clj_insert_form` | on request (optional) | read and edit by top-level form, addressed by name |
+| **Delimiter repair** | on | when a changed file does not read: closing delimiters re-derived from the indentation (only at line ends, only in forms that do not read, only when unambiguous), every changed line shown; otherwise the reader's message with its position |
+| **Nesting note** | on | the file reads, but indentation and delimiters disagree: which line, which form |
+| **Diagnostics** | on | the clj-kondo findings *this change introduced*, as the project's configuration reports them: what will not compile or run (as errors) and what is very likely a bug (as warnings); no style, nothing that was there before |
+| **Automatic verification** | off | after the last change of a turn: the project's tests; one line when all pass, otherwise what is newly failing or now passing, and load errors |
+| **Formatting** | off | the project's formatter (cljfmt or zprint), only the forms that changed, only layout |
+| **Bounded execution** | on | test runs and evaluations end at a deadline; values print with limits (an infinite sequence in a failing assertion does not hang the run); reports are condensed. JVM test runs that stall are stopped with what each thread waits for |
+| `clj_eval`, `clj_test` | off | persistent project REPL with safe reload; tests in a fresh process |
+| `clj_outline`, `clj_replace_form`, `clj_insert_form` | off | read and edit by top-level form |
 
-The first six need nothing from the model: same tools, same prompt, different tool results.
+The defaults are the configuration the research behind formwork supports
+([`report/REPORT.md`](../report/REPORT.md)). Repair with diagnostics was the one robust effect: fewer
+turns spent on unreadable files. The repair restored the original in 2,648 of 2,649 synthetic
+closing-delimiter errors and was never wrong; in agent runs, 159 of 173 repairs gave the
+structure the model meant, and none of the others reached final code. Automatic verification,
+the REPL and the form tools showed no measurable benefit on top of that, so they are opt-in.
+Formatting was not measured at all (see [docs/DESIGN.md](docs/DESIGN.md#formatting)).
 
 ## Requirements
 
-[Babashka](https://babashka.org) (developed and tested with 1.13.231),
-[clj-kondo](https://github.com/clj-kondo/clj-kondo) on the `PATH`, and for the project itself a
-JDK with the Clojure CLI. No other dependencies (reader, zippers and JSON are the ones bundled
-in Babashka).
+**[Babashka](https://babashka.org)** — the only requirement (developed with 1.13.231; 1.12.200
+or newer). No Java, no build step.
 
-The automatic test run uses the project's `:test` alias (`clojure -M:test`, e.g. the Cognitect
-test-runner). Projects without that alias get everything except automatic verification.
+Optional, fetched by `formwork setup` when missing (nothing is ever downloaded otherwise):
+- [clj-kondo](https://github.com/clj-kondo/clj-kondo) for diagnostics: one on the `PATH` is used
+  first; otherwise `setup` fetches the pinned version through Babashka's pod registry.
+- cljfmt or zprint for formatting: run as libraries inside Babashka, fetched from Clojars.
+
+Needed only by the project being worked on, never by formwork itself:
+
+| project | runs tests and the REPL with | needs |
+|---|---|---|
+| `bb.edn` only | Babashka | nothing more |
+| `deps.edn` | the Clojure CLI (JVM) | a JDK and the Clojure CLI |
+| `project.clj` | Leiningen | a JDK and `lein` |
+| `shadow-cljs.edn` | the project's test command (e.g. an npm script) | whatever that command needs |
+
+Without the project's runtime everything that does not run project code still works (repair,
+diagnostics, formatting); `formwork test` says what is missing. Babashka is never used in
+place of the JVM for a JVM project.
 
 ## Install
 
-```sh
-git clone <this repository> && cd formwork
-bb uberjar formwork.jar -m formwork.cli        # optional: faster start than from source
-ln -s "$PWD/bin/formwork" ~/.local/bin/formwork
-formwork guard on                               # optional: hang protection and short reports for every test run of this user
-```
-
-`formwork guard on` adds one `:local/root` dependency to the user-level `deps.edn` (formatting
-and comments are preserved; `formwork guard off` removes it). It puts a `user.clj` on the
-classpath of JVMs started through the Clojure CLI, which does nothing until `clojure.test` is
-loaded and only ever stops a test run that hangs.
-
-## Use it from an agent harness
-
-**Pi** — one extension file, `adapters/pi/formwork-next.ts`:
+### Pi
 
 ```sh
-pi --extension /path/to/formwork/adapters/pi/formwork-next.ts
+pi install git:github.com/mapidentity/formwork          # for this user
+pi install -l git:github.com/mapidentity/formwork       # for this project only (.pi/settings.json)
+pi install git:github.com/mapidentity/formwork@<tag>    # pinned to a release tag
 ```
 
-It post-processes the results of Pi's own `edit`, `write` and `bash`, runs the tests after
-the last tool result of a turn when Clojure files changed, and registers `clj_eval` and
-`clj_test`. Environment: `FORMWORK_BIN` (default `formwork`), `FORMWORK_TOOLS` (`eval,test`
-by default; add `outline,replace-form,insert-form`, or `none`), `FORMWORK_VERIFY=off`.
-(`adapters/pi/formwork.ts` is the earlier version without the automatic test run.)
+The extension finds formwork inside its own package; `FORMWORK_BIN` overrides the path. Update
+with `pi update`; a pinned ref is not moved by updates.
 
-**Claude Code, Qwen Code, Codex CLI** (command hooks) — `formwork hook` reads the hook event on
-stdin and answers in the hook protocol; see `adapters/` for settings files. In outline:
+### Claude Code
 
-```json
-{"hooks": {"SessionStart":       [{"hooks": [{"type": "command", "command": "formwork hook"}]}],
-           "PostToolUse":        [{"matcher": "Edit|Write|MultiEdit|Bash", "hooks": [{"type": "command", "command": "formwork hook"}]}],
-           "PostToolUseFailure": [{"matcher": "Edit|Write|MultiEdit|Bash", "hooks": [{"type": "command", "command": "formwork hook"}]}],
-           "PostToolBatch":      [{"hooks": [{"type": "command", "command": "formwork hook"}]}],
-           "Stop":               [{"hooks": [{"type": "command", "command": "formwork hook"}]}]}}
+```sh
+claude plugin marketplace add mapidentity/formwork
+claude plugin install formwork@formwork                 # --scope project for this project only
 ```
 
-`--verify each` runs the tests after every tool call that changed files (for harnesses without
-a batch event), `--verify off` never; `--batch-budget SECONDS` is for harnesses that wait only
-a limited time for a hook between tool calls. Run inside Qwen Code (`adapters/qwen-code/`);
-the Claude Code settings are written from its documentation and have not been run there.
+or `/plugin marketplace add mapidentity/formwork` and `/plugin install formwork@formwork` inside
+Claude Code. Update with `claude plugin update formwork@formwork`. The plugin's hooks call
+formwork through `${CLAUDE_PLUGIN_ROOT}`; nothing has to be on the `PATH`.
 
-**Any MCP client** — `formwork mcp` serves `clj_eval`, `clj_test`, `clj_outline`,
-`clj_replace_form`, `clj_insert_form`, `clj_check` over stdio:
+### The command line, other harnesses
 
-```json
-{"mcpServers": {"formwork": {"command": "formwork", "args": ["mcp"]}}}
+```sh
+git clone https://github.com/mapidentity/formwork && cd formwork
+ln -s "$PWD/formwork/bin/formwork" ~/.local/bin/formwork
 ```
 
-An MCP server cannot see edits made with the client's own tools, so it runs the pending
-checks before each of its tool calls and puts their note in front of the result. Prefer hooks
-or an extension where the harness has them.
+Update with `git pull`; pin with `git checkout <tag>`. Then, for any harness:
 
-**Anything else** — the CLI. Call `formwork after-edit FILE` after an edit, `formwork
-after-command` after a shell command, `formwork verify` at the end of a turn, and append what
-they print to what the model reads. Exit status 1 means "the agent should look at this".
+- **Command hooks** (Qwen Code, Codex CLI, Claude Code without the plugin): `formwork hook`
+  reads the hook event on stdin and answers in the hook protocol. Settings files are in
+  `adapters/`.
+- **MCP**: `{"mcpServers": {"formwork": {"command": "formwork", "args": ["mcp"]}}}`. An MCP
+  server cannot see edits made with the client's own tools, so it runs the pending checks before
+  each of its own tool calls; prefer hooks or an extension where the harness has them.
+- **Anything else**: call `formwork after-edit FILE` after an edit, `formwork after-command`
+  after a shell command and `formwork verify` at the end of a turn, and append what they print
+  to what the model reads. Exit status 1 means "the agent should look at this".
+
+### After installing
+
+```sh
+formwork setup     # fetch clj-kondo (and the project's formatter) if missing
+formwork doctor    # in a project: what formwork found and what it will do
+```
+
+For an installed Pi or Claude Code package, the launcher is `formwork/bin/formwork` inside the
+package directory (`pi list` shows where it is).
+
+Installed for a user, formwork does nothing in directories without `deps.edn`, `bb.edn`,
+`project.clj` (with `defproject`) or `shadow-cljs.edn` above them: no output, no state, no tools.
+
+## Configuration
+
+None is needed. When something should differ from what formwork finds, the first of these that
+sets it wins:
+
+1. **Invocation**: command-line options and `FORMWORK_*` environment variables.
+2. **`.formwork.edn`** in the project (or module) root.
+3. **The project's tooling**: `.clj-kondo/`, `.cljfmt.edn` / `cljfmt.edn` / `.zprintrc` /
+   `.zprint.edn`, `:cljfmt` in `project.clj`, `bb.edn` tasks, `deps.edn` aliases, `Makefile`
+   targets, `package.json` scripts.
+4. **User preferences**: `$XDG_CONFIG_HOME/formwork/config.edn` (default
+   `~/.config/formwork/config.edn`).
+5. **Defaults**.
+
+`.formwork.edn` (and the user file) only control integration — what runs automatically, which
+command, which formatter. Lint rules stay in `.clj-kondo/`, formatting rules in the formatter's
+own file.
+
+```clojure
+{:verify {:auto :batch}                 ; :off (default) | :batch (end of turn) | :each (every change)
+ :test   {:command ["make" "test"]}     ; instead of the discovered command
+ :format {:formatter :zprint            ; :cljfmt | :zprint | :none
+          :auto :finish                 ; :off (default) | :edit | :batch | :finish
+          :command ["bb" "fmt"]}        ; the project's command for `formwork format --project-command`
+ :lint   {:enabled true                 ; false: no diagnostics
+          :report #{:broken :suspicious}} ; what is pushed: by kind (default; also :style)
+                                        ; or by the project's levels: #{:error :warning}
+ :tools  #{:eval :test}                 ; also :outline :replace-form :insert-form
+ :runtime :auto}                        ; :jvm | :lein | :bb | :none
+```
+
+Environment: `FORMWORK_VERIFY` (`off`, `batch`, `each`), `FORMWORK_FORMAT_AUTO`,
+`FORMWORK_FORMATTER`, `FORMWORK_TOOLS` (comma list, `none`), `FORMWORK_RUNTIME`,
+`FORMWORK_CLJ_KONDO` (a path, or `none`), `FORMWORK_BB`, `FORMWORK_STATE_DIR`, `FORMWORK_BIN`
+(Pi: the launcher to use).
+
+`formwork config` prints every effective value with the layer it came from; `formwork doctor`
+adds what was found and what is missing:
+
+```
+Project: app
+Root: /home/me/src/app
+
+Runtime: Babashka — bb.edn
+  bb: /usr/local/bin/bb; test paths: test
+
+Linter: clj-kondo
+  Config: .clj-kondo/config.edn
+  Source: project
+  Executable: /usr/local/bin/clj-kondo (PATH)
+
+Formatter: cljfmt
+  Config: .cljfmt.edn
+  Source: project
+  Available: yes
+
+Verification:
+  Command: bb --init …/bb_test_guard.clj test
+  Source: project
+
+Formwork:
+  Delimiter repair: enabled
+  Incremental diagnostics: enabled (pushed: broken, suspicious)
+  Formatter available: yes
+  Automatic formatting: disabled (default)
+  Automatic verification: disabled (default)
+  Execution safeguards: enabled (deadline, bounded printing)
+  Agent tools: none
+
+Status: ready
+```
+
+When the project leaves a choice open — two formatters configured and no formatting command
+that names one, several test commands — formwork decides by a fixed rule, and `doctor` lists
+the decision under "Decided by rule" with the setting that overrides it.
+
+**Which test command.** In order: `.formwork.edn`; a `test` task in `bb.edn`; a `test` target
+in the `Makefile`; the `:test` alias in `deps.edn`; `lein test`; a `test` script in
+`package.json`. A `bb` command runs with formwork's guard loaded (`bb --init`), a `clojure -M:test`
+with the JVM guard; other commands run as they are, with the deadline. Single tests
+(`formwork test NS/VAR`) use the runtime's own runner.
+
+**Monorepos.** Each file belongs to the nearest directory above it with a project file (its
+module). Configuration, diagnostics and test commands are per module; `formwork verify` runs
+the tests of each module with changes.
 
 ## Commands
 
 ```
-formwork after-edit FILE         check one changed file (repair, new diagnostics)
-formwork snapshot                remember all Clojure files (session start)
-formwork after-command           the same check for everything changed since
-formwork verify [--budget SEC]   run the tests if files changed since they last ran; report what is new
-formwork check FILE...           report only
-formwork fix FILE...             delimiter repair only
-formwork outline PATH            forms of a file / namespaces of a directory
-formwork replace-form FILE NAME  new code on stdin
+formwork after-edit FILE            check one changed file: repair, new diagnostics
+formwork snapshot                   remember all Clojure files (session start)
+formwork after-command              the same check for everything changed since
+formwork verify                     run the tests if files changed since they last ran; report what is new
+formwork check FILE...              report only; changes nothing
+formwork fix FILE...                delimiter repair only
+formwork format [FILE...]           format the forms changed this session (--all: whole files)
+formwork outline PATH               forms of a file / namespaces of a directory
+formwork replace-form FILE NAME     new code on stdin
 formwork insert-form FILE [--before NAME | --after NAME]
-formwork replace-sexp FILE --old-file F --new-file F [--all]
-formwork eval [CODE] [--ns NS]   persistent project REPL
-formwork test [all | NS | NS/VAR]
-formwork guard on | off | status
-formwork hook [--verify batch|each|off] [--batch-budget SEC]
-                                 Claude-Code-style hook adapter
-formwork mcp                     MCP server (stdio)
+formwork eval [CODE] [--ns NS]      persistent project REPL
+formwork test [all | NS | NS/VAR]   fresh process, condensed report
+formwork guard on | off | status    JVM: the guard for every test run of this user
+formwork hook                       Claude-Code-style hook adapter
+formwork mcp                        MCP server (stdio)
+formwork doctor | config | setup
 ```
 
-`--json` gives every result as JSON; `--project DIR` overrides the project root (default: the
-nearest directory above the current one that holds a `deps.edn`, `project.clj`, `bb.edn` or
-`shadow-cljs.edn`).
+`--json` gives every result as JSON; `--project DIR` sets the project root.
 
-## Rules the tool keeps
+## Rules formwork keeps
 
 1. **Never silent.** Every automatic change to a file is reported with the changed lines.
-2. **Closers only, line ends only.** A repair never moves code and never touches a delimiter in
-   the middle of a line. When indentation cannot decide — a mismatched closer mid-line, tabs,
-   an unterminated string, more than two changed lines in one form — it refuses and passes the
-   reader's message on.
+2. **Never changes valid code by itself.** Repair touches only forms that do not read, and only
+   closing delimiters at line ends; when indentation cannot decide, it refuses and passes the
+   reader's message on. Formatting is off by default, and when on it changes only layout: a
+   formatted form whose tokens differ from the original (reordered requires, for instance) is
+   left alone and reported.
 3. **Deltas.** Only what the change introduced; unchanged failures are one line.
-4. **One judgment per finished thought.** Several edits to one file in one turn are checked
-   once, after the last; tests run after the last tool call of the turn.
-5. **The truth comes from a fresh JVM.** Test results the agent relies on never come from a
+4. **One judgment per finished thought.** Several edits to one file in one turn are checked once,
+   after the last; tests run after the last tool call of the turn.
+5. **Results from a fresh process.** Test results the agent relies on never come from a
    long-lived REPL.
-6. **Bounded output.** Reports are condensed, values are printed with limits, hangs end.
+6. **Bounded output.** Reports are condensed, values print with limits, runs end.
+7. **No surprises in the project.** formwork never installs dependencies, never writes
+   configuration or build files, and never runs commands found in documentation. It runs the
+   project's own commands only for the purpose they are named for (`test`, `fmt`), and only
+   when asked or configured to.
 
 ## State and files
 
-Nothing is written into the project. Per project, under `~/.cache/formwork/<hash of the
-project path>/` (`$XDG_CACHE_HOME` is respected; override with `FORMWORK_STATE_DIR`): the
-snapshot of file contents used for deltas, the clj-kondo analysis cache, what the agent has
-been told about the tests, and the REPL's connection file. `formwork repl-stop` ends the REPL
-process; it also ends by itself after 30 minutes without a request.
+Nothing is written into the project, with one exception: when the project already has
+`.clj-kondo/.cache`, clj-kondo's analysis cache is kept there, as any clj-kondo run in the
+project does. Per project, under `~/.cache/formwork/<name>-<hash>/`
+(`$XDG_CACHE_HOME` is respected; `FORMWORK_STATE_DIR` overrides): the file snapshot used for
+deltas, the discovery cache (read again when a project file changes), the clj-kondo cache
+otherwise, what the agent has been told about the
+tests, and the REPL's connection file. The REPL ends with `formwork repl-stop` or after 30
+minutes without a request.
+
+Downloads happen only in `formwork setup`: clj-kondo into Babashka's pod repository
+(`~/.babashka/pods`), the formatter library into `~/.m2`.
+
+## Troubleshooting
+
+| symptom | cause and remedy |
+|---|---|
+| `formwork needs Babashka (bb)` | install Babashka; `FORMWORK_BB` points at a bb elsewhere |
+| doctor: `Executable: not installed` | no clj-kondo: `formwork setup`, or put one on the `PATH`, or `FORMWORK_CLJ_KONDO=/path` |
+| doctor: formatter `Available: no` | `formwork setup` in the project |
+| `formwork test`: needs the Clojure CLI and a JDK | a JVM project on a machine without Java: install them, or configure a test command that works here |
+| the wrong test command | `{:test {:command [...]}}` in `.formwork.edn`; `formwork doctor` shows the source of the current one |
+| "Decided by rule" in doctor | the project leaves a choice open; set it in `.formwork.edn` |
+| nothing happens in a project | `formwork doctor` there: `Status: inactive` means no project file was found above the directory |
+| hooks time out | `formwork hook --batch-budget SECONDS`, or leave automatic verification off |
 
 ## Limits
 
-- Repair trusts indentation. Wrapping existing lines in a new form *without re-indenting them*
-  reads as "the new form ends at once"; the note shows the line, and the diagnostics usually
-  flag the result, but the repair itself is then wrong.
-- Repair only adds and removes closing delimiters. A missing *opening* delimiter looks like an
-  extra closing one: the closer is removed and the file reads, with a structure that was not
-  meant (measured on synthetic damage: 90% of dropped openers; closing-delimiter errors are
-  repaired exactly). The note names the line; lint and tests then usually name the real defect.
-  In 120 measured agent runs the repair acted 67 times and gave the intended structure 63 times;
-  the other four were a missing opener, a surplus opener, an edit that had deleted a line, and a
-  map closed twice. All four were noticed by the model in its next turn.
-- Automatic verification assumes a test suite that runs in well under a minute (it disables
-  itself when a run takes longer than 45 s) and a `:test` alias. No test selection yet.
-- JVM Clojure with `deps.edn`. Leiningen projects get checks and form tools but no REPL, tests
-  or guard; ClojureScript, Babashka scripts and ClojureDart files are checked and linted only.
-- Hang detection sees waits on promises, futures, locks, latches and queues without timeout;
-  a busy loop is only ended by the deadline.
-- A project that has its own `user.clj` on the classpath shadows the guard's: test runs
-  started by hand in such a project are not protected (verified: the same hanging test is
-  stopped after 20 s without, and runs into the caller's timeout with, a project `user.clj`).
-  `formwork test`, `clj_test` and the automatic verification load the guard explicitly and
-  are not affected.
-- The hook adapter and the MCP server are thin and young: see `adapters/*/README.md` for what
-  was tested in which harness version.
+- Repair trusts indentation. Wrapping lines in a new form *without re-indenting them* reads as
+  "the new form ends at once"; the note shows the line and the diagnostics usually flag the
+  result, but the repair itself is then wrong. A missing *opening* delimiter looks like an extra
+  closing one.
+- An unterminated string is reported, not located.
+- Babashka cannot see thread CPU times: Babashka test runs and evaluations end at their deadline,
+  but a stall is not reported the way it is on the JVM.
+- A test command that is not `bb …` or `clojure -M:test` (a Makefile target, a wrapper script)
+  runs without formwork's guard in its process: deadline yes, bounded printing and stall reports
+  only if the command itself loads them.
+- Automatic verification assumes a test suite that runs in well under a minute (it switches
+  itself off after a run longer than 45 s). No test selection.
+- ClojureScript: diagnostics, repair and formatting; tests only through the project's command;
+  no REPL.
+- A project with its own `user.clj` shadows the user-level JVM guard for test runs started by
+  hand; formwork's own runs are not affected.
 
 ## Development
 
 ```sh
-bb test          # unit tests
+cd formwork
+bb test               # unit tests
+bb test:integration   # real projects in temporary directories, the real launcher, no Java on the PATH
 ```
 
-`test/scenarios/` holds scripted end-to-end scenarios (hook events, an MCP session) whose
-output is read by a person; see its README.
+`test/harness/` holds the scripts that ran formwork inside Pi and Claude Code (see its README).
+The design, the decisions and what each was based on: [docs/DESIGN.md](docs/DESIGN.md).
 
-Source layout: `src/formwork/` — `infer` (delimiter inference), `repair`, `lint`, `check`,
-`project` (snapshot, state), `testout` (test report condensing), `verify`, `forms`
-(form-level editing), `repl` (client), `guard`, `mcp`, `cli`; `resources/formwork/` — code that
-runs inside the project's JVM (`repl_server.clj`, `hang.clj`, `test_guard.clj`,
-`guard/user.clj`); `adapters/` — harness glue.
+Source layout: `src/formwork/` — `discovery` (what the project has), `config` (precedence),
+`runtime` (backends, commands), `kondo` (where clj-kondo comes from), `lint`, `format`, `infer`
+(delimiter inference), `repair`, `check`, `project` (snapshot, state), `testout`, `verify`,
+`forms`, `repl`, `guard`, `mcp`, `cli`; `resources/formwork/` — code that runs inside the
+project's process (JVM: `repl_server.clj`, `hang.clj`, `test_guard.clj`; Babashka:
+`bb_repl_server.clj`, `bb_test_guard.clj`, `bb_test_runner.clj`); `adapters/` — harness glue.

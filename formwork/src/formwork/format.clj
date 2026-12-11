@@ -30,21 +30,43 @@
 
 (def ^:private loaded (atom {}))
 
-(defn- load-engine!
-  "Loads the formatter library into this process. Returns nil or an error message."
+(defn installed?
+  "Is the formatter library in the local Maven repository? Formwork downloads it only in
+   `formwork setup`; everything else uses what is there."
   [formatter]
+  (let [[lib {v :mvn/version}] (first (get libraries formatter))
+        group (str/replace (or (namespace lib) (name lib)) "." "/")]
+    (fs/exists? (fs/path (System/getProperty "user.home") ".m2" "repository" group (name lib) v
+                         (str (name lib) "-" v ".jar")))))
+
+(defn- load-engine!
+  "Loads the formatter library into this process. Returns :ok or an error message. Fetches it
+   from Clojars only when `fetch?` (formwork setup)."
+  [formatter & [fetch?]]
   (or (get @loaded formatter)
       (let [r (try
+                (when-not (or fetch? (installed? formatter))
+                  (throw (ex-info (str "The " (name formatter) " library is not installed: run `formwork setup` "
+                                       "to fetch it (" (str/join " " (map (fn [[l {v :mvn/version}]] (str l " " v))
+                                                                          (get libraries formatter)))
+                                       ", from Clojars)") {::missing true})))
                 ((requiring-resolve 'babashka.deps/add-deps) {:deps (get libraries formatter)})
                 (case formatter
                   :cljfmt (require 'cljfmt.core 'cljfmt.config)
                   :zprint (require 'zprint.core))
                 :ok
                 (catch Throwable t
-                  (str "The " (name formatter) " library could not be loaded (" (ex-message t) "). "
-                       "It is fetched from Clojars on first use; without network access it is unavailable.")))]
+                  (if (::missing (ex-data t))
+                    (str (ex-message t) ".")
+                    (str "The " (name formatter) " library could not be loaded (" (ex-message t) ")."))))]
         (swap! loaded assoc formatter r)
         r)))
+
+(defn install!
+  "Fetches the formatter library (formwork setup). Returns :ok or an error message."
+  [formatter]
+  (swap! loaded dissoc formatter)
+  (load-engine! formatter true))
 
 (defn available?
   "Can `formatter` be used? {:ok true} or {:error message}."

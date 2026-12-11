@@ -19,27 +19,30 @@
 
 (def ^:dynamic *dirs* nil)
 
-(defn- no-java-bin []
-  (let [d (fs/path (:root *dirs*) "bin-no-java")]
+(defn- no-java-bin [& [kondo?]]
+  (let [d (fs/path (:root *dirs*) (if kondo? "bin-no-java" "bin-bb-only"))]
     (when-not (fs/exists? d)
       (fs/create-dirs d)
-      (doseq [t (conj tools "clj-kondo")
+      (doseq [t (cond-> tools kondo? (conj "clj-kondo"))
               :let [w (fs/which t)]
               :when w]
         (fs/create-sym-link (fs/path d t) w)))
     (str d)))
 
-(defn- env [& [{:keys [java? extra]}]]
-  (merge {"PATH" (if java? (System/getenv "PATH") (no-java-bin))
+(defn- env [& [{:keys [java? kondo? extra path-prefix] :or {kondo? true}}]]
+  (merge {"PATH" (str (when path-prefix (str path-prefix ":"))
+                      (if java? (System/getenv "PATH") (no-java-bin kondo?)))
           "HOME" (System/getenv "HOME")
           "XDG_CACHE_HOME" (str (fs/path (:root *dirs*) "cache"))
           "XDG_CONFIG_HOME" (str (fs/path (:root *dirs*) "config"))
+          "BABASHKA_PODS_DIR" (str (fs/path (:root *dirs*) "pods"))
           "TERM" "dumb"}
          extra))
 
 (use-fixtures :each
   (fn [t]
     (let [root (fs/create-temp-dir {:prefix "formwork-it-"})]
+      ;; an empty pod repository: a clj-kondo found there would hide what these tests check
       (binding [*dirs* {:root (str root)}]
         (try (t) (finally (fs/delete-tree root)))))))
 
@@ -161,7 +164,18 @@
     (is (str/includes? (:out (fw dir ["doctor"])) "none (clj-kondo's defaults)"))
     (fw dir ["snapshot"])
     (spit (str (fs/path dir "src/a.clj")) "(ns a (:require [clojure.string :as str]))\n\n(defn f [] (str/upper \"x\"))\n")
-    (is (str/includes? (:out (fw dir ["after-edit" "src/a.clj"])) "warning: Unresolved var: str/upper"))))
+    (is (str/includes? (:out (fw dir ["after-edit" "src/a.clj"])) "error: Unresolved var: str/upper")
+        "it will not compile: an error, whatever clj-kondo's level")
+    (spit (str (fs/path dir "src/a.clj")) "(ns a (:require [clojure.string :as str]))\n\n(defn f [] (str/upper \"x\"))\n\n(defn g [] (do 1))\n")
+    (is (not (str/includes? (:out (fw dir ["after-edit" "src/a.clj"])) "redundant do")) "style is not pushed by default")
+    (testing ".formwork.edn selects by level instead"
+      (spit (str (fs/path dir ".formwork.edn")) "{:lint {:report #{:error :warning}}}\n")
+      (spit (str (fs/path dir "src/a.clj")) "(ns a (:require [clojure.string :as str]))\n\n(defn f [] (str/upper \"x\"))\n\n(defn g [] (do 1))\n\n(defn g2 [] (do 2))\n")
+      (is (str/includes? (:out (fw dir ["after-edit" "src/a.clj"])) "warning: redundant do") "a second one: new"))
+    (testing ".formwork.edn switches diagnostics off"
+      (spit (str (fs/path dir ".formwork.edn")) "{:lint {:enabled false}}\n")
+      (spit (str (fs/path dir "src/a.clj")) "(ns a)\n\n(defn h [] (nope))\n")
+      (is (= "" (:out (fw dir ["after-edit" "src/a.clj"])))))))
 
 (deftest linter-switched-off
   (let [dir (project! "nolint" {"bb.edn" "{:paths [\"src\"]}\n" "src/a.clj" "(ns a)\n"})
@@ -375,3 +389,61 @@
     (let [r @(p/process {:dir dir :out :string :err :out :env (env)} (str (fs/path bin "formwork")) "test")]
       (is (= 0 (:exit r)) (:out r))
       (is (str/includes? (:out r) "all passed") "a symlinked launcher finds its sources"))))
+
+(deftest nothing-is-downloaded-without-setup
+  (let [dir (project! "fresh" bb-project)
+        opts {:kondo? false}]
+    (spit (str (fs/path dir "src/demo/core.clj")) "(ns demo.core)\n\n(defn add [a b]\n  (+ a b)\n")
+    (testing "without clj-kondo: repair still works, diagnostics are off, nothing is fetched"
+      (is (str/includes? (:out (fw dir ["after-edit" "src/demo/core.clj"] opts)) "added `)`"))
+      (is (not (fs/exists? (fs/path (:root *dirs*) "pods")))))
+    (testing "doctor says what setup would add"
+      (let [{:keys [out]} (fw dir ["doctor"] opts)]
+        (is (str/includes? out "not installed: run `formwork setup`"))
+        (is (str/includes? out "run `formwork setup` to add clj-kondo"))))))
+
+(defn- stand-ins!
+  "Executables that append the arguments they were called with to `log` and print a passing
+   clojure.test summary: the command formwork builds becomes visible without the build tool."
+  [names log]
+  (let [d (fs/path (:root *dirs*) "stand-ins")]
+    (fs/create-dirs d)
+    (doseq [n names]
+      (let [f (fs/path d n)]
+        (spit (str f) (str "#!/bin/sh\necho \"" n " $*\" >> '" log "'\n"
+                           "echo 'Ran 1 tests containing 1 assertions.'\necho '0 failures, 0 errors.'\n"))
+        (fs/set-posix-file-permissions f "rwxr-xr-x")))
+    (str d)))
+
+(deftest leiningen-and-kaocha-commands
+  (let [log (str (fs/path (:root *dirs*) "calls.log"))
+        opts {:path-prefix (stand-ins! ["lein" "clojure" "java"] log)}
+        called (fn [dir args]
+                 (fs/delete-if-exists log)
+                 (let [r (fw dir args opts)]
+                   (assert (str/includes? (:out r) "all passed") (:out r))
+                   (str/trim (slurp log))))]
+    (testing "Leiningen: the whole suite, one namespace, one test"
+      (let [dir (project! "leinproj" {"project.clj" "(defproject demo \"0.1.0\" :dependencies [[org.clojure/clojure \"1.12.0\"]])\n"
+                                      "src/demo/core.clj" "(ns demo.core)\n"})]
+        (is (str/includes? (:out (fw dir ["doctor"] opts)) "Runtime: JVM Clojure (Leiningen)"))
+        (is (= "lein test" (called dir ["test"])))
+        (is (= "lein test demo.core-test" (called dir ["test" "demo.core-test"])))
+        (is (= "lein test :only demo.core-test/one" (called dir ["test" "demo.core-test/one"])))))
+    (testing "kaocha: --focus, with formwork's guard loaded through the alias"
+      (let [dir (project! "kaocha" {"deps.edn" "{:paths [\"src\"] :aliases {:test {:extra-deps {lambdaisland/kaocha {:mvn/version \"1.91.1392\"}} :main-opts [\"-m\" \"kaocha.runner\"]}}}\n"
+                                    "src/demo/core.clj" "(ns demo.core)\n"})
+            c (called dir ["test" "demo.core-test/one"])]
+        (is (str/starts-with? c "clojure -Sdeps"))
+        (is (str/includes? c "test_guard.clj"))
+        (is (str/ends-with? c "-M:test:formwork/test --focus demo.core-test/one"))))
+    (testing "cognitect test-runner: -n and -v"
+      (let [dir (project! "cognitect" {"deps.edn" "{:paths [\"src\"] :aliases {:test {:main-opts [\"-m\" \"cognitect.test-runner\"]}}}\n"
+                                       "src/demo/core.clj" "(ns demo.core)\n"})]
+        (is (str/ends-with? (called dir ["test" "demo.core-test"]) "-M:test:formwork/test -n demo.core-test"))
+        (is (str/ends-with? (called dir ["test" "demo.core-test/one"]) "-M:test:formwork/test -v demo.core-test/one"))
+        (is (str/ends-with? (called dir ["test"]) "-M:test:formwork/test") "the whole suite, guarded")))
+    (testing "an unknown runner: single tests are refused, not guessed"
+      (let [dir (project! "custom" {"deps.edn" "{:paths [\"src\"] :aliases {:test {:main-opts [\"-m\" \"my.runner\"]}}}\n"
+                                    "src/demo/core.clj" "(ns demo.core)\n"})]
+        (is (str/includes? (:out (fw dir ["test" "demo.core-test"] opts)) "cannot select single tests"))))))

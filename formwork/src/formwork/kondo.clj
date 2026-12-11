@@ -5,10 +5,11 @@
      1. FORMWORK_CLJ_KONDO   a path, or `none` to switch linting off
      2. `clj-kondo` on the PATH
      3. the copy Babashka keeps in its pod repository ($BABASHKA_PODS_DIR, default
-        ~/.babashka/pods), fetched once by `babashka.pods/load-pod` from the pod registry
-        when neither of the above exists — the same way any Babashka program gets a pod.
+        ~/.babashka/pods), which `formwork setup` fetches from the pod registry when neither
+        of the above exists — the same way any Babashka program gets a pod.
 
-   When none can be had (offline, unsupported platform) formwork works without diagnostics."
+   Nothing is downloaded except by `formwork setup`. Without clj-kondo formwork works without
+   diagnostics (and `formwork doctor` says so)."
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
             [clojure.string :as str]))
@@ -63,18 +64,18 @@
 (def ^:private resolved (atom nil))
 
 (defn executable
-  "Path of the clj-kondo executable, fetching it through the pod registry the first time it is
-   needed; nil when linting is off or clj-kondo cannot be had. Decided once per process."
+  "Path of the clj-kondo executable; nil when linting is off or clj-kondo is not installed.
+   Nothing is downloaded here: that is `formwork setup` (install!). Decided once per process."
   []
   (:path (or @resolved
-             (reset! resolved
-                     (let [found (locate)]
-                       (cond
-                         (:disabled found) found
-                         found found
-                         :else (if-let [p (fetch! pinned-version)]
-                                 {:path p :source "Babashka pod repository (fetched now)"}
-                                 {:missing true})))))))
+             (reset! resolved (or (locate) {:missing true})))))
+
+(defn install!
+  "Fetches the pinned clj-kondo through Babashka's pod registry. Returns its path or nil."
+  []
+  (when-let [p (fetch! pinned-version)]
+    (reset! resolved {:path p :source "Babashka pod repository"})
+    p))
 
 (defn version
   "The version string the executable reports, or nil."

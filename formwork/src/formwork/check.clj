@@ -49,12 +49,12 @@
 (defn diagnostics
   "Step 3. Actionable clj-kondo findings in `new-text` that `old-text` (nil for a new file)
    did not have."
-  [{:keys [project path old-text new-text levels] :or {levels #{:error :warning}}}]
+  [{:keys [project path old-text new-text] :as opts}]
   (when (lintable? path)
     (let [before (when (and old-text (nil? (repair/check old-text path)))
                    (lint/lint-text old-text path project))
           after (lint/lint-text new-text path project)]
-      (lint/actionable (lint/new-findings before after) {:levels levels}))))
+      (lint/actionable (lint/new-findings before after) (select-keys opts [:report :tiers :levels])))))
 
 (defn change
   "Checks a proposed change of `path` from `old-text` (nil = new file) to `new-text`.
@@ -62,7 +62,8 @@
    Options: :project  project root or {:root :cache-dir} for cross-namespace diagnostics
             :repair?  attempt deterministic delimiter repair (default true)
             :lint?    report new diagnostics (default true)
-            :levels   which clj-kondo levels to report (default #{:error :warning})
+            :report   which findings to report, by tier or level (formwork.lint; default
+                      #{:broken :suspicious}; :tiers and :levels are older names)
 
    Returns {:text      the text to write (repaired if needed)
             :status    :ok | :repaired | :unreadable | :skipped
@@ -79,7 +80,7 @@
           mismatches (when (and lint? (= :ok status))
                        (let [before (set (map :key (when old-text (repair/indentation-mismatches old-text path))))]
                          (seq (remove #(before (:key %)) (repair/indentation-mismatches final path)))))
-          broken (count (filter #(= :error (lint/level %)) findings))
+          broken (count (filter #(= :broken (:tier %)) findings))
           parts [(case status
                    :repaired (repair-note text summary changes)
                    :unreadable (str "WARNING: this file does not read as Clojure — " message

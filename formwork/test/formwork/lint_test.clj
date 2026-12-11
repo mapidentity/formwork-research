@@ -19,8 +19,22 @@
       (is (= :warning (lint/level (first (:unresolved-var by-type)))))
       (is (= :warning (lint/level (first (:unused-value by-type)))))
       (is (= :warning (lint/level (first (:unused-binding by-type))))))
-    (testing "errors sort first"
-      (is (= [:error :warning] (dedupe (map lint/level fs)))))))
+    (testing "broken sorts first"
+      (is (= [:broken :suspicious] (dedupe (map :tier fs)))))))
+
+(deftest report-test
+  (let [text "(ns x)\n\n(defn f [a]\n  (do (inc a)))\n\n(defn g [] (undefined-thing))\n"
+        found (lint/lint-text text "src/x.clj")
+        types #(set (map (comp keyword :type) %))]
+    (testing "default: what the research measured — broken and suspicious, no style"
+      (is (= #{:unresolved-symbol} (types (lint/actionable found))))
+      (is (contains? (types found) :redundant-do) "clj-kondo does report the style finding"))
+    (testing "by level: everything the levels mark as a warning, style included"
+      (is (= #{:unresolved-symbol :redundant-do} (types (lint/actionable found {:report #{:error :warning}})))))
+    (testing "labels: error for what will not run, else the level"
+      (is (= ["error" "warning"] (map lint/label (lint/actionable found {:report #{:error :warning}})))))
+    (testing "older option names"
+      (is (= (lint/actionable found {:report #{:broken}}) (lint/actionable found {:tiers #{:broken}}))))))
 
 (deftest project-configuration-test
   (fs/with-temp-dir [root {}]

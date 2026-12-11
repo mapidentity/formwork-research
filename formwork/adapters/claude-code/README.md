@@ -1,12 +1,15 @@
 # formwork hooks for Claude Code (and harnesses with the same hook protocol)
 
-Status: **not run inside Claude Code.** `formwork hook` was tested with synthetic hook events
-whose shape was taken from the Claude Code hooks documentation (event name, `cwd`,
-`tool_name`, `tool_input.file_path` / `tool_input.command`, `tool_response`,
-`stop_hook_active`); see `adapters/qwen-code/` for a harness in which it was actually run.
+Status: **run inside Claude Code 2.1.346** as a plugin (the repository root holds
+`.claude-plugin/plugin.json`, `.claude-plugin/marketplace.json` and `hooks/hooks.json`;
+`claude plugin validate` passes), headless with a local model: diagnostics arrived as
+`PostToolUse` context, opt-in verification as `PostToolBatch` context, and the hooks stayed
+silent outside Clojure projects. See `test/harness/`.
 
-Install: merge `settings.json` into `.claude/settings.json` of the project (or
-`~/.claude/settings.json`), with `formwork` on the `PATH`.
+Install: the plugin (see the main README), or merge `settings.json` into
+`.claude/settings.json` of the project (or `~/.claude/settings.json`) with `formwork` on the
+`PATH`. Automatic verification is off unless `.formwork.edn`, the user configuration or
+`FORMWORK_VERIFY` switches it on.
 
 What each hook does:
 
@@ -14,8 +17,8 @@ What each hook does:
 |---|---|---|
 | `SessionStart` | remembers all Clojure files | nothing |
 | `PostToolUse`, `PostToolUseFailure` (file tools, `Bash`) | delimiter repair where safe, clj-kondo findings the change introduced; for shell commands the same for every file that changed on disk — also when the command failed | `hookSpecificOutput.additionalContext` |
-| `PostToolBatch` | if Clojure files changed since the agent last saw a whole test run: runs the tests, reports what is new | `hookSpecificOutput.additionalContext` |
-| `Stop` | the same check; when tests fail, or a changed file does not read, keeps the agent working | `{"decision": "block", "reason": …}` (not repeated while `stop_hook_active`) |
+| `PostToolBatch` | when verification is on and Clojure files changed since the agent last saw a whole test run: runs the tests, reports what is new; formats first when `:format {:auto :batch}` | `hookSpecificOutput.additionalContext` |
+| `Stop` | the same check; when tests fail, or a changed file does not read (also with verification off), keeps the agent working | `{"decision": "block", "reason": …}` (not repeated while `stop_hook_active`) |
 
 Without a batch event (other harnesses), use `formwork hook --verify each` for `PostToolUse`:
 the tests then run after every tool call that changed files.

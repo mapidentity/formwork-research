@@ -17,9 +17,9 @@
       :test    {:command [\"bb\" \"test\"]}       ; the whole suite; a vector, run without a shell
       :format  {:formatter :zprint          ; cljfmt | zprint | none
                 :command [\"bb\" \"fmt\"]          ; whole-project formatting, on request only
-                :auto :off}                  ; off | batch | edit
+                :auto :off}                  ; off | edit | batch | finish
       :verify  {:auto :off}                 ; off | batch | each
-      :lint    {:enabled true :report [:error :warning]}
+      :lint    {:enabled true :report #{:broken :suspicious}}  ; or by level: #{:error :warning}
       :tools   []}                          ; extra agent tools: eval test outline replace-form insert-form"
   (:require [babashka.fs :as fs]
             [clojure.edn :as edn]
@@ -31,7 +31,7 @@
    :format/auto :off
    :verify/auto :off
    :lint/enabled true
-   :lint/report #{:error :warning}
+   :lint/report #{:broken :suspicious}
    :tools #{}})
 
 (defn user-config-file []

@@ -66,11 +66,17 @@ Running code (with the project's runtime: see `formwork doctor`)
                                                     editor, CI): short failure reports, and hanging tests are
                                                     stopped with a report of what each thread waits for
 
-Setup
-  formwork doctor                                  what formwork found: Babashka, clj-kondo, the project's
-                                                    runtime and whether its tools are installed
-  formwork setup                                   fetch clj-kondo through Babashka's pod registry when
-                                                    there is none (otherwise done on first use)
+Formatting (the project's formatter and configuration; layout changes only)
+  formwork format [FILE...]                        format the top-level forms changed this session
+  formwork format --all FILE...                    format whole files
+  formwork format --project-command                run the project's own formatting command instead
+
+Project and setup
+  formwork doctor                                  what formwork found and what it will do, with sources
+  formwork config [--json]                         the effective settings, each with its source
+  formwork setup                                   the only command that downloads: clj-kondo (Babashka's
+                                                    pod registry) when there is none, and the formatter
+                                                    library the project uses (Clojars)
 
 Integration
   formwork mcp [--tools eval,test,outline,replace-form,insert-form,check]
@@ -158,7 +164,7 @@ Common options: --project DIR (default: nearest project root above the current d
                         :let [text (slurp f)
                               root (project-root opts f)
                               r (check/change {:path (rel root f) :old-text nil :new-text text :repair? false
-                                               :project (project/kondo-project root) :levels #{:error}})]]
+                                               :project (project/kondo-project root) :report #{:broken}})]]
                     {:path f :status (:status r) :note (:note r)})
           bad (filter :note results)]
       {:status (if (some #(= :unreadable (:status %)) results) :unreadable (if (seq bad) :failed :ok))
@@ -502,7 +508,7 @@ Common options: --project DIR (default: nearest project root above the current d
           (str "  Source: " (if kondo-dir "project" "default"))
           (str "  Executable: " (cond (:disabled kondo-found) (str "off (" (:source kondo-found) ")")
                                       kondo-found (str (:path kondo-found) " (" (:source kondo-found) ")")
-                                      :else "not installed — fetched on first use, or now with `formwork setup`"))
+                                      :else "not installed: run `formwork setup` (diagnostics are off until then)"))
           ""
           (str "Formatter: " (name (:formatter f)))
           (str "  Config: " (or (rel (:config f)) (when (seq (:evidence f)) (str/join ", " (:evidence f))) "none (standard settings)"))]
@@ -539,8 +545,12 @@ Common options: --project DIR (default: nearest project root above the current d
          (when (seq (:unreadable inventory))
            ["" (str "Could not read: " (str/join ", " (:unreadable inventory)))])
          [""
-          (str "Status: " (cond (and lint? (not kondo-found)) "ready (clj-kondo will be fetched on first use)"
-                                :else "ready"))])]
+          (str "Status: " (let [todo (cond-> []
+                                       (and lint? (not kondo-found)) (conj "clj-kondo")
+                                       (and (#{:cljfmt :zprint} (:formatter f)) (not (:available? f))) (conj (name (:formatter f))))]
+                            (if (seq todo)
+                              (str "ready; run `formwork setup` to add " (str/join " and " todo))
+                              "ready")))])]
     {:status :ok
      :runtime (name (:id runtime))
      :settings (effective ctx)
@@ -619,17 +629,32 @@ Common options: --project DIR (default: nearest project root above the current d
                      "Already formatted: nothing changed.")}))))))
 
 (defn setup
-  "Makes sure clj-kondo is there, fetching it through Babashka's pod registry if needed."
-  [_ _opts]
-  (let [found (kondo/locate)]
-    (cond
-      (:disabled found) {:status :ok :text "clj-kondo is switched off (FORMWORK_CLJ_KONDO=none)."}
-      found {:status :ok :text (str "clj-kondo: " (:path found) " (" (:source found) ")")}
-      :else (if-let [path (kondo/executable)]
-              {:status :ok :text (str "clj-kondo " kondo/pinned-version " fetched: " path)}
-              {:status :error
-               :text (str "clj-kondo could not be fetched through Babashka's pod registry. Install it from "
-                          "https://github.com/clj-kondo/clj-kondo, or set FORMWORK_CLJ_KONDO to its path.")}))))
+  "The only command that downloads anything: clj-kondo (through Babashka's pod registry) when
+   there is none, and the formatter library the project uses (from Clojars). It never changes
+   the project."
+  [_ opts]
+  (let [found (kondo/locate)
+        kondo-line (cond
+                     (:disabled found) [:ok "clj-kondo: switched off (FORMWORK_CLJ_KONDO=none)"]
+                     found [:ok (str "clj-kondo: " (:path found) " (" (:source found) ")")]
+                     :else (if-let [path (kondo/install!)]
+                             [:ok (str "clj-kondo " kondo/pinned-version ": fetched to " path)]
+                             [:error (str "clj-kondo could not be fetched through Babashka's pod registry. Install it from "
+                                          "https://github.com/clj-kondo/clj-kondo, or set FORMWORK_CLJ_KONDO to its path.")]))
+        root (project-root opts)
+        formatter (if (seq (:markers (project/inventory root)))
+                    (config/value (:config (project/context root opts)) :format/formatter)
+                    (:format/formatter config/defaults))
+        fmt-line (cond
+                   (= :none formatter) [:ok "formatter: switched off"]
+                   (fmt/installed? formatter) [:ok (str (name formatter) ": installed")]
+                   :else (let [r (fmt/install! formatter)]
+                           (if (= :ok r)
+                             [:ok (str (name formatter) ": fetched from Clojars")]
+                             [:error r])))
+        lines [kondo-line fmt-line]]
+    {:status (if (some #(= :error (first %)) lines) :error :ok)
+     :text (str/join "\n" (map second lines))}))
 
 (defn repl-stop [_ opts]
   (let [root (project-root opts)]

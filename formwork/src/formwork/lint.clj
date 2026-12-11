@@ -1,12 +1,20 @@
 (ns formwork.lint
   "Static diagnostics through clj-kondo, as the project configured it.
 
-   formwork adds no lint policy of its own: the project's .clj-kondo configuration (with its
-   hooks, imported library configurations, exclusions and levels) decides what is found and
-   how severe it is, and without one clj-kondo's own defaults apply. formwork only decides
-   what to *push* to the agent after an edit: findings the edit introduced, at the levels
-   the :lint/report setting names (default: errors and warnings; `:info` findings are style
-   suggestions and are not pushed)."
+   formwork changes nothing about what clj-kondo finds: the project's .clj-kondo
+   configuration (with its hooks, imported library configurations, exclusions and levels)
+   decides, and without one clj-kondo's own defaults apply. formwork decides only what to
+   *push* to the agent after an edit — the findings the edit introduced that the
+   :lint/report setting selects. A finding is selected by its kind (`tier`) or by its level:
+
+     :broken      the code will not read, compile or run (unresolved symbol or var, wrong
+                  arity, …), or the project's configuration makes it an error
+     :suspicious  very likely a bug (discarded value, unused binding, inline def, …)
+     :style       everything else
+     :error :warning :info   clj-kondo's level, as the project configured it
+
+   The default, #{:broken :suspicious}, is the feedback the research measured (report 7.1):
+   no style. #{:error :warning} pushes everything the project's levels mark as a warning."
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
             [cheshire.core :as json]
@@ -17,6 +25,29 @@
   "A finding's level as clj-kondo reports it: :error, :warning or :info."
   [finding]
   (keyword (str (:level finding))))
+
+(def broken-types
+  #{:syntax :unresolved-symbol :unresolved-namespace :unresolved-var :unresolved-protocol-method
+    :invalid-arity :type-mismatch :private-call :not-a-function
+    :duplicate-map-key :duplicate-set-key :missing-map-value :unsupported-binding-form
+    :namespace-name-mismatch :conflicting-alias :unknown-require-option :duplicate-case-test-constant
+    :missing-body-in-when :missing-clause-in-try :unbound-destructuring-default
+    :conflicting-fn-arity :unexpected-recur})
+
+(def suspicious-types
+  #{:unused-value :unused-binding :inline-def :redefined-var :misplaced-docstring
+    :unreachable-code :unused-namespace :unused-referred-var :unused-private-var
+    :redundant-call :duplicate-require :def-fn :condition-always-true})
+
+(defn tier
+  "What kind of problem a finding is: :broken, :suspicious or :style (see the namespace doc)."
+  [finding]
+  (let [t (keyword (:type finding))]
+    (cond (or (broken-types t) (= :error (level finding))) :broken
+          (suspicious-types t) :suspicious
+          :else :style)))
+
+(def default-report #{:broken :suspicious})
 
 (def ^:private base-config
   ;; only the output format: lint rules come from the project or clj-kondo's defaults
@@ -111,15 +142,26 @@
                  after))))
 
 (defn actionable
-  "Keeps the findings at `levels` (default errors and warnings), errors first, in file order."
-  [findings & [{:keys [levels] :or {levels #{:error :warning}}}]]
-  (->> findings
-       (filter #(levels (level %)))
-       (sort-by (juxt #(case (level %) :error 0 :warning 1 2) :row :col))
-       vec))
+  "The findings `report` selects (by tier or level; default `default-report`), tagged with
+   their :tier, broken first, in file order. `:tiers` and `:levels` are accepted as older
+   names of `:report`."
+  [findings & [{:keys [report tiers levels]}]]
+  (let [report (or report tiers levels default-report)]
+    (->> findings
+         (map #(assoc % :tier (tier %)))
+         (filter #(or (report (:tier %)) (report (level %))))
+         (sort-by (juxt #(case (:tier %) :broken 0 :suspicious 1 2) :row :col))
+         vec)))
+
+(defn label
+  "error for what will not run, else clj-kondo's level (info is shown as style)."
+  [finding]
+  (if (= :broken (or (:tier finding) (tier finding)))
+    "error"
+    (case (level finding) :error "error" :warning "warning" "style")))
 
 (defn format-finding [{:keys [row col message] :as finding}]
-  (str "  " row ":" col " " (case (level finding) :error "error" :warning "warning" "style") ": " message))
+  (str "  " row ":" col " " (label finding) ": " message))
 
 (defn format-findings
   "Compact text block for a tool result. Caps the list at `limit` lines."
