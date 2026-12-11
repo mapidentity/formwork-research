@@ -1,0 +1,54 @@
+### 7.4 Edit interfaces (E09, E09b)
+
+**Question.** Structural editing is the first idea everyone has for an AI working on Lisp code: address forms instead of text, and delimiter errors become impossible. Does this model edit more reliably through a structural interface than through the text tools every harness already has?
+
+**Set-up.** 40 edit items: one file of the storefront (25–287 lines, median 118), one precise change request, an executable check of the requested behaviour plus the project's tests. Ten kinds of change, four items each: add a clause, wrap an expression, new `let` binding, change arguments, change deep inside a literal, edit a threading pipeline, several sites, edit a test, new form, delete. The file is in the prompt; the model gets one tool and one response, and every tool call of that response is applied in order. Six interfaces × two effort levels (thinking off, default) = 480 trials.
+
+| interface | what the model has to supply |
+|---|---|
+| `write` | the whole new file |
+| `edit` | old text (exact, unique) and new text — the tool of Pi, Claude Code, Qwen Code, … |
+| `lines` | first line, last line (the listing is numbered), new lines |
+| `form` | the name of a top-level form and its complete new code |
+| `sexp` | an old expression and a new one; matched structurally, whitespace-insensitive (formwork's `replace-sexp`; the same idea as clojure-mcp's `clojure_edit_replace_sexp`) |
+| `patch` | a unified diff, applied with `patch -l -F3` |
+
+"Pass raw" is the file as the calls left it; "pass" is after formwork's delimiter repair on the result, which is what an agent would experience with the feedback layer in place.
+
+| interface | effort | pass raw | **pass** | 95% CI | output tokens | did not apply | applied, wrong |
+|---|---|---|---|---|---|---|---|
+| `write` | default | 40/40 | **40/40** | 91–100% | 1,862 | 0 | 0 |
+| | off | 36/40 | **38/40** | 84–99% | 1,756 | 0 | 2 |
+| `edit` | default | 35/40 | **36/40** | 77–96% | 226 | 0 | 4 |
+| | off | 28/40 | **28/40** | 55–82% | 150 | 0 | 12 |
+| `lines` | default | 30/40 | **36/40** | 77–96% | 258 | 0 | 4 |
+| | off | 26/40 | **32/40** | 65–90% | 148 | 0 | 8 |
+| `form` | default | 32/40 | **32/40** | 65–90% | 377 | 4 | 4 |
+| | off | 29/40 | **29/40** | 57–84% | 270 | 1 | 10 |
+| `patch` | default | 11/40 | **11/40** | 16–43% | 311 | 25 | 4 |
+| | off | 22/40 | **24/40** | 45–74% | 216 | 10 | 6 |
+| `sexp` | default | 7/40 | **9/40** | 12–38% | 225 | 30 | 1 |
+| | off | 16/40 | **17/40** | 29–58% | 176 | 19 | 4 |
+
+*E09, n = 40 per cell, one trial per item. Paired by item (exact McNemar): `edit` against `sexp` 36 vs 9 with thinking (28 items only `edit`, 1 only `sexp`; p < 0.0001) and 28 vs 17 without (p = 0.007); `edit` against `lines` and `form`: no difference at either effort (p ≥ 0.34); `write` against `edit`: 40 vs 36 (p = 0.13) with thinking, 38 vs 28 (p = 0.006) without.*
+
+**What fails, and why** (from the recorded error of every failed trial):
+
+1. **The structural interface fails on its arguments.** All 49 `sexp` failures to apply have the same cause: `old` is not a complete expression. In 23 it is the beginning of a form without its end; in 26 it begins in the middle of a form, so that it holds closing delimiters without their openers. The tool description says "one or more complete expressions exactly as they occur in the file"; the model selects *lines*. A structural tool turns the delimiter problem from "the result does not read" (which a repair step can fix afterwards) into "the request does not read" (which nothing can fix but another request).
+2. **Unified diffs fail the same way**: 35 of 80 patches are rejected by `patch` (17 "malformed patch", 18 without any hunk it recognizes).
+3. **More thinking makes both worse**: `sexp` 9/40 with thinking against 17/40 without (p = 0.04), `patch` 11/40 against 24/40 (p = 0.001). For `edit` it is the reverse (36 vs 28, p = 0.02).
+4. **Exact-text `edit` never failed to apply** — 80 of 80. With the file in view, copying text exactly is something this model does reliably. ⟨Its failure rate in agentic runs, where the model's copy of the file can be stale: from E08, failed edits per run.⟩
+5. **`edit`'s failures are incomplete changes, not wrong ones** [H]: without thinking the model made exactly one call in all 40 trials, and 10 of its 12 failures are on the three kinds whose changes usually span more than one place (several sites; a new form and its use; changed arguments and their callers). In 12 of all 16 `edit` failures the project's tests still pass and only the check of the requested behaviour fails. In an agent loop the model would continue in the next turn; this protocol does not let it. ⟨E09b: the same trials with the model told that it has one response.⟩
+6. **Addressing a form by name (`form`) is no better than `edit`** and costs 67–80% more output, because the whole form is rewritten; 5 calls named a form that does not exist.
+7. **Line ranges (`lines`) need the repair step**: 12 of the 68 passes exist only because of it — a replaced range that drops or duplicates the closing delimiters of the form around it. With repair it is level with `edit`.
+8. **Whole-file `write` is the most reliable and the most expensive**: 78 of 80, at 5–12 times the output tokens of the others on files of this size (8 times `edit` with thinking, 12 times without), and the factor grows with the file.
+
+Repair changed the result file in 28 of the 480 trials; 20 of those pass only because of it; in no trial did a result that passed without repair fail with it.
+
+**What follows for the design** [J].
+
+- Keep the harness's own text tools as the edit interface. For this model they are the interface with the best ratio of reliability to output, and they are what the harness's prompt, the model's training and its users already assume.
+- Put the Clojure knowledge on the *result* side: repair what indentation decides, report what was changed, show what the linter and the tests say. This removes the one advantage structural editing has (results that always read) without asking the model for well-formed structural arguments.
+- Do not build expression-level structural editing for this class of model. Offer form-level replacement at most as an optional tool. ⟨E08: what the `full` configuration, which offers form tools next to the text tools, did with them.⟩
+
+**Limits.** One response per trial (finding 5); small files with the current text in the prompt, which favours exact matching and whole-file rewriting; one model; items from one code base written for this purpose; one trial per cell and item.
