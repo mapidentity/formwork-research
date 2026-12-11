@@ -201,7 +201,9 @@ All code in `formwork/` was written for this project; no file derives from anoth
 code lives only in the benchmark for comparison). Runtime dependencies and their licences:
 Babashka (EPL-1.0) with its bundled edamame (EPL-1.0), rewrite-clj (MIT) and Cheshire (MIT);
 clj-kondo as an external binary (EPL-1.0); Clojure (EPL-1.0) in the project JVM. None of
-these constrains the licence of formwork's own source.
+these constrains the licence of formwork's own source. (Sources: Maven metadata of the copies
+in the sandbox for edamame, rewrite-clj, Cheshire and Clojure; Babashka's repository `LICENSE`;
+clj-kondo per the tooling survey.)
 
 Recommendation: **MIT** for everything (core, JVM resources, adapters). Reasons: adapters are
 meant to be copied into harness ecosystems that are mostly MIT/Apache-2.0; the JVM resources

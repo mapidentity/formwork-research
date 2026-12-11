@@ -4,9 +4,9 @@ All facts in this section were measured through the provided endpoint with the p
 
 | | |
 |---|---|
-| Model | `unsloth/Qwen4-35B-A3B-GGUF`, quantization `UD-Q3_K_XL` (3-bit dynamic), text + vision |
+| Model | `unsloth/Qwen4-35B-A3B-GGUF`, quantization file `UD-Q3_K_XL` (Unsloth "dynamic" quantization; despite the name, the file's headers show no Q3_K tensors and about 4.3 bits per weight on average), text + vision |
 | Server | Unsloth Studio (API version 2026.12.4), a FastAPI proxy in front of llama.cpp |
-| Context | 109,824 tokens loaded (native 1,048,576) |
+| Context | 109,824 tokens loaded (native 1,048,576); the supplied harness configuration declares 102,400 with at most 16,384 output tokens per response |
 | Concurrency | **one slot**: requests are served strictly one after another |
 | Speed | ≈205–265 output tokens/s; prompt evaluation ≈2,000–5,900 tokens/s; time to first token ≈120 ms |
 | Prefix cache | works, also across interleaved conversations; **disabled when a `seed` is sent** |
