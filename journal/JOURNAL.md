@@ -423,3 +423,33 @@ Purpose: check that the storefront tasks run through the harness in the baseline
 [M] With 13 conversations the cached share was 63% and prompt evaluation a quarter of slot time (10 minutes to 12:55: 154 turns, slot 456 s = 113 s prompt + 343 s generation). Since throughput is bounded by the slot (previous note), running experiments side by side gains nothing and loses the cache. E08 (50 of 96 runs recorded) was therefore stopped at 12:57 and will be resumed when E08b has finished; the six runs in flight were discarded without a record and will be run again from the start. Which experiment waits was decided by which result is needed first (E08b determines the configuration of the following experiments), not by any outcome.
 
 Consequence for interpretation: the arms of E08 and E08b are no longer interleaved in time. Outcomes, turns and tokens do not depend on load; compute seconds do (through cache misses) and are compared only within an experiment.
+
+## E19 — Sampling settings (2026-12-11; started 13:02, single shot, results to follow)
+
+**Why.** [M] A seeded probe (same prompt, `seed` 4242, thinking off, 120 tokens) shows which sampling the server applies when thinking is off: the default request and an explicit `temperature 1.0, top_p 0.95, top_k 20, min_p 0, presence_penalty 0` produce the same first five of eight lines and then diverge in one token; `min_p 0.05` differs from the second line on; the model card's non-thinking recommendation (`temperature 0.7, top_p 0.8, presence_penalty 1.5`) differs from the first token. So the server keeps the thinking-mode sampling when thinking is switched off; the vendor's non-thinking settings are *not* applied. E01's `none` arm therefore measured thinking off with thinking-mode sampling.
+
+**Design.** HumanEval-Clojure (repaired, 161 problems), one sample per problem, variants: `none` (replicate of E01's arm: run-to-run noise), `none+t07` (T 0.7, top_p 0.8), `none+nt` (the same plus presence_penalty 1.5, the vendor's recommendation for non-thinking mode), `low+t06` (thinking at low effort, T 0.6). Paired with E01's arms by problem (exact McNemar).
+
+**Budget.** ≈650 requests, ≈20 minutes of slot time; runs in the gaps of the agentic experiment with two workers. The idiom experiment (E14) follows in the same queue.
+
+## Qwen Code — the hook adapter inside a real harness (2026-12-11; delegated test, verified by spot checks)
+
+**Question.** Does `formwork hook` work in a harness with Claude-Code-style command hooks when it is actually run there, not only against synthetic events?
+
+**Method.** A sub-agent of the supervisor installed Qwen Code 0.29.9 (npm, `/opt/node`), ran it headless as an unprivileged user (`agent50`) against a scripted stub model server for the scenarios, and once against the real model through the key-injecting proxy (task: the standalone debugging task `st-05`'s project, development split). Its files: `formwork/adapters/qwen-code/` (settings, README). I checked its claims against its captured request logs: the three verification notes are present in `tool` messages of the real run's last request, the run exited 0, and the traced `connect` calls show no TCP connection other than to 127.0.0.1.
+
+**Results** [M] (stub runs unless stated)
+- All four hooks fire in headless mode; a note is appended to the tool's own result text inside the `tool` message of that call and reaches the model in the next request. Repair after `edit`, repair after `sed -i` through the shell, lint delta after `write_file`, test delta after the last call of a batch, and a `Stop` block (a new `user` message with the note) all arrived as designed. 50–120 ms per hook call; 1.1–2.3 s per test run on that project.
+- Real-model run: 9 requests, 196 s, six edits; the three test notes (two failing states with deltas, then "all 6 pass") were in the model's context; no repair or lint note occurred because the edits were clean; final state green.
+- **Defects found in `formwork hook`** — both fixed the same day (`cli.clj`), verified with synthetic events (`formwork/test/hook_scenarios_2.sh`), re-test inside Qwen Code delegated:
+  1. A shell command that exits non-zero raises `PostToolUseFailure`, which the adapter ignored: files changed by such a command were neither repaired nor checked, and since the verification step assumed an unreadable file had been reported already, a session could end with a broken file and no note. Fix: the failure event is handled like `PostToolUse`; `Stop` now blocks once when a changed file does not read.
+  2. Qwen Code waits 15 s for a `PostToolBatch` hook and drops later output; formwork had recorded an 18 s test run as shown, so the report was lost. Fix: `--batch-budget SEC` — a run that exceeds the budget is abandoned unrecorded, later batch hooks skip, the `Stop` hook still runs the suite.
+- **Harness behaviours to live with** [M]: Qwen Code HTML-escapes `<` and `>` in hook text added to tool results (`->>` arrives as `-&gt;&gt;`); `Stop` blocks only once per prompt; after an automatic repair the harness's own "file changed since you read it" guard refuses the next `write_file` to that file until it is read again; project-level hooks load only from a trusted folder in headless mode.
+
+**Interpretation.** [M] The push design carries over to a second harness through one generic command and a settings file. [J] Two of the three defects that mattered were found only by running inside the harness: synthetic events written from documentation did not include the failure event or the harness's time limit. Adapters for further harnesses must be tested in the harness, and the Claude Code adapter stays marked untested.
+
+**Limitations.** One real-model run; headless mode only; one version.
+
+## Repair benchmark re-run with the final code (2026-12-11, 13:04)
+
+[M] `bench/scripts/repair_bench.clj 400` with the current sources (`results/logs/repair-bench-v4.log`): identical to the v3 table except for the dropped-opener row (trail 0 / 357 / 41 instead of 0 / 359 / 39; three more damaged files are classified "not a delimiter error" since the benchmark's tokenizer is now formwork's own lexer instead of parinferish). All closer-error rows are unchanged: 2,646 of 2,647 exact, none wrong. The report uses the v4 numbers.

@@ -26,16 +26,21 @@ Checking changes
                                                 that is safe, report problems the edit introduced
   formwork snapshot [DIR] [--deps]              remember the state of all Clojure files (session start)
   formwork after-command [DIR]                  same check for every file changed since the snapshot
-  formwork verify [--force] [--deadline SEC]    run after the last change of an agent turn: runs the tests if
+  formwork verify [--force] [--deadline SEC] [--budget SEC]
+                                                run after the last change of an agent turn: runs the tests if
                                                 files changed since they last ran and reports what is new
-                                                (newly failing / now passing, load errors, hangs)
+                                                (newly failing / now passing, load errors, hangs). --budget:
+                                                the caller can wait SEC at most; a longer run is abandoned
+                                                unrecorded and budgeted runs are not tried again
   formwork verify --seen [--command CMD]        the agent has just seen a whole test run (its output on stdin):
                                                 remember that instead of running the tests again; with
                                                 --command, only if CMD ran the whole suite
-  formwork hook [--verify batch|each|off]       adapter for Claude-Code-style command hooks (Claude Code,
+  formwork hook [--verify batch|each|off] [--batch-budget SEC]
+                                                adapter for Claude-Code-style command hooks (Claude Code,
                                                 Qwen Code, Codex CLI): hook event JSON on stdin, hook
                                                 output JSON on stdout (SessionStart, PostToolUse,
-                                                PostToolBatch, Stop)
+                                                PostToolUseFailure, PostToolBatch, Stop). --batch-budget:
+                                                how long the harness waits for a hook between tool calls
   formwork check FILE...                        report only; changes nothing
   formwork fix FILE...                          only the delimiter repair
 
@@ -321,7 +326,17 @@ Common options: --project DIR (default: nearest project root above the current d
         state (project/read-verify-state root)
         now (project/test-stamps root)
         deadline-s (min (or (some-> (:deadline opts) parse-long) 60) 1800)
-        changed (for [[rel st] now :when (and (not= st (get (:tested state) rel)) (not= rel "deps.edn"))] rel)]
+        ;; --budget S: the caller (a hook with a time limit) can wait S seconds at most. A run
+        ;; that needs longer is abandoned WITHOUT being recorded, and budgeted runs are not
+        ;; tried again; an unbudgeted call (end of the turn) still runs the tests.
+        budget-s (some-> (:budget opts) parse-long)
+        changed (for [[rel st] now :when (and (not= st (get (:tested state) rel)) (not= rel "deps.edn"))] rel)
+        unreadable (delay (vec (for [rel changed
+                                     :let [f (fs/path root rel)
+                                           err (when (and (check/clojure-file? rel) (fs/exists? f))
+                                                 (repair/check (slurp (str f)) rel))]
+                                     :when err]
+                                 [rel (:message err)])))]
     (cond
       (:seen opts)
       (do (remember-seen-run! root (slurp *in*) (:command opts))
@@ -329,30 +344,37 @@ Common options: --project DIR (default: nearest project root above the current d
 
       (not (contains? (:aliases (project/deps-edn root)) :test)) {:status :skipped}
       (and (:disabled state) (not (:force opts))) {:status :skipped}
+      (and budget-s (:budget-exceeded state)) {:status :skipped}
       (and (= now (:tested state)) (not (:force opts))) {:status :skipped}
-      ;; a file that does not read is already reported by after-edit; the tests cannot add to that
-      (some #(repair/check (slurp (str (fs/path root %)))) changed) {:status :skipped}
+      ;; a file that does not read is reported by after-edit / after-command; the tests cannot
+      ;; add to that. The caller gets the names, for the cases where nobody reported it.
+      (seq @unreadable) {:status :skipped :unreadable @unreadable}
 
       :else
       (let [t0 (System/nanoTime)
             proc (apply p/process {:dir root :out :string :err :out :in ""
                                    :extra-env {"FORMWORK_TEST_DEADLINE_S" (str deadline-s)}}
                         (project/test-command root "all"))
-            result (deref proc (* 1000 (+ deadline-s 20)) ::timeout)
+            result (deref proc (* 1000 (or budget-s (+ deadline-s 20))) ::timeout)
             timed-out? (= ::timeout result)
             _ (when timed-out? (p/destroy-tree proc))
-            ms (/ (- (System/nanoTime) t0) 1e6)
-            slow? (or timed-out? (> ms verify-too-slow-ms))
-            r (verify/report (if timed-out? "" (:out result)) state {:timed-out? timed-out? :deadline-s deadline-s})]
-        (project/write-verify-state! root (merge (select-keys state [:names :keys :shown])
-                                                 {:tested now}
-                                                 (when slow? {:disabled :slow})
-                                                 (when (:names r) (select-keys r [:names :keys :shown]))))
-        {:status (if (= :pass (:status r)) :ok :failed)
-         :verify (:status r)
-         :ms (Math/round (double ms))
-         :text (str (:note r)
-                    (when slow? "\n(The test suite takes too long to be run automatically; from now on run it yourself when needed.)"))}))))
+            ms (/ (- (System/nanoTime) t0) 1e6)]
+        (if (and timed-out? budget-s)
+          (do (project/write-verify-state! root (assoc state :budget-exceeded budget-s))
+              {:status :skipped :budget-exceeded true :ms (Math/round (double ms))
+               :text (str "(The tests take longer than " budget-s " s, so they are not run after every change here. "
+                          "Run them yourself when you need them; they are run once more when you finish.)")})
+          (let [slow? (or timed-out? (> ms verify-too-slow-ms))
+                r (verify/report (if timed-out? "" (:out result)) state {:timed-out? timed-out? :deadline-s deadline-s})]
+            (project/write-verify-state! root (merge (select-keys state [:names :keys :shown :budget-exceeded])
+                                                     {:tested now}
+                                                     (when slow? {:disabled :slow})
+                                                     (when (:names r) (select-keys r [:names :keys :shown]))))
+            {:status (if (= :pass (:status r)) :ok :failed)
+             :verify (:status r)
+             :ms (Math/round (double ms))
+             :text (str (:note r)
+                        (when slow? "\n(The test suite takes too long to be run automatically; from now on run it yourself when needed.)"))}))))))
 
 (defn guard-cmd [[action] _opts]
   (case action
@@ -387,14 +409,19 @@ Common options: --project DIR (default: nearest project root above the current d
   "Adapter for harnesses with Claude-Code-style command hooks (Claude Code, Qwen Code, Codex
    CLI): reads the hook event (JSON) from stdin and returns the map to print as JSON, or nil.
 
-     SessionStart   remember the state of all Clojure files
-     PostToolUse    check what the tool changed (repair, new diagnostics); the note becomes
-                    additional context next to the tool result
-     PostToolBatch  run the tests if files changed (verification after the last tool call)
-     Stop           the same, and keep the agent working when they fail
+     SessionStart        remember the state of all Clojure files
+     PostToolUse,
+     PostToolUseFailure  check what the tool changed (repair, new diagnostics); the note becomes
+                         additional context next to the tool result. A shell command that
+                         exits non-zero is a *failure* event in some harnesses, and it may
+                         have changed files all the same
+     PostToolBatch       run the tests if files changed (verification after the last tool call)
+     Stop                the same, and keep the agent working when they fail or when a file it
+                         changed does not read
 
-   Option :verify — \"batch\" (default: on PostToolBatch and Stop), \"each\" (also after every
-   tool call, for harnesses without PostToolBatch), \"off\"."
+   Options: :verify — \"batch\" (default: on PostToolBatch and Stop), \"each\" (also after every
+   tool call, for harnesses without PostToolBatch), \"off\". :batch-budget S — the harness waits
+   at most S seconds for a hook that runs between tool calls (see `verify --budget`)."
   [event opts]
   (let [event-name (:hook_event_name event)
         cwd (or (:cwd event) ".")
@@ -404,26 +431,34 @@ Common options: --project DIR (default: nearest project root above the current d
         opts (cond-> opts (not (:project opts)) (assoc :project (str (project/root cwd))))
         root (project-root opts)
         mode (or (:verify opts) "batch")
-        verify! (fn [] (when-not (= "off" mode) (verify-cmd nil opts)))
+        budget (:batch-budget opts)
+        verify! (fn [between-calls?]
+                  (when-not (= "off" mode)
+                    (verify-cmd nil (cond-> opts (and between-calls? budget) (assoc :budget budget)))))
         context (fn [& texts]
                   (when-let [texts (seq (filter seq texts))]
                     {:hookSpecificOutput {:hookEventName event-name
                                           :additionalContext (str/join "\n\n" texts)}}))]
     (case event-name
       "SessionStart" (do (project/snapshot! root) nil)
-      "PostToolUse"
+      ("PostToolUse" "PostToolUseFailure")
       (let [note (if (and file (check/clojure-file? file) (fs/exists? (fs/path cwd file)))
                    (:text (after-edit [(str (fs/path cwd file))] opts))
                    (cond-> (str (:text (after-command nil opts)))
                      (not command) (str/replace ran-before-fix "")))]
         (when command
-          (remember-seen-run! root (str/join "\n" (strings (:tool_response event))) command))
-        (context note (when (= "each" mode) (:text (verify!)))))
-      "PostToolBatch" (context (:text (verify!)))
+          (remember-seen-run! root (str/join "\n" (concat (strings (:tool_response event)) (strings (:error event)))) command))
+        (context note (when (= "each" mode) (:text (verify! true)))))
+      "PostToolBatch" (context (:text (verify! true)))
       "Stop" (when-not (:stop_hook_active event)
-               (let [r (verify!)]
-                 (when (= :failed (:status r))
-                   {:decision "block" :reason (:text r)})))
+               (let [r (verify! false)]
+                 (cond
+                   (= :failed (:status r)) {:decision "block" :reason (:text r)}
+                   (seq (:unreadable r))
+                   {:decision "block"
+                    :reason (str (str/join "\n" (for [[rel message] (:unreadable r)]
+                                                  (str rel " does not read as Clojure: " message)))
+                                 "\nThe tests were not run.")})))
       nil)))
 
 (def commands
