@@ -486,3 +486,33 @@ To do at the end: re-run the audit over all experiments and read the new cases o
 *Correction (13:31) to "Comparison arms prepared".* Tool definitions measured one way for all configurations (compact JSON of the `tools` array as sent): `conv`, `check`, `auto` 1.9k characters (not 1.6k); `repl`, `auto-repl` 3.5k; `full` 5.5k; `cmcp-repl` 5.7k (the four conventional tools plus the server's three: 3.8k); `cmcp-full` 30.5k.
 
 **E09 — protocol limit noticed while the last trials were running (13:33), and two follow-ups defined.** [M] In E09 the model gets one request per item and all tool calls of its single response are applied. With the exact-text `edit` interface none of the 72 trials recorded so far failed to apply; the 15 failures are applied edits whose result is wrong. 14 of the 15 consist of a single call, and 9 of the 15 are on items of the kinds "several sites" and "new form" (in 12 of the 15 the project's tests still pass and only the item's own check fails). [H] Many of these are *incomplete* changes — in an agent loop the model would go on in the next turn — so E09 may understate `edit` (and every interface that needs several calls) relative to whole-file `write` on such items; the calls were not recorded in E09, so this is not verified. The prompt did not say that there is only one response. Follow-ups, each one request per trial with the raw tool calls now recorded: **E09b** — `edit`, `sexp`, `lines`, `form` × none/high with one sentence added to the system prompt ("You have this one response: make every tool call the change needs now …"), 320 trials; **E09c** — `edit` and `write` under the two non-thinking sampling variants (see the rule amendment above), 160 trials, without that sentence so that they pair with E09's `none` arm.
+
+### 13:40 — E09 result: six edit interfaces, one change request, one response (480 trials) [M]
+
+Design as registered: 40 edit items (ten kinds of change × 4; one storefront file each, 50–190 lines), six interfaces, thinking off (`none`) and default effort (`high`), one request per trial, every tool call of the single response applied in order, then the item's executable check and the project's tests. "raw" = the file as the model's calls left it; "+repair" = after formwork's delimiter repair on the result. `bb -m bench.editbench summary --exp e09-edit`.
+
+| interface | effort | pass raw | pass +repair | 95% CI (+repair) | output tokens | did not apply | wrong |
+|---|---|---|---|---|---|---|---|
+| `write` (whole file) | high | 40/40 | 40/40 | 91–100% | 1,862 | 0 | 0 |
+| | none | 36/40 | 38/40 | 84–99% | 1,756 | 0 | 2 |
+| `edit` (exact text) | high | 35/40 | 36/40 | 77–96% | 226 | 0 | 4 |
+| | none | 28/40 | 28/40 | 55–82% | 150 | 0 | 12 |
+| `lines` (numbered lines, replace a range) | high | 30/40 | 36/40 | 77–96% | 258 | 0 | 4 |
+| | none | 26/40 | 32/40 | 65–90% | 148 | 0 | 8 |
+| `form` (replace a top-level form by name) | high | 32/40 | 32/40 | 65–90% | 377 | 4 | 4 |
+| | none | 29/40 | 29/40 | 57–84% | 270 | 1 | 10 |
+| `patch` (unified diff) | high | 11/40 | 11/40 | 16–43% | 311 | 25 | 4 |
+| | none | 22/40 | 24/40 | 45–74% | 216 | 10 | 5 (+1 unreadable) |
+| `sexp` (replace an expression, matched structurally) | high | 7/40 | 9/40 | 12–38% | 225 | 30 | 1 |
+| | none | 16/40 | 17/40 | 29–58% | 176 | 19 | 4 |
+
+What the recorded details say about the failures:
+
+- **`sexp`: all 49 application failures are an `old` argument that is not a complete expression** (`old-unreadable`): prefixes of a form ("EOF while reading", 14 at high / 9 at none) and pieces that begin inside one form and end in another ("Unmatched delimiter", 16 / 10). The model selects *lines of text*, not expressions, also when the tool is described as structural. More thinking makes it worse (30 vs 19 failures).
+- **`patch`: 35 application failures**, malformed hunks (`patch` reports "malformed patch" 9 / 8 or "Only garbage was found in the patch input" 16 / 2). Thinking makes it worse here too.
+- **`form`: 5 application failures**, all a name that matches no top-level form.
+- **`edit`: no application failure in 80 trials** — on files of this size, with the file in the prompt, exact text matching is not the problem. Its 16 failures are applied edits with a wrong result. With thinking off the model made exactly one call in all 40 trials (with thinking: two or more calls in 10 of 40), and all 12 failures at `none` are single calls, 10 of them on the kinds "several sites", "new form" and "arguments" (which need a second site changed); in 12 of the 16 the project's tests still pass and only the item's own check fails. [H] So most `edit` failures here are *incomplete* changes that an agent loop would continue in the next turn, and this protocol understates every interface that needs several calls. E09b (running) tests that by telling the model that it has one response.
+- **Repair** changes the outcome for `lines` (+6 at each effort: a replaced range that leaves the closing delimiters of the surrounding form wrong), for `write` at none (+2), `sexp` (+2, +1), `patch` at none (+2), `edit` at high (+1). Repair changed the file in 28 of the 480 trials: 20 of them pass only because of it, 8 fail with and without it, and in no trial did a result that passed without repair fail with it.
+- **Cost**: whole-file `write` costs 5–12 times the output tokens of the other interfaces on files of 50–190 lines (1,756–1,862 against 148–377; against `edit` 8 times with thinking, 12 times without), at about the same request latency under load (26–35 s per trial, dominated by the queue).
+
+Reading [J]: on this model, (1) the two interfaces that ask for structure in the *arguments* (`sexp`, `patch`) fail on the arguments; (2) the interfaces that work are the ones whose arguments are plain text copied from the file (`edit`), plain numbers (`lines`) or a name plus a whole form (`form`); (3) whole-file rewriting is the most reliable and the most expensive, and the only one for which thinking off costs little. The comparison between `edit`/`lines`/`form` and `write` is confounded by the one-response protocol and is left open until E09b.
