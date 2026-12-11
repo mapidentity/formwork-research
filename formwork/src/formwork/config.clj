@@ -47,7 +47,7 @@
 
 (defn- words [s]
   (when (some? s)
-    (if (sequential? s) (vec s) (vec (remove str/blank? (str/split (str s) #"[,\s]+"))))))
+    (if (coll? s) (vec s) (vec (remove str/blank? (str/split (str s) #"[,\s]+"))))))
 
 (defn- command
   "A command as a vector of strings. A string is split on whitespace (no shell is involved, so

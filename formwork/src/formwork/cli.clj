@@ -456,9 +456,20 @@ Common options: --project DIR (default: nearest project root above the current d
      :command (config/value config :format/command)
      :source (get-in config [:format/formatter :source])}))
 
+(declare doctor-project)
+
 (defn doctor
   "What formwork found for this project and on this machine, and what it will do."
   [_ opts]
+  (if-not (seq (:markers (project/inventory (project-root opts))))
+    {:status :ok
+     :text (str "Project: none\nRoot: " (project-root opts) "\n\n"
+                "Not a Clojure project: no deps.edn, bb.edn, project.clj (with defproject) or shadow-cljs.edn\n"
+                "here or in a directory above it. Formwork's hooks and tools do nothing here.\n\n"
+                "Status: inactive")}
+    (doctor-project opts)))
+
+(defn- doctor-project [opts]
   (let [root (project-root opts)
         {:keys [inventory config runtime] :as ctx} (project/context root opts)
         rel (fn [p] (when p (let [r (str (fs/relativize root p))] (if (str/starts-with? r "..") (str p) r))))

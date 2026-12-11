@@ -34,25 +34,33 @@
   (let [p (str path)]
     (str (fs/normalize (if (fs/absolute? p) (fs/path p) (fs/path project-root p))))))
 
-(defn state-dir [project-root]
+(defn state-path
+  "Where formwork keeps what it remembers about a project (not created here)."
+  [project-root]
   (let [base (or (System/getenv "FORMWORK_STATE_DIR")
-                 (str (or (System/getenv "XDG_CACHE_HOME") (str (System/getProperty "user.home") "/.cache")) "/formwork"))
-        dir (fs/path base (str (fs/file-name project-root) "-" (subs (sha1 project-root) 0 12)))]
+                 (str (or (System/getenv "XDG_CACHE_HOME") (str (System/getProperty "user.home") "/.cache")) "/formwork"))]
+    (str (fs/path base (str (fs/file-name project-root) "-" (subs (sha1 project-root) 0 12))))))
+
+(defn state-dir [project-root]
+  (let [dir (state-path project-root)]
     (fs/create-dirs dir)
-    (str dir)))
+    dir))
 
 (defn inventory
   "What the project has (formwork.discovery), cached in the state dir and read again when one
-   of the files it came from changes."
+   of the files it came from changes. Nothing is written for a directory that is not a
+   Clojure project."
   [project-root]
-  (let [f (str (fs/path (state-dir project-root) "discovery.edn"))
+  (let [f (str (fs/path (state-path project-root) "discovery.edn"))
         fp (discovery/fingerprint project-root)
         cached (when (fs/exists? f) (try (edn/read-string (slurp f)) (catch Exception _ nil)))]
     (if (and cached (= fp (:fingerprint cached)))
       (:inventory cached)
       (let [inv (discovery/inventory project-root)]
-        (try (spit f (binding [*print-length* nil *print-level* nil] (pr-str {:fingerprint fp :inventory inv})))
-             (catch Exception _ nil))
+        (when (seq (:markers inv))
+          (try (fs/create-dirs (fs/parent f))
+               (spit f (binding [*print-length* nil *print-level* nil] (pr-str {:fingerprint fp :inventory inv})))
+               (catch Exception _ nil)))
         inv))))
 
 (defn context
@@ -76,7 +84,7 @@
   [project-root]
   (let [{:keys [config-dir cache-dir]} (:kondo (inventory project-root))]
     (cond-> {:root project-root
-             :cache-dir (or cache-dir (str (fs/path (state-dir project-root) "kondo")))}
+             :cache-dir (or cache-dir (str (fs/path (state-path project-root) "kondo")))}
       config-dir (assoc :config-dir config-dir))))
 
 ;; ------------------------------------------------------------------ snapshot

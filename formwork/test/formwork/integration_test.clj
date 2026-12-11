@@ -339,7 +339,11 @@
       (is (= {:value "finish" :source "user"} (dissoc (:format/auto s) :file)) "the user beats the default")
       (is (= {:value [] :source "default"} (:tools s))))
     (is (= {:value "off" :source "invocation"} (:verify/auto (settings dir {:extra {"FORMWORK_VERIFY" "off"}})))
-        "the invocation beats everything")))
+        "the invocation beats everything")
+    (testing "lists may be written as sets, vectors or strings"
+      (doseq [form ["#{:eval :test}" "[:eval :test]" "\"eval,test\""]]
+        (spit (str (fs/path dir ".formwork.edn")) (str "{:tools " form "}\n"))
+        (is (= #{"eval" "test"} (set (:value (:tools (settings dir))))) form)))))
 
 (deftest discovery-cache-invalidation
   (let [dir (project! "cache" {"bb.edn" "{:paths [\"src\"]}\n"})]
@@ -358,8 +362,10 @@
                    {:hook_event_name "PostToolUse" :tool_name "Bash" :tool_input {:command "ls"}}
                    {:hook_event_name "Stop"}]]
       (is (= {:exit 0 :out ""} (select-keys (hook dir event) [:exit :out]))))
-    (is (not (fs/exists? (fs/path (:root *dirs*) "cache" "formwork"))) "no state is written for it")
-    (is (false? (:clojure-project (json/parse-string (:out (fw dir ["config" "--json"])) true))))))
+    (is (str/includes? (:out (fw dir ["doctor"])) "Status: inactive"))
+    (testing "what an adapter asks first"
+      (is (false? (:clojure-project (json/parse-string (:out (fw dir ["config" "--json"])) true)))))
+    (is (not (fs/exists? (fs/path (:root *dirs*) "cache" "formwork"))) "no state is written for it")))
 
 (deftest installed-elsewhere
   (let [bin (fs/path (:root *dirs*) "user-bin")
