@@ -36,6 +36,7 @@ SF=""; have e17-sf-dev && SF="e17-sf-dev"; have e18-sf-heldout && SF="$SF e18-sf
 if have e08-st && have e08b-st-auto; then
   A="e08-st:conv e08-st:check e08-st:repl e08-st:full e08b-st-auto:auto e08b-st-auto:auto-repl"
   run e08-compare       bb -m bench.compare $A
+  run e08-compare-vs-check bb -m bench.compare e08-st:check e08-st:repl e08-st:full e08b-st-auto:auto e08b-st-auto:auto-repl
   run e08-combined      python3 scripts/combined.py conv=e08-st:conv check=e08-st:check repl=e08-st:repl full=e08-st:full auto=e08b-st-auto:auto auto-repl=e08b-st-auto:auto-repl
   run e08-combined-md   python3 scripts/combined.py --md conv=e08-st:conv check=e08-st:check repl=e08-st:repl full=e08-st:full auto=e08b-st-auto:auto auto-repl=e08b-st-auto:auto-repl
   run baseline-by-task  python3 scripts/by_task.py "$BASE"
@@ -197,6 +198,7 @@ EOF
   run e18-phase-compare sh -c 'python3 scripts/phase_compare.py e18-sf-heldout:conv e18-sf-heldout:check; echo; python3 scripts/phase_compare.py e17-sf-dev:conv e17-sf-dev:check; echo; python3 scripts/phase_compare.py e17-sf-dev+e18-sf-heldout:conv e17-sf-dev+e18-sf-heldout:check'
   run e18-pooled-17   bb -m bench.compare conv=e17-sf-dev:conv,e18-sf-heldout:conv check=e17-sf-dev:check,e18-sf-heldout:check
   run repair-undo     python3 scripts/repair_undo_replay.py e08-st e08b-st-auto e17-sf-dev e18-sf-heldout
+  run repair-rule-replay python3 scripts/repair_rule_replay.py
   run check-vs-conv-all bb -m bench.compare conv=e08-st:conv,e17-sf-dev:conv,e18-sf-heldout:conv check=e08-st:check,e17-sf-dev:check,e18-sf-heldout:check
 fi
 # ---- State of the programme, totals, and the token counts of result formats (if measured)

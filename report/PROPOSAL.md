@@ -21,11 +21,13 @@ which model or harness is used.
 
 **What it has been shown to do, and what not** (report, Sections 7.1, 7.2, 7.7, 7.8; one
 model, one day of experiments). With the checks, the turns an agent spends making a file
-readable again fell by two thirds to four fifths in each of three experiments, and no run with
-checks ended with code that does not read; with the watched REPL, compute time per run fell by
+readable again fell in each of three experiments (by half to three quarters with the checks
+alone; by two thirds over all their runs, p = 0.001), and none of the 216 runs with checks ended
+with a file that does not read (5 of the 90 baseline runs did); with the watched REPL, compute time per run fell by
 half or more where shell experiments used to hang. It has **not** been shown to raise the share
-of tasks solved, which was the same with and without it in every experiment. And the shorter,
-cheaper runs seen on the tasks it was developed on (a fifth fewer turns, a quarter less output)
+of tasks solved, which did not differ measurably with and without it in any experiment (62
+against 60 of 66 runs for the checks alone). And the shorter, cheaper runs seen on the larger
+project's development tasks (for the checks alone a seventh fewer turns, a quarter less output)
 did not appear on eight held-out tasks. Whoever adopts it should expect one kind of friction to
 go away, not a more capable agent.
 
@@ -260,7 +262,7 @@ information gained per unit of effort. Items marked [H] rest on hypotheses, not 
 |---|---|---|---|
 | 1 | Package the MVP (bbin/brew, Pi package, CI) | turns measured effects into something installable | days |
 | 2 | Independent replication: the benchmark with a one-command runner for any OpenAI-compatible endpoint; two more local models, one hosted model, a second code base, and several times the tasks with a held-out part | every result is one model, one quantization, small projects; and the saving over whole runs seen on nine development tasks was absent on eight held-out ones — the evidence, not the tool, is what is short | days to weeks |
-| 3 | [H] Repair notes that make a second look unnecessary: name an opening line the edit deleted, the form a removed closer would have ended, an edit the repair reversed | the model looks at the file again after 57% of all repairs (77% on the held-out tasks), which gives back most of the turns a repair saves | days, plus one experiment |
+| 3 | [H] Repair notes that make a second look unnecessary: name an opening line the edit deleted, the form a removed closer would have ended, an edit the repair reversed | the model looks at the file again after 56% of all repairs (77% on the held-out tasks; 8% after a change without a repair), which there gave back about half of the turns the repairs saved | days, plus one experiment |
 | 4 | Bounded execution for anything the agent runs, not only tests and evaluations | hangs are the largest remaining cost in the configurations without a REPL | days |
 | 5 | Keep automatic verification on after a slow run: test selection (affected namespaces first, whole suite at the end) instead of switching itself off; a prewarmed JVM [H: keeps verification under 2 s on projects ten times larger] | one run was lost to the present rule; removes the suite-size limit | 1–2 weeks |
 | 6 | [H] Context for the two semantic areas where the model fails: one line on `delay` for once-only computation, an explanation attached to the compiler's `recur` message inside `lazy-seq` | the largest remaining failure class on the standalone tasks; the cheapest test of it | days, plus one experiment |
@@ -272,13 +274,13 @@ information gained per unit of effort. Items marked [H] rest on hypotheses, not 
 The parts of item 3, from the reading of all 173 repairs (report, Section 7.2), each a matter of
 hours plus a replay of those repairs as a regression set: when the edit that left a file
 unreadable deleted a line that opens a form, name that line in the repair note (6 of the 14
-wrong repairs follow such an edit; refusing to repair instead was replayed and would have
-refused more right repairs than wrong ones); when a repair puts back exactly what the edit
+wrong repairs follow such an edit; refusing to repair instead was replayed on the 125 repairs
+that followed an exact-text edit and would have refused 19 right repairs to stop 7 wrong ones); when a repair puts back exactly what the edit
 changed, say so and name the line whose indentation contradicts the edit (4 repairs, one of
 them wrong); let the note for a *removed* closer name the form it would have ended (four right
 repairs were disputed, one for ten turns); treat a line of clj-kondo output without a position
 as not reportable. The measure for all of them is the share of repairs after which the model
-looks at the file again, now 57%.
+looks at the file again, now 56% (8% after a change without a repair).
 
 ## 13. Maintenance strategy
 

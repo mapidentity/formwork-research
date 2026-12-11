@@ -1083,3 +1083,48 @@ Still owed for E18: the reading of the 26 repairs of the `check` arm (an indepen
 By phase over all 25 tasks (`phase_compare.py` with the three experiments pooled): unreadable file + compile error −2.85 turns per run (p = 0.001); runtime error + failing test +0.91 (p = 0.22); no error pending +0.39 (p = 0.69). On the standalone tasks alone the second figure is +0.54 (p = 0.60), on the development tasks −0.44: the surplus of 2.8 turns in E18 has no counterpart in the other two experiments, which supports reading it as variation.
 
 **Reading.** I should have made this table before E18: it shows that the saving in whole runs on the development tasks was the exception among the experiments already in hand (the same arm on the standalone tasks: −6% turns, +7% tokens), and that the pooled figures I led with in Section 7.7 (four arms with checks together, −19% and −24%) rested on one task set. The held-out evaluation is what made me look. A fourth independent number check (Opus sub-agent) of everything written from E18 is running.
+
+## 18:26 — Fourth independent number check (the held-out text): what it found, what I re-derived
+
+**[M]** A fourth reader without the conclusions (Opus sub-agent, 80 tool calls; scratch `/tmp/verify-opus-4/`) recomputed about 190 statements of Section 7.8, the additions to 7.2, 8.11, 9, 11, 12, the summary, the proposal and the journal entries of 17:51 and 17:57 from `runs.jsonl` and the traces. About 165 matched, among them every table of 7.8, the phase table, the pooled figures and the repair counts. It reported 4 statements as wrong and 14 as imprecise. I re-derived each one before changing the text; one of its own claims did not survive that.
+
+| Statement | Finding | Re-derived | Change |
+|---|---|---|---|
+| failed baseline run sf-07 r3 "executed nothing for the next 17 turns" (7.8, journal 17:51) | 16 turns (14–29) | yes | 16 |
+| pooled 25 tasks, output tokens "p = 0.10" | 0.117–0.120 with more draws | 0.114 with 40,000 draws; the tool's 5,000 draws (seed 7) give 0.103 | 0.11; Section 3.6 now states the Monte Carlo error of the p-values (0.003 at 0.05, 0.004 at 0.1) |
+| "after a change without a note it looks in one case in twelve (Section 7.1)" | wrong section, and a different measure than the 57% beside it | yes | new script `look_after_change.py`, one rule for both groups (below) |
+| "two thirds to four fifths fewer turns on unreadable files in every experiment" (summary, 9.3, proposal; journal 17:51 "two thirds to three quarters in each of three experiments") | the checks alone gave −51% on the standalone tasks; the pooled development arms −87% | yes | "half to three quarters with the checks alone (−51%, −73%, −66%), two thirds over all their runs (−67%, p = 0.001)" |
+| "fall by two thirds, as on the development tasks" | relative size equal, absolute saving half (−1.54 against −3.39 turns) | yes | both are now stated |
+| baseline: "project file found unreadable 15 times in 8 runs" | 3 of the 15 are the model's own scratch files in the project; one project-file event has no location and was filed under "other" | listed all 20 events: 13 on project files in 7 runs, 7 on scratch files in 2 runs | 13 in 7 runs, and 7 more on scratch files |
+| "about 26 turns" of looks, disputes and recoveries | upper bound; 3 of the 9 shell looks shared a command with a test run | 4 of 9, not 3 (sf-07 r2 t36, sf-07 r3 t21, sf-14 r1 t26, sf-14 r2 t20) | "22 to 26" |
+| roadmap item 3: looking again "gives back most of the turns a repair saves" | 20 of 37, or fewer | yes | "there gave back about half" |
+| sf-07 r3: "rewrote the central pricing function … distrusted the scripts because their line numbers were off … unable to find one missing parenthesis" | the missing `)` is in the new function `coupon-discount`; awk was distrusted for multi-line docstrings; the model wrote "Found it" at turn 40 | **the first part is wrong**: I rebuilt the file edit by edit; after the edit of turn 13 everything before line 110 is balanced and the unclosed form is `(defn quote-cart` — the result map was wrapped in `cond->` with the old three closers. The model's "Found it: lines 81–82" at turn 40 was a wrong lead, in the function the reader took for the place. The second part is right (the reasoning of turns 36 and 40 blames multi-line docstrings) | description rewritten from the rebuilt file; "could not locate" instead of "unable to find" |
+| summary: "none reached final code, because every repair is reported" | causal claim; most wrong repairs also had a second signal | yes (7.2 says so itself) | reworded |
+| 11.1 Q3 lists "total turns −13% pooled (p = 0.051)" under demonstrated | not established; −6% for the checks alone | yes | moved to "suggestive only" |
+| "the 19% and 24% of the development tasks did not reappear (+6%, +5% for the checks alone)" | four arms pooled compared with one arm | yes | like for like: −14% / −24% for the checks alone on the development tasks |
+| "costs turns in a third to a half of the baseline's runs" | 29%, 61%, 38% | yes | "three to six of every ten" |
+| 12.1 "the reduction … was found again" | no qualifier | yes | "in direction and relative size (p = 0.12, not established by that experiment alone)" |
+| 9.3 "nothing that was added to the checks could be separated from them" | the REPL arms cut compute time 50–64% against the baseline, the checks alone 0% | new table `e08-compare-vs-check.txt` (the REPL arms against `check` directly): compute time −64% (p = 0.060), −61% (p = 0.067), −50% (p = 0.23); turns p = 0.16–0.48; passes p = 0.30–0.60 | 9.3 and 11.1 Q1 now say: established against the baseline (p ≤ 0.003), just short against the checks alone |
+| proposal: share of tasks solved "the same … in every experiment" | 20/23, 18/17, 22/22 | yes | "did not differ measurably (62 against 60 of 66)" |
+| proposal: refusing "was replayed" on all 173 repairs | the replay covered the standalone and development tables only (100 repairs after an edit) | extended `repair_rule_replay.py` to the held-out table: 125 repairs after an edit (114 right, 11 wrong); plain rule refuses 7 of 11 wrong and 19 of 114 right, strict rule 4 and 10 | 7.2 and proposal updated; conclusion unchanged (refusing does not pay) |
+| 7.2 conclusion "six or seven in three others" | reads as per run | yes | "six or seven turns together in the three others" |
+| "occurred once in these 48 runs" (a run that ends unreadable) | the table says 4 files in 2 runs | listed them: sf-07 r3 (source and two test files, failed) and sf-07 r1 (its own `config_test.clj` with `{"WELCOME10" "BOOKWORM" "SPRING5"}`, passed: the evaluation overlays its own test files) | both are now described |
+| sf-09: "the project's tests pass because their few days happen to come out in order" | reason not verified | wrong reason: the visible test compares with a map by `=`, and equality does not see the kind of map | corrected |
+
+**[M] Looking at the file after a change, one rule for both groups** (`scripts/look_after_change.py`; a look = in the next turn, the read tool on the file or a shell command that prints from it). My count of 17:57 (85 of 149 after a repair) used an ad hoc rule; the script gives 83.
+
+| | changes with a repair | looked at in the next turn | changes without a repair | looked at |
+|---|---|---|---|---|
+| standalone (E08) | 36 | 17 (47%) | 413 | 19 (5%) |
+| standalone, automatic tests (E08b) | 22 | 9 (41%) | 286 | 33 (12%) |
+| storefront development (E17) | 65 | 37 (57%) | 583 | 50 (9%) |
+| storefront held-out (E18) | 26 | 20 (77%) | 176 | 14 (8%) |
+| all | 149 | 83 (56%) | 1,458 | 116 (8%) |
+
+Of the 33 shell looks after a repair, 10 were made in one command with a test, code or lint run and cost no turn of their own.
+
+**[M] Runs that ended with a file that does not read** (found while re-deriving "occurred once"; `final_code.py` now lists them; `results/tables/*-final-code.txt`): baseline 5 of 90 runs (E02 st-04 r2, E08 st-08 r3, E18 sf-07 r3: a source file, all three failed; E17 sf-10 r1, E18 sf-07 r1: a test file of the run's own, both passed); arms with formwork's checks 0 of 216; clojure-mcp's REPL profile on the storefront 6 of 18 (sf-06 r1 and r2: the source file, both failed; four runs with a test file, passed). All eleven runs were stopped by the turn limit. This is the plainest form of the one robust effect and it was not in the report; added to 7.7, 7.8 and the proposal.
+
+**Corrections to earlier entries.** 17:51: "17 turns" is 16; "two thirds to three quarters in each of three experiments" holds for the storefront experiments, not for the checks alone on the standalone tasks (−51%). 17:57: "85 of 149 (50 read tool, 35 shell)" is 83 (50 and 33) by the rule now in the script; "3 of the 9 shell looks" combined with a test run is 4.
+
+**Not independently checked** (stated in the report): Sections 5, 6, 7.6, 10, the appendices and the two embedding rows of 7.9.

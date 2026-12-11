@@ -55,7 +55,7 @@ def comment_lines_before(task, files):
 
 for group in sys.argv[1:]:
     removed_comments = 0; comments_before = 0; runs = 0; files = 0; unreadable = 0; nesting = 0; apply_failed = 0
-    runs_with_nesting = 0; runs_with_unreadable = 0; runs_lost = 0; examples = []
+    runs_with_nesting = 0; runs_with_unreadable = 0; runs_lost = 0; examples = []; unread = []
     for spec in group.split(","):
         exp, cfg = spec.split(":")
         root = f"/workspace/results/{exp}"
@@ -92,6 +92,7 @@ for group in sys.argv[1:]:
                     o = out.stdout + out.stderr
                     if re.search(r"does not read|Unbalanced|EOF while reading|Unmatched delimiter", o):
                         unreadable += 1; any_u = True
+                        unread.append(f"{task} r{rep} ({'passed' if r.get('pass') else 'failed'}, {r.get('outcome')}) {f}")
                     elif "is indented as part of" in o or "indentation" in o:
                         nesting += 1; any_n = True
                         if len(examples) < 4: examples.append(f"{task} r{rep} {f}: " + o.strip().replace("\n", " ⏎ ")[:260])
@@ -99,5 +100,6 @@ for group in sys.argv[1:]:
     print(f"\n== {group}: {runs} runs, {files} changed Clojure files rebuilt ({apply_failed} diffs did not apply)")
     print(f"  comment lines removed and not re-added: {removed_comments} in {runs_lost} runs, of {comments_before} comment lines in the files the runs changed")
     print(f"  final files that do not read: {unreadable} in {runs_with_unreadable} runs")
+    for u in unread: print("    " + u)
     print(f"  final files that read but whose nesting contradicts the indentation: {nesting} in {runs_with_nesting} runs")
     for e in examples: print("    " + e)

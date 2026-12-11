@@ -7,9 +7,9 @@ Question: the delimiter repair was wrong mostly after edits that had *deleted a 
 form* (report, Section 7.2). Would a rule that refuses to repair after such an edit have refused
 the wrong repairs without refusing the right ones?
 
-Input: the two verdict tables in results/repair-audit/ (standalone-67-repairs.md and
-storefront-80-repairs.md: one row per repair with experiment, configuration, task, run, turn,
-tool and the verdict RIGHT/WRONG of the reading) and the traces. Only repairs made after calls of
+Input: the three verdict tables in results/repair-audit/ (standalone-67-repairs.md,
+storefront-80-repairs.md and heldout-26-repairs.md: one row per repair with experiment,
+configuration, task, run, turn, tool and the verdict RIGHT/WRONG of the reading) and the traces. Only repairs made after calls of
 the exact-text `edit` tool can be judged this way (they have an old and a new text).
 
 For every `edit` call of the repair's turn on the repaired file (the checks run once, after the
@@ -69,13 +69,18 @@ def rules(old, new):
     return v1, v2, v3
 
 
-def table_rows(path, default_exp=None):
+def table_rows(path, default_exp=None, default_cfg=None):
     rows = []
     for line in open(path):
         if not re.match(r"\|\s*\d+\s*\|", line):
             continue
         c = [x.strip() for x in line.strip().strip("|").split("|")]
-        if default_exp:      # | # | config | task | run | turn | tool | file | change | verdict | evidence |
+        if default_cfg:      # | # | task | run | turn | tool | file | change | kind | verdict | evidence |
+            v = c[8].strip("*") if len(c) > 8 else ""
+            if v not in ("RIGHT", "WRONG", "UNCLEAR"):
+                continue
+            rows.append(dict(i=c[0], exp=default_exp, cfg=default_cfg, task=c[1] + "*", run=c[2], turn=int(c[3]), tool=c[4], file=c[5], verdict=v))
+        elif default_exp:    # | # | config | task | run | turn | tool | file | change | verdict | evidence |
             if len(c) < 9 or c[8] not in ("RIGHT", "WRONG", "UNCLEAR"):
                 continue
             rows.append(dict(i=c[0], exp=default_exp, cfg=c[1], task=c[2], run=c[3], turn=int(c[4]), tool=c[5], file=c[6], verdict=c[8]))
@@ -88,7 +93,8 @@ def table_rows(path, default_exp=None):
 
 def main():
     rows = table_rows(f"{R}/repair-audit/standalone-67-repairs.md") + \
-           table_rows(f"{R}/repair-audit/storefront-80-repairs.md", "e17-sf-dev")
+           table_rows(f"{R}/repair-audit/storefront-80-repairs.md", "e17-sf-dev") + \
+           table_rows(f"{R}/repair-audit/heldout-26-repairs.md", "e18-sf-heldout", "check")
     print(f"{len(rows)} repairs with a verdict; by tool: {dict(collections.Counter(r['tool'] for r in rows))}")
     res = collections.Counter()
     detail = []

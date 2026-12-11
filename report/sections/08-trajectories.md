@@ -124,7 +124,7 @@ The brief asks whether recurring patterns should turn into workflows, composite 
 | Pattern in the traces | Should become | Status here |
 |---|---|---|
 | A reader error, then delimiter counting by hand | a deterministic step after every change: repair where indentation decides, report always | built and measured (7.1, 7.2) |
-| A look at the file after a repair (57% of repairs), a dispute after a few | a repair note that explains itself: the deleted opening line, the form a removed closer would have ended, an edit that was reversed | [H], roadmap item 3 (7.2, 7.8) |
+| A look at the file after a repair (56% of repairs; 8% after other changes), a dispute after a few | a repair note that explains itself: the deleted opening line, the form a removed closer would have ended, an edit that was reversed | [H], roadmap item 3 (7.2, 7.8) |
 | Edit, then a turn that only runs the tests | a deterministic workflow in a harness extension: the test run rides on the edit | built and measured; no net saving on small tasks (7.1) |
 | A blocking experiment typed into the shell | a composite tool: evaluation with reload, deadline and stall report; for scripts, a watchdog | the tool is built and measured (7.1); the watchdog covers test runs only (roadmap) |
 | Test output piped through `tail`, message lost | a compact formatter that applies to every test run of the user | built (the guard); with a test tool on offer the piping falls to 17–33% of test runs |
