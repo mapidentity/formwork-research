@@ -1,4 +1,4 @@
-# Report: open items before the final build (state of 18:50)
+# Report: open items before the final build (state of 18:46)
 
 State of the work, for whoever continues: the experiments run unattended (`bench/scripts/programme.sh`,
 log `results/logs/programme.log`): E17, E18, E11 and E16 are complete; E13 (Pi) is running, then E14, E20;
@@ -21,7 +21,7 @@ Done:
 - 7.3 (E16): reading, with the pooled table and all 13 failures; 8.6, 10.4, 11.1 question 8, 11.3 row 11, summary
   item 6, 12.1 collision count.
 - Four independent number checks applied (journal 15:54, 16:5x, 17:31, 18:23); a fifth, of the E11 and E16 text
-  and of the corrections of the fourth, was started at 18:48 — its findings must be re-derived before the text
+  and of the corrections of the fourth, was started at 18:46 — its findings must be re-derived before the text
   is changed.
 
 Waiting for results:
