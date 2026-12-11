@@ -16,7 +16,7 @@
 2. *Deterministic feedback* (Sections 5, 7.1). A check after every change — delimiter repair that is reported, only the new linter findings, bounded and condensed test runs — cut the turns spent on unreadable files by 81% (2.3 to 0.4 per run, p < 0.001) and total turns by 13% (p = 0.05) — 120 runs with the check pooled against the 48 baseline runs; with a watched REPL, compute time per run fell by 50–64% because hangs disappeared. The pass rate did not change measurably (20 to 23 of 24 in every configuration), nor did output tokens. These are the tasks on which the tools were developed (see item 9).
 3. *Repair is safe when it is shown* (7.2). On 2,649 synthetic errors in closing delimiters the repair restored the original 2,648 times and was never wrong. In the agent runs 159 of 173 repairs gave the structure the model meant (63 of 67 on the small projects, 72 of 80 and 24 of 26 on the development and held-out tasks of the larger one). The fourteen others were not miscounted closers but slips elsewhere, most often an edit that deleted a line; none reached final code: every repair is reported with the lines it changed, and most of the wrong ones also showed at once in the linter or the tests. A repair is not free: the model looks at the file again after more than half of them, and four right repairs were disputed, one for ten turns.
 4. *Structural editing as a model interface fails* (7.4). An expression-level replace applied in 31 of 80 requests, against 80 of 80 for the exact-text edit the model already knows; more thinking made it worse. Form-level tools offered next to text editing were used in 10 of 24 runs, with no measurable benefit.
-5. *Help the model must choose is chosen inconsistently* (7.1, 7.6, 7.7). The effect above comes with no added tool. On the larger project the model used clojure-mcp's REPL in 16 of 18 runs and its delimiter-repair tool in 3 of the 7 runs that met a reader error; those runs took as many turns as the baseline, and 21% more than the arm in which the same kind of help arrives unasked (p = 0.022). On the standalone tasks the same profile changed nothing measurable (the repair tool was called in the five runs that needed it, after a test run had found the error). clojure-mcp's full tool set, whose editing tools check delimiters on every write, did keep every project file readable (turns attributed to reader errors −88%, p = 0.078, 16 runs) — the same mechanism, with the same effect — and nearly doubled the output tokens (+90%, p = 0.004). ⟨SUMMARY-EXISTING: E13.⟩
+5. *Help the model must choose is chosen inconsistently* (7.1, 7.6, 7.7). The effect above comes with no added tool. On the larger project the model used clojure-mcp's REPL in 16 of 18 runs and its delimiter-repair tool in 3 of the 7 runs that met a reader error; those runs took as many turns as the baseline, and 21% more than the arm in which the same kind of help arrives unasked (p = 0.022). On the standalone tasks the same profile changed nothing measurable (the repair tool was called in the five runs that needed it, after a test run had found the error). clojure-mcp's full tool set, whose editing tools check delimiters on every write, did keep every project file readable (turns attributed to reader errors −88%, p = 0.078, 16 runs) — the same mechanism, with the same effect — and nearly doubled the output tokens (+90%, p = 0.004). In Pi, an extension of 259 lines delivered the same notes (8 runs: every repair right, the two added tools used in half the runs); eight runs per arm measure no effect, and one of them showed a gap — an unclosed string is reported at once but not located, and cost 17 turns.
 6. *Inference settings* (7.3). Thinking is worth 18 points on single functions; the default effort costs 61% more output than low effort for a gain that cannot be told from noise; the sampling variants tried (three on single functions, two on single edits) moved nothing measurable. In agent runs the setting matters less: low effort saves 15–25% of the output tokens and switching thinking off a third, the number of turns does not change, and passes fall from 43 of 48 to 26 and 25 of 32 (not established). Tooling does not stand in for thinking — with reduced effort the checks arm passed as often as the baseline — and the checks' effect on unreadable files is the same at every setting (−82% over the two reduced settings, p = 0.028).
 7. *Context* (7.7, 7.9). With a generated one-page map of a 15-namespace project in its prompt the model starts changing code after 4.4 turns of looking instead of 6.1 (p = 0.006); over the whole run nothing measurable changes. Offline, the same kind of map names 79% of the definitions a task changes for 1,500 tokens; no retrieval method tried put all of them within 4,000 tokens for more than six of eight symptom-style tasks.
 8. *Idiom* (7.5). Asked to simplify, the model removes state and loops as the reference solution does; a style linter finds one new nit in every fourth passing solution. Where the code is longer and more fragile than the reference, the cause is a missing concept (`delay` for once-only computation), not style.
@@ -137,7 +137,7 @@ Three kinds of material, all in `bench/`:
 
 A task is a directory with the prompt, the initial repository, hidden tests and a reference solution. Rules the tasks obey (checked mechanically by `bench.run validate`): hidden tests fail on the initial state and pass with the reference solution; the prompt is the whole specification (hidden tests check only what it states or any reasonable reading implies); hidden tests *replace* same-named files, so edits to visible tests cannot make a wrong solution pass; nothing in the repository reveals the fix; tests are deterministic and offline. Each repository has a `deps.edn` with a `:test` alias and a two-line `AGENTS.md` saying how to run the tests — what a real project would give an agent.
 
-A run **passes** when the hidden tests are green on a fresh copy of the agent's final workspace in a fresh JVM.
+A run **passes** when the test run is green on a fresh copy of the agent's final workspace, with the hidden tests laid over it, in a fresh JVM. That test run contains the hidden tests and any test file the run itself added; in one run of all experiments the hidden tests passed and a test file the model had added did not (E13, Section 7.6), and it counts as failed like the others.
 
 Coverage of the brief's list of baseline tasks (§7), development tasks only (the held-out tasks are listed in 7.8):
 
@@ -523,7 +523,7 @@ The brief lists prototypes worth trying and asks that those without sufficient v
 | Context provider | a generated project map (one line per file: namespace, size, names), from the prototype's own outline | agent runs (7.7) | optional: 4.4 instead of 6.1 turns before the first change (p = 0.006); no measurable effect on the turns or tokens of a whole run at 15 namespaces |
 | Retrieval | none built; five methods evaluated offline against the definitions that tasks change (7.9) | offline evaluation, no model | not built |
 | Semantic symbol inspection; clojure-lsp adapter | not built | — | not built: names and `grep` sufficed at this size (7.9), and a language server adds a daemon to manage |
-| Pi extension | two versions: checks only (214 lines); checks, verification and the two tools (259 lines) | scripted stub server; runs with the model (7.6) | ⟨E13⟩ |
+| Pi extension | two versions: checks only (214 lines); checks, verification and the two tools (259 lines) | scripted stub server; 8 runs with the model (7.6) | works: 51 notes delivered in 8 runs, all 8 repairs right, both tools used; too few runs to measure an effect |
 | Hook adapter | one command for hook-based harnesses, with settings for Qwen Code and Claude Code | Qwen Code 0.29.9: scripted sessions for every note type and one session with the model; Claude Code: synthetic events only | kept; the Claude Code settings are marked unverified |
 | MCP server | the optional tools over MCP, pending checks riding on the next call | scripted protocol session | experimental |
 | Clojure MCP extension; Psi extension | not built; clojure-mcp was measured as it is (7.6, 7.7) | — | not built |
@@ -1456,27 +1456,76 @@ An earlier arm with the first extension (checks only, no verification) was super
 
 **Results.** One run per task and arm (reduced from two, journal 15:05). Seconds are not reported: Pi's event stream carries no generation time per request.
 
-*INCOMPLETE DATA: 3 of the 16 runs of the design were recorded when these tables were generated (18:39); the numbers below describe those runs only and are not the result of the experiment.*
+*All 16 runs of the design are recorded (3 further runs from before the design was reduced are in the data and are not used in the tables) (tables generated at 19:13 from `results/e13-pi-st/`).*
 
-*0 shared tasks; e13-pi-st:pi n=0, e13-pi-st:pi+formwork-next n=0*
+*8 shared tasks; pi n=8, pi+formwork-next n=8*
 
 | Measure | `pi` | `pi+formwork-next` | Paired difference (95% interval over tasks) | p (permutation) |
 |---|---|---|---|---|
+| Passed | 87.5% | 100.0% | +12.5 points [−17.1, +42.1] | 1.0 |
+| Turns per run | 21.9 | 16.1 | −5.75 (−26%) [−15.8, +4.30] | 0.27 |
+| Output tokens per run | 26,205 | 11,668 | −14,537 (−55%) [−37,409, +8,335] | 0.11 |
+| Turns repairing an unreadable file | 2.38 | 2.63 | +0.25 (+11%) [−3.03, +3.53] | 1.0 |
+| Turns on compile errors | 1.50 | 1.13 | −0.38 (−25%) [−1.63, +0.88] |  |
+| Largest prompt, tokens | 28,182 | 17,558 | −10,624 (−38%) [−26,177, +4,928] |  |
+| Prompt tokens per run, summed over requests | 552,987 | 244,411 | −308,576 (−56%) [−869,224, +252,072] |  |
 
 | Task | `pi` | `pi+formwork-next` |
 |---|---|---|
-| st-01-lazy-import | 1/1 (7) |  |
-| st-03-macro-retry | 1/1 (12) |  |
-| st-04-lazy-streams |  |  |
-| st-06-rename-ns | 2/2 (10) |  |
-| st-07-simplify-logstats |  |  |
-| **all** | **4/4** | **0/0** |
+| st-01-lazy-import | 1/1 (8) | 1/1 (9) |
+| st-02-cache-once | 1/1 (14) | 1/1 (9) |
+| st-03-macro-retry | 1/1 (43) | 1/1 (29) |
+| st-04-lazy-streams | **0/1 (52)** | 1/1 (20) |
+| st-05-debug-sales | 1/1 (7) | 1/1 (6) |
+| st-06-rename-ns | 1/1 (13) | 1/1 (11) |
+| st-07-simplify-logstats | 1/1 (7) | 1/1 (10) |
+| st-08-rules-operators | 1/1 (31) | 1/1 (35) |
+| **all** | **7/8** | **8/8** |
 
 *Cells: runs passed / runs, and in parentheses the mean number of turns; bold where a run failed.*
 
-*0 of 9 runs failed the hidden tests.*
+*1 of 16 runs failed the hidden tests.*
 
-⟨E13: reading — notes delivered; whether the model used the registered tools; failures read.⟩
+| Task | Configuration | Run | Ended | Turns | Output tokens | Hidden tests | Failing tests |
+|---|---|---|---|---|---|---|---|
+| st-04-lazy-streams | `pi` | 1 | output-truncated | 52 | 106,816 | 4 failures, 0 errors in 58 assertions | `dedupe-by-is-lazy`, `moving-average-is-lazy`, `batch-by-weight-is-lazy` † |
+
+*† Every failing test is in a test file the run itself added; the hidden tests passed. The run counts as failed because the test run of the evaluation was not green.*
+
+```text
+== e13-pi-st:pi: 8 runs, 7 passed, 24.0 tool calls per run
+   tool                         calls/run  runs with a call  marked as error
+   edit                              5.38          8 of 8               16%
+   bash: other Clojure code          5.25          4 of 8               17%
+   bash: other                       4.75          8 of 8                0%
+   read                              4.62          7 of 8                0%
+   bash: test run                    3.25          8 of 8                0%
+   write                             0.75          4 of 8                0%
+
+== e13-pi-st:pi+formwork-next: 8 runs, 8 passed, 18.1 tool calls per run
+   tool                         calls/run  runs with a call  marked as error
+   edit                              5.00          8 of 8               20%
+   read                              3.50          7 of 8                0%
+   clj_eval                          3.50          4 of 8               25%
+   bash: other                       3.12          8 of 8                0%
+   bash: test run                    1.12          3 of 8                0%
+   write                             0.88          4 of 8                0%
+   clj_test                          0.50          4 of 8                0%
+   bash: other Clojure code          0.50          1 of 8                0%
+
+```
+
+**Reading.** [M] unless marked.
+
+- *Nothing is distinguishable with one run per task.* 7 of 8 against 8 of 8; turns 21.9 against 16.1 (−26%, p = 0.27); output tokens 26,200 against 11,700 (−55%, p = 0.11; medians 13,650 and 6,175). Two runs without the extension carry most of the difference (52 turns and 106,800 output tokens; 43 turns and 42,800).
+- *The notes arrive.* In the eight runs with the extension: 31 reports of an automatic test run (21 "all pass", in every run; 6 with failing tests in 4 runs; 4 "the code does not load" in 3 runs), 8 lint notes in 6 runs, 8 repair notes in 5 runs, 4 warnings of an unreadable file in 1 run. Three of them followed a change made through the shell.
+- *The repairs were right.* All eight, read one by one: each added the closing delimiters that the model's replacement text lacked, where the indentation puts them. After five of the eight the model's next step was to read the file again — the looking-again of Section 7.2 (56% there). In one run the model then removed three closers from the repaired line, and the repair put them back in the same turn.
+- *A lint note named a bug:* "unused binding entries" on a `reduce` whose collection argument had been left out; the model fixed it two turns later.
+- *The registered tools were used and replaced shell work.* `clj_eval` in 4 of the 8 runs (28 calls, 7 failing), `clj_test` in 4 (one call each). Test runs through the shell fell from 26 (in all 8 runs) to 9 (in 3 runs), and Clojure scripts run through the shell from 42 (4 runs) to 4 (1 run).
+- *Turns on unreadable files were not reduced: 19 in four runs without the extension, 21 in one run with it.* That run (st-08) shows what the checks do not cover. Three turns followed two edits that no completion of closers can mend (a surplus `)`; a destructuring map with three forms); both were reported at once. Then the model wrote `"]))))` where `"]"))))` was meant: a string without its closing quote. The check reported the file as unreadable in the same turn, in the reader's words — "Invalid symbol: order: at 114:29", the place six lines further down where the reader gives up, inside the next docstring. The model needed twelve turns to find the quote (it counted parentheses with scripts, found line 108 balanced, suspected the warning of being stale, reloaded the namespace, and reasoned back from the docstring) and five more to mend it: four exact-text edits failed because its old text had two closing parentheses where the line has four ("I keep miscounting parens in the edit strings"), and a line replacement by script ended it. Seventeen turns for one missing character that had been flagged immediately and not located.
+- *The one failure passed the hidden tests.* Without the extension, on the lazy-sequence task: the visible tests were green at turn 14. The model then wrote a test file of its own to check laziness ("run it, then delete it"). Its expectations were exact counts of realised elements, which its implementation did not meet, and one plainly wrong value (two averages from a window of three over a sequence of two items). It spent the next 37 turns on the differences, down to disassembling `clojure.lang.LazySeq` with `javap`, until one response reached the output limit of 16,384 tokens inside its reasoning. The test file was still there; the evaluation runs every test in the project, and four assertions of that file failed, while the hidden tests, which check laziness against a bound, passed. This is the only run in all experiments that failed on its own added tests alone (checked over every failed run). With the extension the same task took 20 turns; that is one run against one.
+
+[J] E13 measures no effect at this size. What it shows is that the mechanism carries over to a harness built by others in 259 lines — the notes arrive, the repairs are right, the registered tools are taken up — and where the checks end: an unclosed string is reported but not located. A diagnosis that points at the changed line on which a string opens and does not close is the obvious next item; it was not built.
 
 #### Qwen Code (hook adapter, verification only)
 
@@ -2281,7 +2330,7 @@ What this study believes without having shown it, each with the experiment that 
 - **No constrained decoding in the agentic loop**: on this server a grammar is applied inside the reasoning block and collides with thinking (Section 2).
 - **No controlled server-side settings**: quantization, context length, number of slots, cache size and chat template were whatever the server had.
 - **No seeds**: a seed disables the prefix cache on this server, so no run is exactly reproducible; reproduction means "same distribution".
-- **Existing harnesses were compared selectively**: Pi was run as a full arm; Qwen Code was used to verify the hook adapter (one real-model session); OpenCode, ECA, Aider and Psi were studied from source and documentation only (Section 6). The Claude Code hook configuration was written from documentation and has not been run inside Claude Code.
+- **Existing harnesses were compared selectively**: Pi was run with and without the extension on the eight standalone tasks, once each; Qwen Code was used to verify the hook adapter (one real-model session); OpenCode, ECA, Aider and Psi were studied from source and documentation only (Section 6). The Claude Code hook configuration was written from documentation and has not been run inside Claude Code.
 
 ### 12.3 Risks of the recommended design
 

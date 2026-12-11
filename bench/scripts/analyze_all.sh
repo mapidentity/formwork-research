@@ -127,13 +127,16 @@ if have e11-cmcp-st; then
   run e11-final-code  python3 scripts/final_code.py e11-cmcp-st:cmcp-repl e11-cmcp-st:cmcp-full
 fi
 if have e13-pi-st; then
-  run e13-compare bb -m bench.compare e13-pi-st:pi e13-pi-st:pi+formwork-next
+  # the design is one run per task and arm: repetition 1 only (three second runs of `pi` and the
+  # superseded arm `pi+formwork` are in the data from before the design was reduced)
+  run e13-compare bb -m bench.compare pi=e13-pi-st:pi:r1 pi+formwork-next=e13-pi-st:pi+formwork-next:r1
   run e13-events  python3 scripts/events.py e13-pi-st --failures
   # Pi's event stream has no generation time per request: seconds are left out for these arms
   run e13-compare-md  python3 scripts/compare_md.py "$OUT/e13-compare.txt" --measures pass,turns,out-tok,reader-fix-turns,compile-fix-turns,max-ctx,in-tok
-  run e13-task-matrix python3 scripts/task_matrix.py e13-pi-st pi pi+formwork-next
-  run e13-failures-md python3 scripts/failures_md.py e13-pi-st
+  run e13-task-matrix python3 scripts/task_matrix.py e13-pi-st pi pi+formwork-next --reps 1
+  run e13-failures-md python3 scripts/failures_md.py e13-pi-st --reps 1 --configs pi,pi+formwork-next
   run e13-status      python3 scripts/exp_status.py e13-pi-st 16 --reps 1 --configs pi,pi+formwork-next
+  run e13-tool-usage  python3 scripts/tool_usage.py e13-pi-st:pi:r1 e13-pi-st:pi+formwork-next:r1
 fi
 
 # ---- Sections 7.7 and 7.8: storefront

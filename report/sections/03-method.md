@@ -13,7 +13,7 @@ Three kinds of material, all in `bench/`:
 
 A task is a directory with the prompt, the initial repository, hidden tests and a reference solution. Rules the tasks obey (checked mechanically by `bench.run validate`): hidden tests fail on the initial state and pass with the reference solution; the prompt is the whole specification (hidden tests check only what it states or any reasonable reading implies); hidden tests *replace* same-named files, so edits to visible tests cannot make a wrong solution pass; nothing in the repository reveals the fix; tests are deterministic and offline. Each repository has a `deps.edn` with a `:test` alias and a two-line `AGENTS.md` saying how to run the tests — what a real project would give an agent.
 
-A run **passes** when the hidden tests are green on a fresh copy of the agent's final workspace in a fresh JVM.
+A run **passes** when the test run is green on a fresh copy of the agent's final workspace, with the hidden tests laid over it, in a fresh JVM. That test run contains the hidden tests and any test file the run itself added; in one run of all experiments the hidden tests passed and a test file the model had added did not (E13, Section 7.6), and it counts as failed like the others.
 
 Coverage of the brief's list of baseline tasks (§7), development tasks only (the held-out tasks are listed in 7.8):
 

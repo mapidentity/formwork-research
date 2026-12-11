@@ -30,7 +30,7 @@
 - **No constrained decoding in the agentic loop**: on this server a grammar is applied inside the reasoning block and collides with thinking (Section 2).
 - **No controlled server-side settings**: quantization, context length, number of slots, cache size and chat template were whatever the server had.
 - **No seeds**: a seed disables the prefix cache on this server, so no run is exactly reproducible; reproduction means "same distribution".
-- **Existing harnesses were compared selectively**: Pi was run as a full arm; Qwen Code was used to verify the hook adapter (one real-model session); OpenCode, ECA, Aider and Psi were studied from source and documentation only (Section 6). The Claude Code hook configuration was written from documentation and has not been run inside Claude Code.
+- **Existing harnesses were compared selectively**: Pi was run with and without the extension on the eight standalone tasks, once each; Qwen Code was used to verify the hook adapter (one real-model session); OpenCode, ECA, Aider and Psi were studied from source and documentation only (Section 6). The Claude Code hook configuration was written from documentation and has not been run inside Claude Code.
 
 ### 12.3 Risks of the recommended design
 

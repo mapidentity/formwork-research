@@ -125,8 +125,9 @@ formwork/
   test/formwork/              unit tests (20 tests, 187 assertions)
   test/scenarios/             scripted end-to-end scenarios: hook events, MCP session
   adapters/
-    pi/formwork.ts            Pi extension as evaluated (checks after edits and commands)
-    pi/formwork-next.ts       the same plus automatic verification; pi/test/: scripted stub server
+    pi/formwork.ts            first Pi extension (checks after edits and commands); superseded
+    pi/formwork-next.ts       the same plus automatic verification and two tools, as evaluated
+                              (8 runs, Section 7.6); pi/test/: scripted stub server
     claude-code/              hook settings, written from the documented protocol; not run there
     qwen-code/                hook settings as run inside Qwen Code
   doc/                        planned: notes.md (every note the model can see, with the rule that

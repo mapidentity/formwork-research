@@ -185,7 +185,7 @@ The brief lists prototypes worth trying and asks that those without sufficient v
 | Context provider | a generated project map (one line per file: namespace, size, names), from the prototype's own outline | agent runs (7.7) | optional: 4.4 instead of 6.1 turns before the first change (p = 0.006); no measurable effect on the turns or tokens of a whole run at 15 namespaces |
 | Retrieval | none built; five methods evaluated offline against the definitions that tasks change (7.9) | offline evaluation, no model | not built |
 | Semantic symbol inspection; clojure-lsp adapter | not built | — | not built: names and `grep` sufficed at this size (7.9), and a language server adds a daemon to manage |
-| Pi extension | two versions: checks only (214 lines); checks, verification and the two tools (259 lines) | scripted stub server; runs with the model (7.6) | ⟨E13⟩ |
+| Pi extension | two versions: checks only (214 lines); checks, verification and the two tools (259 lines) | scripted stub server; 8 runs with the model (7.6) | works: 51 notes delivered in 8 runs, all 8 repairs right, both tools used; too few runs to measure an effect |
 | Hook adapter | one command for hook-based harnesses, with settings for Qwen Code and Claude Code | Qwen Code 0.29.9: scripted sessions for every note type and one session with the model; Claude Code: synthetic events only | kept; the Claude Code settings are marked unverified |
 | MCP server | the optional tools over MCP, pending checks riding on the next call | scripted protocol session | experimental |
 | Clojure MCP extension; Psi extension | not built; clojure-mcp was measured as it is (7.6, 7.7) | — | not built |

@@ -1206,3 +1206,29 @@ Of the 33 shell looks after a repair, 10 were made in one command with a test, c
 Not verified by the reader, and left as they are: what clojure-mcp's README recommends and which four tools were left out of `cmcp-full` (read by me from the vendored README earlier in the day); the right/wrong verdicts of the repair audits (re-judged in part by me, not by this reader).
 
 **Correction to the entry of 18:45:** the delimiter spiral of `conv` low, st-02 r1, started from a missing `)`, not a surplus one; the surplus was the model's own later correction.
+
+## 19:16 — E13 complete: Pi with and without the extension, eight standalone tasks, one run each
+
+**[M]** Ended 19:08 (the last run, `pi` st-04, took 52 turns; Pi has no turn limit). 16 runs of the design; three second runs of `pi` and the five runs of the superseded arm `pi+formwork`, all from 11:57–12:29, stay in the data and are not used. For this the comparison and the table scripts learned a repetition limit (`EXP:CONFIG:r1`, `--reps 1`); tables of other experiments are reproduced unchanged.
+
+| | `pi` | `pi+formwork-next` | difference | p |
+|---|---|---|---|---|
+| passed | 7 of 8 | 8 of 8 | | 1.0 |
+| turns | 21.9 | 16.1 | −26% | 0.27 |
+| output tokens | 26,205 (median 13,650) | 11,668 (median 6,175) | −55% | 0.11 |
+| turns on unreadable files | 2.38 (19 turns in 4 runs) | 2.63 (21 turns in 1 run) | +11% | 1.0 |
+| prompt tokens, summed | 553k | 244k | −56% | |
+
+No time measure: Pi's event stream has no generation time, and the "compute seconds" the comparison prints for these arms contain tool time only (and not the time of the extension's own checks) — not reported.
+
+**Notes delivered (8 runs with the extension, counted from the tool results):** 31 automatic test reports (21 all pass, in 8 runs; 6 with failures in 4; 4 "does not load" in 3), 8 lint notes in 6 runs, 8 repair notes in 5 runs, 4 unreadable-file warnings in 1 run; 51 in all; 3 after a shell command.
+
+**The eight repairs, read one by one — all right:** st-01 t5 (test file, closer of a `deftest`), st-02 t6 (same), st-04 t5 (`dedupe-by`: 13 closers written, 15 needed), st-04 t7 (the model cut the repaired line to 12 closers; the repair restored 15), st-04 t9, st-07 t4 and t6 (the `defn` closer dropped twice), st-08 t9 (two lines). Next step a read of the file after 5 of 8.
+
+**Registered tools:** `clj_eval` 28 calls in 4 runs (7 failing), `clj_test` 4 calls in 4 runs. Shell test runs 26 (8 runs) → 9 (3 runs); Clojure scripts through the shell 42 (4 runs) → 4 (1 run).
+
+**The run with 21 reader-error turns (`pi+formwork-next` st-08):** t6 surplus `)` and t8 a destructuring map with three forms — reported, mended by t9. t13: `"]))))` for `"]"))))`, an unclosed string; the warning came at once with the reader's message "Invalid symbol: order: at 114:29" (six lines below, in the next docstring). t14–t24: the model looks at the region, counts parentheses with scripts that do not know strings, finds line 108 balanced, suspects the warning is stale, reloads (still failing). t25: finds the quote. t25–t29: four exact-text edits fail because the old text has `]))` where the file has `]))))`. t30: line replaced by a Python script; lint note and automatic test run follow the shell command; green. Formwork's tokenizer knows unterminated strings (it refuses to repair then), but the message shown is the reader's. **A gap: reported, not located.** Not fixed now (no design iteration after E17).
+
+**The failure (`pi` st-04):** hidden tests passed. Visible tests green at t14; at t15 the model wrote `test/streams/laziness_check_test.clj` ("run it, then delete it") with exact realisation counts and one wrong expectation (`[5 5]` from `(moving-average 3 (repeat 2 5))`); t16–t52 on the four failing assertions (21 debug scripts, `javap` on `LazySeq.class`); response 52 hit the 16,384-token output limit inside its reasoning. The evaluation runs `clojure -M:test` over the whole copy, so the left-over file failed the run. Checked over the 58 failed runs of all agent experiments (by script, from the evaluation outputs): this is the only one whose failing assertions are all in a test file that is not one of the task's hidden files. The definition of "passes" in Section 3.1 said "the hidden tests are green"; it now says what the code does.
+
+**Reading [J]:** no effect measurable with 8 runs per arm. The mechanism transfers to a third-party harness in 259 lines. Two things learned that the main harness had not shown: the unclosed-string gap, and that a left-over test file can fail a run.

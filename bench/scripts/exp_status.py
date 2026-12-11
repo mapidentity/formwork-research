@@ -30,7 +30,8 @@ def main():
     now = time.strftime("%H:%M")
     if n >= expected:
         extra = len(latest) - n
-        more = f" ({extra} further runs from before the design was reduced are included)" if extra > 0 else ""
+        more = (f" ({extra} further runs from before the design was reduced are in the data and are not used in the tables)"
+                if extra > 0 else "")
         print(f"*All {expected} runs of the design are recorded{more} (tables generated at {now} from `results/{exp}/`).*")
     else:
         print(f"*INCOMPLETE DATA: {n} of the {expected} runs of the design were recorded when these tables were "

@@ -1,0 +1,152 @@
+diff --git a/src/kv/cache.clj b/src/kv/cache.clj
+index d759479..8b7ea46 100644
+--- a/src/kv/cache.clj
++++ b/src/kv/cache.clj
+@@ -6,15 +6,47 @@
+   []
+   (atom {}))
+ 
++(defn- value-entry? [e] (and (vector? e) (= :value (first e))))
++
++(defn- wait-for-load
++  "Waits for an in-flight load's result, rethrowing if the loader failed."
++  [e]
++  (let [r (deref (second e))]
++    (if (instance? Throwable r)
++      (throw r)
++      r)))
++
+ (defn fetch!
+-  "Returns the cached value for `k`. On a miss, calls `(loader k)`, caches the result
+-   (nil included) and returns it."
+-  [cache k loader]
+-  (if-let [entry (find @cache k)]
+-    (val entry)
+-    (let [v (loader k)]
+-      (swap! cache assoc k v)
+-      v)))
++  "Returns the cached value for `k`. On a miss, calls `(loader k)` at most once per
++  key even when many threads fetch concurrently; callers arriving while a load is
++  in flight wait for that result. Loads for different keys do not block each other.
++   If the loader throws, the exception is delivered to all waiting callers and
++   nothing is cached for `k`, so a later `fetch!` tries again."
++  ([cache k loader]
++   (let [m @cache
++         e (find m k)]
++     (if e
++        (let [entry (val e)]
++          (if (value-entry? entry)
++            (second entry)
++            (wait-for-load entry)))
++        (let [p (promise)
++              claimed? (compare-and-set! cache m (assoc m k [:pending p]))]
++          (if-not claimed?
++            ;; Lost the race (or the key was invalidated in the meantime): retry.
++            (fetch! cache k loader)
++            (let [r (try {:ok (loader k)}
++                         (catch Throwable t {:error t}))]
++              (if-let [t (:error r)]
++                (do
++                  ;; Forget the key (only our own pending entry) so a later fetch retries.
++                  (swap! cache #(if (= [:pending p] (get % k)) (dissoc % k) %))
++                  (deliver p t)
++                  (throw t))
++                (let [v (:ok r)]
++                  (swap! cache assoc k [:value v])
++                  (deliver p v)
++                  v)))))))))
+ 
+ (defn invalidate!
+   "Removes `k` from the cache. Returns nil."
+@@ -25,13 +57,14 @@
+ (defn cached-keys
+   "Returns the set of keys that have a cached value."
+   [cache]
+-  (set (keys @cache)))
++  (set (keep (fn [[k entry]] (when (value-entry? entry) k)) @cache)))
+ 
+ (defn cached-value
+   "Returns the cached value for `k` without calling any loader, or `not-found`
+    (default nil) when `k` is not cached."
+   ([cache k] (cached-value cache k nil))
+   ([cache k not-found]
+-   (if-let [entry (find @cache k)]
+-     (val entry)
+-     not-found)))
++   (let [e (find @cache k)]
++     (if (and e (value-entry? (val e)))
++       (second (val e))
++       not-found))))
+diff --git a/test/kv/cache_test.clj b/test/kv/cache_test.clj
+index 64e983e..0d4b7d4 100644
+--- a/test/kv/cache_test.clj
++++ b/test/kv/cache_test.clj
+@@ -19,6 +19,68 @@
+     (is (nil? (cache/fetch! c :a loader)))
+     (is (= 1 @calls))))
+ 
++(deftest concurrent-fetch-runs-loader-once
++  (let [c (cache/new-cache)
++        calls (atom 0)
++        n-threads 32
++        barrier (java.util.concurrent.CountDownLatch. 1)
++        loader (fn [k]
++                 (.await barrier)
++                 (Thread/sleep 20)
++                 (swap! calls inc)
++                 (str "value-" (name k)))]
++    (let [futures (doall
++                   (map (fn [_] (future (cache/fetch! c :a loader)))
++                        (range n-threads)))]
++      (.countDown barrier)
++      (let [results (doall (map deref futures))]
++        (is (= 1 @calls))
++        (is (every? #(= "value-a" %) results))
++        (is (= "value-a" (cache/cached-value c :a)))))))
++
++(deftest loads-for-different-keys-do-not-block
++  (let [c (cache/new-cache)
++        started (atom 0)
++        release (promise)
++        loader (fn [k]
++                 (when (= k :slow)
++                   (swap! started inc)
++                   @release)
++                 (name k))
++        slow (future (cache/fetch! c :slow loader))
++        _ (Thread/sleep 20) ; let the slow load start
++        fast (future (cache/fetch! c :fast loader))]
++    (is (= "fast" (deref fast 1000 ::timeout)))
++    (deliver release :done)
++    (is (= "slow" (deref slow 1000 ::timeout)))))
++
++(deftest loader-errors-are-propagated-and-not-cached
++  (let [c (cache/new-cache)
++        calls (atom 0)
++        boom (fn [_] (swap! calls inc) (throw (ex-info "boom" {})))]
++    (is (thrown? Exception (cache/fetch! c :a boom)))
++    (is (nil? (cache/cached-value c :a)))
++    (is (empty? (cache/cached-keys c)))
++    (testing "a later fetch tries again"
++      (is (= :ok (cache/fetch! c :a (fn [_] (swap! calls inc) :ok))))
++      (is (= :ok (cache/cached-value c :a)))
++      (is (= 2 @calls)))))
++
++(deftest concurrent-fetch-errors-reach-all-callers
++  (let [c (cache/new-cache)
++        n-threads 8
++        barrier (java.util.concurrent.CountDownLatch. 1)
++        loader (fn [_] (.await barrier) (throw (ex-info "boom" {})))]
++    (let [futures (doall
++                   (map (fn [_] (future
++                                 (try (cache/fetch! c :a loader)
++                                      (catch Exception e (ex-data e)))))
++                        (range n-threads)))]
++      (.countDown barrier)
++      (let [results (doall (map deref futures))]
++        (is (every? #(= {} %) results))
++        (is (empty? (cache/cached-keys c)))))))
++
+ (deftest invalidate-and-inspect
+   (let [c (cache/new-cache)]
+     (cache/fetch! c :a (constantly 1))

@@ -48,9 +48,14 @@ def label(e):
 def main():
     for spec in sys.argv[1:]:
         exp, _, only = spec.partition(":")
+        # EXP:CONFIG:rN takes repetitions 1..N only
+        only, _, reps = only.partition(":")
+        max_rep = int(reps[1:]) if reps else None
         by_cfg = collections.defaultdict(list)
         for (cfg, task, rep), r in sorted(latest_runs(exp).items()):
             if only and cfg != only:
+                continue
+            if max_rep is not None and rep > max_rep:
                 continue
             f = f"{RESULTS}/{exp}/{cfg}/{task}/r{rep}/trace.jsonl"
             if not os.path.exists(f):

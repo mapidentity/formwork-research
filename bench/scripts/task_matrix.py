@@ -2,7 +2,8 @@
 """Markdown table: one row per task, one column per configuration; each cell is
 passed / runs and the mean number of turns.
 
-    python3 scripts/task_matrix.py EXP [CONFIG ...]      (default: every configuration, `conv` first)
+    python3 scripts/task_matrix.py EXP [CONFIG ...] [--reps N]   (default: every configuration, `conv` first;
+                                                                   --reps N: repetitions 1..N only)
 """
 import collections
 import json
@@ -13,10 +14,19 @@ R = "/workspace/results"
 
 def main():
     exp, wanted = sys.argv[1], sys.argv[2:]
-    cell = collections.defaultdict(list)
-    order = []
+    max_rep = None
+    if "--reps" in wanted:
+        i = wanted.index("--reps")
+        max_rep = int(wanted[i + 1])
+        wanted = wanted[:i] + wanted[i + 2:]
+    latest = {}
     for line in open(f"{R}/{exp}/runs.jsonl"):
         r = json.loads(line)
+        if max_rep is None or r["rep"] <= max_rep:
+            latest[(r["config"], r["task"], r["rep"])] = r
+    cell = collections.defaultdict(list)
+    order = []
+    for r in latest.values():
         if r["config"] not in order:
             order.append(r["config"])
         cell[(r["task"], r["config"])].append(r)

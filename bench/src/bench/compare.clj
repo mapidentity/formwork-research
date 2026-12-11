@@ -67,12 +67,16 @@
 
 (defn load-spec
   "Runs of one arm. `spec` is EXP:CONFIG, or several of them joined by commas (pooled into one
-   arm), optionally named: NAME=EXP:CONFIG,EXP:CONFIG."
+   arm), optionally named: NAME=EXP:CONFIG,EXP:CONFIG. EXP:CONFIG:rN takes repetitions 1..N only
+   (for an experiment whose design was reduced after some further repetitions had been run)."
   [spec]
   (let [[label parts] (if (str/includes? spec "=") (str/split spec #"=" 2) [spec spec])
         runs (vec (for [part (str/split parts #",")
-                        :let [[exp config] (str/split part #":")
-                              recs (filter #(= config (:config %)) (report/load-runs exp))
+                        :let [[exp config reps] (str/split part #":")
+                              max-rep (when reps (parse-long (subs reps 1)))
+                              recs (filter #(and (= config (:config %))
+                                                 (or (nil? max-rep) (<= (:rep %) max-rep)))
+                                           (report/load-runs exp))
                               runs (keep #(run-metrics exp %) recs)]
                         :let [_ (when (< (count runs) (count recs))
                                   (binding [*out* *err*]
