@@ -1,0 +1,113 @@
+diff --git a/resources/config.edn b/resources/config.edn
+index f106f15..0b08861 100644
+--- a/resources/config.edn
++++ b/resources/config.edn
+@@ -1,6 +1,9 @@
+ {:currency :EUR
+  :default-region :nl
+ 
++ ;; A cart line or order line never holds more units than this.
++ :max-line-quantity 50
++
+  ;; The shop's own time zone; business days and daily reports follow it.
+  :time-zone "Europe/Amsterdam"
+ 
+diff --git a/src/shop/schema.clj b/src/shop/schema.clj
+index c28e7e0..4c00522 100644
+--- a/src/shop/schema.clj
++++ b/src/shop/schema.clj
+@@ -19,9 +19,12 @@
+   "A stock keeping unit: the identifier of a product."
+   [:string {:min 1}])
+ 
+-(def Quantity
+-  "A number of units: at least one."
+-  [:int {:min 1}])
++(defn- quantity
++  "A number of units: at least one and at most the config's
++  :max-line-quantity."
++  [config]
++  [:int (cond-> {:min 1}
++          (:max-line-quantity config) (assoc :max (:max-line-quantity config)))])
+ 
+ (def Product
+   "A catalog entry."
+@@ -34,10 +37,25 @@
+    [:weight-g [:int {:min 0}]]
+    [:tax-class [:enum :standard :reduced :zero]]])
+ 
+-(def Cart
++(defn- region
++  "A region the shop sells to: one of the keys of the config's :tax-rates."
++  [config]
++  (m/from-ast {:type :enum
++               :values (vec (keys (:tax-rates config)))
++               :properties {:error/message "unknown region"}}))
++
++(defn- cart
+   "A cart; see shop.cart."
++  [config]
+   [:map
+-   [:items [:map-of Sku Quantity]]])
++   [:items [:map-of Sku (Quantity config)]]])
++
++(defn- line-item
++  "A SKU and its quantity, the way JSON clients send cart items."
++  [config]
++  [:map
++   [:sku Sku]
++   [:qty (Quantity config)]])
+ 
+ (defn- keywordize-discount-type
+   [discount]
+@@ -71,33 +89,32 @@
+    [:name [:string {:min 1}]]
+    [:email [:re #"^[^@\s]+@[^@\s]+\.[^@\s]+$"]]])
+ 
+-(def OrderRequest
+-  "What `shop.orders/place-order` accepts."
++(defn order-request
++  "What `shop.orders/place-order` accepts, for the `config` at hand: the
++  region, when given, must be one of its :tax-rates and line quantities stay
++  within :max-line-quantity."
++  [config]
+   [:map
+-   [:cart Cart]
++   [:cart (cart config)]
+    [:customer Customer]
+-   [:region {:optional true} :keyword]
++   [:region {:optional true} (region config)]
+    [:discounts {:optional true} [:sequential Discount]]])
+ 
+-(def LineItem
+-  "A SKU and its quantity, the way JSON clients send cart items."
+-  [:map
+-   [:sku Sku]
+-   [:qty Quantity]])
+-
+-(def QuoteBody
+-  "JSON body of POST /cart/quote."
++(defn quote-body
++  "JSON body of POST /cart/quote, for the `config` at hand."
++  [config]
+   [:map
+-   [:items [:vector LineItem]]
+-   [:region {:optional true} :keyword]
++   [:items [:vector (line-item config)]]
++   [:region {:optional true} (region config)]
+    [:discounts {:optional true} [:vector Discount]]])
+ 
+-(def OrderBody
+-  "JSON body of POST /orders."
++(defn order-body
++  "JSON body of POST /orders, for the `config` at hand."
++  [config]
+   [:map
+-   [:items [:vector {:min 1} LineItem]]
++   [:items [:vector {:min 1} (line-item config)]]
+    [:customer Customer]
+-   [:region {:optional true} :keyword]
++   [:region {:optional true} (region config)]
+    [:discounts {:optional true} [:vector Discount]]])
+ 
+ (def OrderEventBody

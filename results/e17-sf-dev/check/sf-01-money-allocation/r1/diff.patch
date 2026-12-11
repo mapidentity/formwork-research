@@ -1,0 +1,116 @@
+diff --git a/src/shop/money.clj b/src/shop/money.clj
+index da95182..d0a96f6 100644
+--- a/src/shop/money.clj
++++ b/src/shop/money.clj
+@@ -51,9 +51,10 @@
+           d (denominator x)
+           fraction (mod n d)
+           floor (quot (- n fraction) d)]
+-      (long (if (< (* 2 fraction) d)
+-              floor
+-              (inc floor))))
++      (long (if (neg? x)
++              ;; ties go away from zero: -1.5 -> -2
++              (if (> (* 2 fraction) d) (inc floor) floor)
++              (if (< (* 2 fraction) d) floor (inc floor)))))
+     (long x)))
+ 
+ (defn multiply
+@@ -82,10 +83,13 @@
+           shares (mapv #(* (abs amount) %) ratios)
+           bases (mapv #(quot % total) shares)
+           leftover (- (abs amount) (reduce + bases))
+-          largest-first (fn [[_ a] [_ b]] (compare b a))
++          largest-first (fn [[i r1] [j r2]]
++                          (if (= r1 r2)
++                            (compare i j)   ; earlier line first on a tie
++                            (compare r2 r1))) ; larger remainder first
+           lucky (->> shares
+                      (map-indexed (fn [i share] [i (rem share total)]))
+-                     (into (sorted-set-by largest-first))
++                     (sort largest-first)
+                      (take leftover)
+                      (into #{} (map first)))]
+       (vec (map-indexed (fn [i base]
+diff --git a/test/shop/money_test.clj b/test/shop/money_test.clj
+index 7130b69..d4fd752 100644
+--- a/test/shop/money_test.clj
++++ b/test/shop/money_test.clj
+@@ -22,7 +22,13 @@
+     (is (= (eur 333) (money/multiply (eur 1000) 1/3)))
+     (is (= (eur 667) (money/multiply (eur 1000) 2/3))))
+   (testing "half a cent is rounded up"
+-    (is (= (eur 3) (money/multiply (eur 5) 1/2)))))
++    (is (= (eur 3) (money/multiply (eur 5) 1/2))))
++  (testing "negative amounts round half away from zero, mirroring positives"
++    (is (= (eur -3) (money/multiply (eur -5) 1/2)))
++    (is (= (eur -667) (money/multiply (eur -1000) 2/3)))
++    (is (= (eur -895) (money/multiply (eur -8948) 1/10))) ; 10% of -89.48
++    (is (= (eur -167) (money/percentage (eur -1850) 9)))  ; 9% of -18.50
++    (is (= (eur -1) (money/multiply (eur -1) 0.5)))))
+ 
+ (deftest percentage-test
+   (is (= (eur 2100) (money/percentage (eur 10000) 21)))
+@@ -33,6 +39,12 @@
+   (testing "no cent is lost"
+     (is (= [(eur 34) (eur 33) (eur 33)] (money/allocate (eur 100) [1 1 1])))
+     (is (= [(eur 667) (eur 333)] (money/allocate (eur 1000) [2 1]))))
++  (testing "tied remainders get the leftover cents, earlier lines first"
++    (is (= [(eur 495) (eur 200) (eur 200)] (money/allocate (eur 895) [4950 1999 1999])))
++    (is (= [(eur 327) (eur 247) (eur 426)] (money/allocate (eur 1000) [4900 3700 6400]))))
++  (testing "a negative amount splits into the negative mirror of the positive split"
++    (is (= [(eur -495) (eur -200) (eur -200)] (money/allocate (eur -895) [4950 1999 1999])))
++    (is (= [(eur -34) (eur -33) (eur -33)] (money/allocate (eur -100) [1 1 1]))))
+   (testing "a zero ratio gets nothing"
+     (is (= [(eur 100) (eur 0)] (money/allocate (eur 100) [1 0]))))
+   (testing "ratios must add up to something"
+diff --git a/test/shop/pricing_test.clj b/test/shop/pricing_test.clj
+index 198f68f..259c80e 100644
+--- a/test/shop/pricing_test.clj
++++ b/test/shop/pricing_test.clj
+@@ -3,6 +3,7 @@
+             [shop.cart :as cart]
+             [shop.catalog :as catalog]
+             [shop.config :as config]
++            [shop.money :as money]
+             [shop.pricing :as pricing]
+             [shop.test-support :refer [eur thrown-type]]))
+ 
+@@ -55,6 +56,14 @@
+   (testing "each line is taxed at the rate of its tax class"
+     (is (= (eur 1200) (pricing/tax shop-config :nl lines)))
+     (is (= (eur 1040) (pricing/tax shop-config :de lines))))
++  (testing "negative lines (credit notes) mirror the invoice exactly"
++    (let [credit [{:product (catalog/product shop-catalog "COFFEE-1KG")
++                   :line-total (eur -1850)
++                   :net-total (eur -1850)}]]
++      (is (= (eur 167) (pricing/tax shop-config :nl [{:product (:product (first credit))
++                                                      :line-total (eur 1850)
++                                                      :net-total (eur 1850)}])))
++      (is (= (eur -167) (pricing/tax shop-config :nl credit)))))
+   (is (= (eur 0) (pricing/tax shop-config :nl [])))
+   (is (= :config/unknown-tax-rate (thrown-type (pricing/tax shop-config :mars lines)))))
+ 
+@@ -79,6 +88,22 @@
+               :shipping (eur 495)
+               :total (eur 8772)}
+              (dissoc quoted :lines)))))
++  (testing "discount shares add up to the discount, ties break to earlier lines"
++    (let [quoted (pricing/quote-cart shop-config shop-catalog
++                                     {:items {"HOODIE-M" 1 "TSHIRT-L" 1 "TSHIRT-M" 1}}
++                                     {:discounts [{:discount/type :discount/percentage :percent 10}]})]
++      ;; 10% of 89.48 is 8.95, spread 4.95 / 2.00 / 2.00
++      (is (= (eur 895) (:discount quoted)))
++      (is (= [(eur 4455) (eur 1799) (eur 1799)] (mapv :net-total (:lines quoted))))
++      (is (= (eur 10240) (:total quoted))))
++    (let [quoted (pricing/quote-cart shop-config shop-catalog
++                                     {:items {"BOOK-GEB" 2 "COFFEE-1KG" 2 "KETTLE" 1}}
++                                     {:discounts [{:discount/type :discount/fixed :amount 1000}]})]
++      ;; 10.00 spread 3.27 / 2.47 / 4.26 — no cent disappears
++      (is (= (eur 1000) (:discount quoted)))
++      (is (= [(eur 4573) (eur 3453) (eur 5974)] (mapv :net-total (:lines quoted))))
++      (is (= (eur 1000) (money/sum :EUR (map #(money/subtract (:line-total %) (:net-total %))
++                                             (:lines quoted)))))))
+   (testing "region decides tax rates and shipping zone"
+     (let [quoted (pricing/quote-cart shop-config shop-catalog a-cart {:region :de})]
+       (is (= (eur 1040) (:tax quoted)))

@@ -1,0 +1,194 @@
+diff --git a/.test.log b/.test.log
+new file mode 100644
+index 0000000..668e475
+--- /dev/null
++++ b/.test.log
+@@ -0,0 +1,7 @@
++
++Running tests in #{"test"}
++
++Testing kv.cache-test
++
++Ran 6 tests containing 24 assertions.
++0 failures, 0 errors.
+diff --git a/.test.pid b/.test.pid
+new file mode 100644
+index 0000000..afcd0c9
+--- /dev/null
++++ b/.test.pid
+@@ -0,0 +1 @@
++1134837
+diff --git a/src/kv/cache.clj b/src/kv/cache.clj
+index d759479..ff0442d 100644
+--- a/src/kv/cache.clj
++++ b/src/kv/cache.clj
+@@ -1,37 +1,82 @@
+ (ns kv.cache
+-  "A read-through cache: values are computed by a loader function on first access.")
++  "A read-through cache: values are computed by a loader function on first access.
++
++   The loader runs at most once per key, even under concurrent access: threads
++   that arrive while a load for the same key is in flight wait for that load's
++   result. Loads for different keys proceed independently.")
+ 
+ (defn new-cache
+   "Creates an empty cache."
+   []
+-  (atom {}))
++  (atom {:values {}
++         :in-flight {}}))
++
++(defn- claim!
++  "Atomically inspects the cache state and decides what to do about `k`:
++     [:hit v]    — `k` is already cached; return `v`
++     [:wait p]   — a load for `k` is in flight; wait on promise `p`
++     [:own p]    — no load is in flight; this caller owns a fresh promise `p`
++                   (now recorded in the in-flight map) and must run the loader"
++  [cache k]
++  (let [p (promise)
++        [old _] (swap-vals! cache
++                            (fn [s]
++                              (if (or (find (:values s) k)
++                                      (find (:in-flight s) k))
++                                s
++                                (assoc s :in-flight (assoc (:in-flight s) k p)))))]
++    (if-let [entry (find (:values old) k)]
++      [:hit (val entry)]
++      (if-let [existing (get (:in-flight old) k)]
++        [:wait existing]
++        [:own p]))))
+ 
+ (defn fetch!
+-  "Returns the cached value for `k`. On a miss, calls `(loader k)`, caches the result
+-   (nil included) and returns it."
++  "Returns the cached value for `k`. On a miss, calls `(loader k)` — at most
++   once per key, no matter how many threads call `fetch!` concurrently — caches
++   the result (nil included) and returns it. If the loader throws, the
++   exception propagates to every waiting caller and nothing is cached for `k`,
++   so a later `fetch!` retries the load."
+   [cache k loader]
+-  (if-let [entry (find @cache k)]
+-    (val entry)
+-    (let [v (loader k)]
+-      (swap! cache assoc k v)
+-      v)))
++  (loop []
++    (let [[outcome arg] (claim! cache k)]
++      (case outcome
++        :hit arg
++        :own (try
++               (let [v (loader k)]
++                 (swap! cache assoc-in [:values k] v)
++                 (deliver arg v)
++                 v)
++               (catch Throwable t
++                 ;; Nothing is cached for `k`; tell waiters about the failure
++                 ;; and re-throw so they can retry on a later fetch!.
++                 (deliver arg t)
++                 (throw t))
++               (finally
++                 (swap! cache update :in-flight dissoc k)))
++        ;; :wait — another thread is loading this key; block on its result.
++        (let [res @arg]
++          (if (instance? Throwable res)
++            (throw res)
++            (recur)))))))
+ 
+ (defn invalidate!
+   "Removes `k` from the cache. Returns nil."
+   [cache k]
+-  (swap! cache dissoc k)
++  (swap! cache update :values dissoc k)
+   nil)
+ 
+ (defn cached-keys
+   "Returns the set of keys that have a cached value."
+   [cache]
+-  (set (keys @cache)))
++  (set (keys (:values @cache))))
+ 
+ (defn cached-value
+   "Returns the cached value for `k` without calling any loader, or `not-found`
+    (default nil) when `k` is not cached."
+   ([cache k] (cached-value cache k nil))
+   ([cache k not-found]
+-   (if-let [entry (find @cache k)]
+-     (val entry)
+-     not-found)))
++   (let [values (:values @cache)]
++     (if-let [entry (find values k)]
++       (val entry)
++       not-found))))
+\ No newline at end of file
+diff --git a/test/kv/cache_test.clj b/test/kv/cache_test.clj
+index 64e983e..8ff0cbf 100644
+--- a/test/kv/cache_test.clj
++++ b/test/kv/cache_test.clj
+@@ -29,3 +29,66 @@
+     (testing "invalidate! forgets the key"
+       (is (nil? (cache/invalidate! c :a)))
+       (is (= #{:b} (cache/cached-keys c))))))
++
++(defn- all-at-once
++  "Calls every fn in `fs` on its own thread, released simultaneously by a
++   latch. Returns a vector of results; exceptions are returned, not thrown."
++  [fs]
++  (let [gate (java.util.concurrent.CountDownLatch. 1)
++        futures (doall
++                 (map (fn [f]
++                        (future
++                          (.await gate)
++                          (try (f) (catch Throwable t t))))
++                      fs))]
++    (.countDown gate)
++    (mapv deref futures)))
++
++(deftest concurrent-fetch-runs-loader-once-per-key
++  (let [c (cache/new-cache)
++        calls (atom 0)
++        loader (fn [k]
++                 (swap! calls inc)
++                 (Thread/sleep 50) ; widen the race window
++                 (str "value-" (name k)))
++        rs (all-at-once (repeatedly 32 #(fn [] (cache/fetch! c :a loader))))]
++    (is (= 1 @calls))
++    (is (every? #(= "value-a" %) rs))
++    (is (= #{:a} (cache/cached-keys c)))))
++
++(deftest concurrent-fetch-of-different-keys-does-not-block
++  (let [c (cache/new-cache)
++        a-started (promise)
++        loader (fn [k]
++                 (if (= k :a)
++                   (do (deliver a-started true)
++                       (Thread/sleep 200)
++                       :a)
++                   :b))
++        fetch-a (future (cache/fetch! c :a loader))]
++    ;; Wait until :a's load is in flight, then fetch :b.
++    @a-started
++    (is (= :b (cache/fetch! c :b loader))) ; must not wait for :a
++    (is (= :a @fetch-a))
++    (is (= #{:a :b} (cache/cached-keys c)))))
++
++(deftest loader-failure-propagates-and-is-not-cached
++  (let [c (cache/new-cache)
++        calls (atom 0)
++        loader (fn [_]
++                 (swap! calls inc)
++                 (Thread/sleep 50) ; widen the race window
++                 (throw (Exception. "boom")))
++        results (all-at-once (repeatedly 8 #(fn []
++                                              (try (cache/fetch! c :a loader)
++                                                   (catch Exception e (ex-message e))))))]
++    ;; The in-flight load failed; every concurrent caller sees the exception.
++    (is (= 1 @calls))
++    (is (= #{"boom"} (set results)))
++    ;; Nothing was cached for :a...
++    (is (empty? (cache/cached-keys c)))
++    (is (nil? (cache/cached-value c :a)))
++    ;; ...so a later fetch! retries and now succeeds.
++    (is (= "recovered"
++           (cache/fetch! c :a (fn [_] "recovered"))))
++    (is (= #{:a} (cache/cached-keys c)))))
+\ No newline at end of file

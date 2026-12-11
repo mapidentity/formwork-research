@@ -1,0 +1,60 @@
+diff --git a/src/importer/core.clj b/src/importer/core.clj
+index 9b88370..0c1b18c 100644
+--- a/src/importer/core.clj
++++ b/src/importer/core.clj
+@@ -8,7 +8,8 @@
+   "Parses \"id,name,email\" into a user map, or returns nil when the line is malformed."
+   [line]
+   (let [[id name email] (map str/trim (str/split line #","))]
+-    (when (and (seq id) (seq name) (seq email) (str/includes? email "@"))
++    (when (and (seq id) (seq name) (seq email) (str/includes? email "@")
++               (re-matches #"[+-]?\d+" id))
+       {:id (parse-long id)
+        :name name
+        :email (str/lower-case email)})))
+@@ -17,14 +18,16 @@
+   "Reads the user records from the file at `path`, skipping blank and malformed lines."
+   [path]
+   (with-open [rdr (io/reader path)]
+-    (->> (line-seq rdr)
+-         (remove str/blank?)
+-         (keep parse-line))))
++    ;; Realize the sequence here, while the reader is still open.
++    (doall
++      (->> (line-seq rdr)
++           (remove str/blank?)
++           (keep parse-line)))))
+ 
+ (defn import-users!
+   "Imports the users found in the file at `path` into `store`.
+    Returns the number of imported users."
+   [store path]
+   (let [users (read-records path)]
+-    (map #(store/save-user! store %) users)
+-    (count users)))
++    ;; NB: `keep` would retain `false` results; we want only true ones.
++    (count (filter #(store/add-user! store %) users))))
+diff --git a/src/importer/store.clj b/src/importer/store.clj
+index 174d152..379992e 100644
+--- a/src/importer/store.clj
++++ b/src/importer/store.clj
+@@ -12,6 +12,19 @@
+   (swap! store assoc (:id user) user)
+   user)
+ 
++(defn add-user!
++  "Adds `user` (a map with an :id) into `store` only if no user with that
++   :id exists yet. Returns true if the user was added, false otherwise."
++  [store user]
++  (let [added (volatile! false)]
++    (swap! store
++           (fn [m]
++             (if (contains? m (:id user))
++               m
++               (do (vreset! added true)
++                   (assoc m (:id user) user)))))
++    @added))
++
+ (defn find-user
+   "Returns the user with `id`, or nil."
+   [store id]

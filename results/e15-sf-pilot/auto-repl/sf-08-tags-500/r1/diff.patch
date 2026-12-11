@@ -1,0 +1,98 @@
+diff --git a/src/shop/catalog.clj b/src/shop/catalog.clj
+index 1022169..92955af 100644
+--- a/src/shop/catalog.clj
++++ b/src/shop/catalog.clj
+@@ -64,7 +64,7 @@
+                 (comp (filter #(= category (:category %))))
+ 
+                 (seq tags)
+-                (comp (filter #(some tags (:tags %))))
++                (comp (filter #(some (set tags) (:tags %))))
+ 
+                 max-price
+                 (comp (filter #(<= (get-in % [:price :amount]) max-price))))]
+diff --git a/src/shop/http.clj b/src/shop/http.clj
+index 424cb13..82c4083 100644
+--- a/src/shop/http.clj
++++ b/src/shop/http.clj
+@@ -105,7 +105,7 @@
+     (cond-> {}
+       q (assoc :text q)
+       category (assoc :category (keyword category))
+-      tags (assoc :tags (str/split tags #","))
++      tags (assoc :tags (map keyword (str/split tags #",")))
+       max-price (assoc :max-price max-price))))
+ 
+ (defn- items->cart
+@@ -147,8 +147,8 @@
+ 
+ (defmethod handle :orders/place
+   [system {:keys [body]}]
+-  (let [{:keys [items]} (schema/coerce schema/OrderBody body)
+-        order (orders/place-order system (-> body
++  (let [{:keys [items] :as request} (schema/coerce schema/OrderBody body)
++        order (orders/place-order system (-> request
+                                              (dissoc :items)
+                                              (assoc :cart (items->cart items))))]
+     {:status 201
+diff --git a/test/shop/catalog_test.clj b/test/shop/catalog_test.clj
+index bf61bcf..c0d3022 100644
+--- a/test/shop/catalog_test.clj
++++ b/test/shop/catalog_test.clj
+@@ -41,7 +41,10 @@
+     (is (= ["CHOC-BAR" "COFFEE-1KG" "TEA-100"] (skus (catalog/search shop-catalog {:category :food})))))
+   (testing "tags: any of the given tags is enough"
+     (is (= ["HOODIE-M" "MUG-STONE" "SOCKS-3PK"]
+-           (skus (catalog/search shop-catalog {:tags #{:winter :ceramic}})))))
++           (skus (catalog/search shop-catalog {:tags #{:winter :ceramic}}))))
++    (is (= ["HOODIE-M" "SOCKS-3PK"]
++           (skus (catalog/search shop-catalog {:category :apparel
++                                               :tags [:winter :wool]})))))
+   (testing "max-price is inclusive"
+     (is (= ["CHOC-BAR" "TEA-100"] (skus (catalog/search shop-catalog {:max-price 895})))))
+   (testing "criteria are combined"
+diff --git a/test/shop/http_test.clj b/test/shop/http_test.clj
+index 9ff725e..4d8502e 100644
+--- a/test/shop/http_test.clj
++++ b/test/shop/http_test.clj
+@@ -62,7 +62,19 @@
+              (mapv :sku (get-in (GET app "/products" {"category" "books" "max-price" "4000"})
+                                 [:body :products]))))
+       (is (= ["MUG-STONE"]
+-             (mapv :sku (get-in (GET app "/products" {"q" "mug"}) [:body :products])))))
++             (mapv :sku (get-in (GET app "/products" {"q" "mug"}) [:body :products]))))
++      (testing "tags filter by query parameter, comma separated"
++        (is (= ["HOODIE-M" "MUG-STONE" "SOCKS-3PK"]
++               (mapv :sku (get-in (GET app "/products" {"tags" "winter,ceramic"})
++                                  [:body :products]))))
++        (is (= ["COFFEE-1KG" "TSHIRT-L" "TSHIRT-M" "TEA-100"]
++               (mapv :sku (get-in (GET app "/products" {"tags" "organic"}) [:body :products]))))
++        (testing "combined with other filters"
++          (is (= ["HOODIE-M" "SOCKS-3PK"]
++                 (mapv :sku (get-in (GET app "/products" {"tags" "winter" "category" "apparel"})
++                                    [:body :products]))))
++          (is (empty? (get-in (GET app "/products" {"tags" "organic" "max-price" "100"})
++                              [:body :products]))))))
+     (testing "a max-price that is not a number"
+       (is (= [400 "http/bad-request"] (status-and-type (GET app "/products" {"max-price" "cheap"})))))
+     (testing "a single product"
+@@ -142,6 +154,19 @@
+       (is (= [422 "schema/invalid"]
+              (status-and-type (POST app "/orders/ORD-000001/events" {:type "teleport"})))))))
+ 
++(deftest orders-with-region-and-discounts-test
++  (let [system (support/test-system)
++        app (http/app system)
++        discounts [{:discount/type "discount/percentage" :percent 10}]
++        placed (POST app "/orders" (assoc order-body :region "de" :discounts discounts))
++        quote (POST app "/cart/quote" (assoc order-body :region "de" :discounts discounts))]
++    (testing "the order is placed for the requested region"
++      (is (= 201 (:status placed)))
++      (is (= "de" (get-in placed [:body :order/region]))))
++    (testing "it is priced exactly like the quote for the same cart, region and discounts"
++      (is (= (dissoc (:body quote) :lines) (get-in placed [:body :order/totals])))
++      (is (= 800 (get-in placed [:body :order/totals :discount :amount]))))))
++
+ (deftest order-failures-test
+   (let [app (http/app (support/test-system))]
+     (testing "not enough stock"

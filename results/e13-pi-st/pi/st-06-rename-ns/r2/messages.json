@@ -1,0 +1,204 @@
+{
+  "system" : "You are a coding assistant running inside pi, a coding agent harness. Help users inspect files, run commands, and modify code.\n\n<tools>\n- read: Read file contents\n- bash: Execute bash commands (ls, grep, find, etc.)\n- edit: Make precise file edits with exact text replacement, including multiple disjoint edits in one call\n- write: Create or overwrite files\n\nAdditional tools may be available.\n</tools>\n\n<rules>\n- Use bash for file operations like ls, rg, find\n- Use read to examine files instead of cat or sed.\n- You can inspect PI_* environment variables for current model and session details.\n- Use edit for targeted changes. Batch changes to one file in a single call.\n- Each edits[].oldText must exactly and uniquely match the original file. Keep matches short and non-overlapping; merge nearby changes without including large unchanged regions.\n- Use write only for new files or complete rewrites.\n- Be concise in your responses\n- Show file paths clearly when working with files\n</rules>\n\n<docs>\nPi documentation (read only when the user asks about the harness itself, its SDK, extensions, themes, skills, or TUI):\n- Main documentation: /opt/node-v22.24.0-linux-x64/lib/node_modules/@earendil-works/pi-coding-agent/README.md\n- Additional docs: /opt/node-v22.24.0-linux-x64/lib/node_modules/@earendil-works/pi-coding-agent/docs\n- Examples: /opt/node-v22.24.0-linux-x64/lib/node_modules/@earendil-works/pi-coding-agent/examples (extensions, custom tools, SDK)\n- When reading pi docs or examples, resolve docs/... under Additional docs and examples/... under Examples, not the current working directory\n- When asked about: extensions (docs/extensions.md, examples/extensions/), themes (docs/themes.md), skills (docs/skills.md), prompt templates (docs/prompt-templates.md), TUI components (docs/tui.md), keybindings (docs/keybindings.md), SDK integrations (docs/sdk.md), custom providers (docs/custom-provider.md), adding models (docs/models.md), packages (docs/packages.md), environment variables (docs/environment-variables.md), MCP servers (docs/mcp.md), codemode scripts and non-LLM models such as classifiers and image models (docs/codemode.md)\n- Before implementing harness changes, read the relevant docs and examples in full, following related cross-references.\n</docs>\n\n<project_context>\nProject-specific instructions and guidelines:\n\n<project_instructions path=\"/home/agent40/blog/AGENTS.md\">\nRun all tests with `clojure -M:test`.\nRun one test namespace with `clojure -M:test -n my.namespace-test`.\n\n</project_instructions>\n</project_context>\n\n<model>\nYou are powered by the model Qwen4 35B A3B Local (id: unsloth/Qwen4-35B-A3B-GGUF, provider: unsloth).\n</model>\n\n<cwd>\n/home/agent40/blog\n</cwd>",
+  "tools" : [ {
+    "type" : "function",
+    "function" : {
+      "name" : "read",
+      "description" : "Read the contents of a file. Supports text files and images (jpg, png, gif, webp, bmp). Images are sent as attachments. For text files, output is truncated to 2000 lines or 50KB (whichever is hit first). Use offset/limit for large files. When you need the full file, continue with offset until complete.",
+      "parameters" : {
+        "type" : "object",
+        "required" : [ "path" ],
+        "properties" : {
+          "path" : {
+            "type" : "string",
+            "description" : "Path to the file to read (relative or absolute)"
+          },
+          "offset" : {
+            "type" : "number",
+            "description" : "Line number to start reading from (1-indexed)"
+          },
+          "limit" : {
+            "type" : "number",
+            "description" : "Maximum number of lines to read"
+          }
+        }
+      }
+    }
+  }, {
+    "type" : "function",
+    "function" : {
+      "name" : "bash",
+      "description" : "Execute a bash command in the current working directory. Returns stdout and stderr. Output is truncated to last 2000 lines or 50KB (whichever is hit first). If truncated, full output is saved to a temp file. Optionally provide a timeout in seconds.",
+      "parameters" : {
+        "type" : "object",
+        "required" : [ "command" ],
+        "properties" : {
+          "command" : {
+            "type" : "string",
+            "description" : "Shell command to execute"
+          },
+          "timeout" : {
+            "type" : "number",
+            "description" : "Timeout in seconds (optional, no default timeout)"
+          }
+        }
+      }
+    }
+  }, {
+    "type" : "function",
+    "function" : {
+      "name" : "edit",
+      "description" : "Edit a single file using exact text replacement. Every edits[].oldText must match a unique, non-overlapping region of the original file. If two changes affect the same block or nearby lines, merge them into one edit instead of emitting overlapping edits. Do not include large unchanged regions just to connect distant changes.",
+      "parameters" : {
+        "type" : "object",
+        "required" : [ "path", "edits" ],
+        "properties" : {
+          "path" : {
+            "type" : "string",
+            "description" : "Path to the file to edit (relative or absolute)"
+          },
+          "edits" : {
+            "type" : "array",
+            "items" : {
+              "type" : "object",
+              "required" : [ "oldText", "newText" ],
+              "properties" : {
+                "oldText" : {
+                  "type" : "string",
+                  "description" : "Exact text for one targeted replacement. It must be unique in the original file and must not overlap with any other edits[].oldText in the same call."
+                },
+                "newText" : {
+                  "type" : "string",
+                  "description" : "Replacement text for this targeted edit."
+                }
+              }
+            },
+            "description" : "One or more targeted replacements. Each edit is matched against the original file, not incrementally. Do not include overlapping or nested edits. If two changes touch the same block or nearby lines, merge them into one edit instead."
+          }
+        }
+      }
+    }
+  }, {
+    "type" : "function",
+    "function" : {
+      "name" : "write",
+      "description" : "Write content to a file. Creates the file if it doesn't exist, overwrites if it does. Automatically creates parent directories.",
+      "parameters" : {
+        "type" : "object",
+        "required" : [ "path", "content" ],
+        "properties" : {
+          "path" : {
+            "type" : "string",
+            "description" : "Path to the file to write (relative or absolute)"
+          },
+          "content" : {
+            "type" : "string",
+            "description" : "Content to write to the file"
+          }
+        }
+      }
+    }
+  } ],
+  "messages" : [ {
+    "role" : "user",
+    "content" : "Rename the namespace `blog.utils.string-helpers` to `blog.text`, and in it rename `slugify-str` to `slugify` and `truncate-str` to `truncate` (`title-case` keeps its name). Update every usage, tests included, so that nothing in `src` or `test` refers to the old names any more."
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "reasoning_content" : "Let's take a look at the project structure.",
+    "tool_calls" : [ {
+      "id" : "EmyOt6rA3fYUOPTM0smpxcEbLAZZHNxO",
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent40/blog && rg -l \\\"string-helpers|slugify|truncate\\\" src test 2>/dev/null; echo ---; ls src test\"}"
+      }
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "EmyOt6rA3fYUOPTM0smpxcEbLAZZHNxO",
+    "content" : "src/blog/plugins.clj\nsrc/blog/utils/string_helpers.clj\nsrc/blog/post.clj\ntest/blog/utils/string_helpers_test.clj\nsrc/blog/feed.clj\nsrc/blog/core.clj\nsrc/blog/render.clj\n---\nsrc:\nblog\n\ntest:\nblog\n"
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "tool_calls" : [ {
+      "id" : "1jBJ0KQ2BjIncArjgrkBTroNpEBO8kar",
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent40/blog && rg -n \\\"string-helpers|slugify|truncate\\\" src test\"}"
+      }
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "1jBJ0KQ2BjIncArjgrkBTroNpEBO8kar",
+    "content" : "src/blog/plugins.clj:7:  {:slug 'blog.utils.string-helpers/slugify-str\nsrc/blog/plugins.clj:8:   :title 'blog.utils.string-helpers/title-case\nsrc/blog/post.clj:3:  (:require [blog.utils.string-helpers :as sh]\nsrc/blog/post.clj:10:   :slug (sh/slugify-str title)\nsrc/blog/post.clj:12:   :tags (mapv (comp keyword sh/slugify-str name) tags)})\nsrc/blog/utils/string_helpers.clj:1:(ns blog.utils.string-helpers\nsrc/blog/utils/string_helpers.clj:10:(defn slugify-str\nsrc/blog/utils/string_helpers.clj:18:(defn truncate-str\nsrc/blog/feed.clj:4:            [blog.utils.string-helpers :refer [truncate-str]]))\nsrc/blog/feed.clj:13:   :summary (truncate-str (:body p) summary-length)})\ntest/blog/utils/string_helpers_test.clj:1:(ns blog.utils.string-helpers-test\ntest/blog/utils/string_helpers_test.clj:2:  (:require [blog.utils.string-helpers :as sh]\ntest/blog/utils/string_helpers_test.clj:5:(deftest slugify-str-test\ntest/blog/utils/string_helpers_test.clj:6:  (is (= \"hello-world\" (sh/slugify-str \"Hello, World!\")))\ntest/blog/utils/string_helpers_test.clj:7:  (is (= \"a-b\" (sh/slugify-str \"  a -- b  \")))\ntest/blog/utils/string_helpers_test.clj:8:  (is (= \"\" (sh/slugify-str nil))))\ntest/blog/utils/string_helpers_test.clj:10:(deftest truncate-str-test\ntest/blog/utils/string_helpers_test.clj:11:  (is (= \"short\" (sh/truncate-str \"short\" 10)))\ntest/blog/utils/string_helpers_test.clj:12:  (is (= \"the quick…\" (sh/truncate-str \"the quick brown fox\" 12)))\ntest/blog/utils/string_helpers_test.clj:13:  (is (= \"abcd…\" (sh/truncate-str \"abcdefghij\" 5))))\nsrc/blog/render.clj:3:  (:require [blog.utils.string-helpers :as strings]\nsrc/blog/render.clj:15:  (format \"<h%d id=\\\"%s\\\">%s</h%d>\" level (strings/slugify-str text) (escape text) level))\nsrc/blog/render.clj:20:  (str \"<p class=\\\"teaser\\\">\" (escape (strings/truncate-str body 40)) \"</p>\"))\nsrc/blog/core.clj:6:            [blog.utils.string-helpers]))\nsrc/blog/core.clj:10:   `blog.utils.string-helpers/slugify-str`, the same way post titles are.\"\nsrc/blog/core.clj:12:  (str \"/tags/\" (blog.utils.string-helpers/slugify-str (name tag))))\n"
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "reasoning_content" : "Check other references, e.g., the docstring of core.clj, and the test runner (deps.edn :test-paths, probably automatic). Move files with git mv, then edit afterwards. Also check core.clj — it uses fully qualified names inline, and it's not required in the ns? Line 6 shows `[blog.utils.string-helpers]` inside require? Let me try reading the core.clj file.",
+    "tool_calls" : [ {
+      "id" : "H6rIqs0XmBf7Z3lPMqt4cIMc9LbHt77k",
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent40/blog && sed -n 1,15p src/blog/core.clj && ls src/blog/utils test/blog/utils && grep -rn \\\"string.helpers\\\" deps.edn test 2>/dev/null | grep -v src/blog; ls test/blog\"}"
+      }
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "H6rIqs0XmBf7Z3lPMqt4cIMc9LbHt77k",
+    "content" : "(ns blog.core\n  \"Site assembly.\"\n  (:require [blog.feed :as feed]\n            [blog.post :as post]\n            [blog.render :as render]\n            [blog.utils.string-helpers]))\n\n(defn tag-url\n  \"Returns the URL of a tag page. Tags are slugified with\n   `blog.utils.string-helpers/slugify-str`, the same way post titles are.\"\n  [tag]\n  (str \"/tags/\" (blog.utils.string-helpers/slugify-str (name tag))))\n\n(defn build-site\n  \"Returns a map of URL -> HTML for all posts, plus the feed under :feed.\"\nsrc/blog/utils:\nstring_helpers.clj\n\ntest/blog/utils:\nstring_helpers_test.clj\ntest/blog/utils/string_helpers_test.clj:1:(ns blog.utils.string-helpers-test\ntest/blog/utils/string_helpers_test.clj:2:  (:require [blog.utils.string-helpers :as sh]\nsite_test.clj\nutils\n"
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "reasoning_content" : "Move the files: src/blog/utils/string_helpers.clj -> src/blog/text.clj, test/blog/utils/string_helpers_test.clj -> test/blog/text_test.clj. If the utils directory becomes empty, delete it. After that, edit all references.",
+    "tool_calls" : [ {
+      "id" : "SoNqAWhw6GCW5avzs28D6n95fEVUJeCA",
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent40/blog && mkdir -p src/blog test/blog && git mv src/blog/utils/string_helpers.clj src/blog/text.clj 2>/dev/null || mv src/blog/utils/string_helpers.clj src/blog/text.clj; git mv test/blog/utils/string_helpers_test.clj test/blog/text_test.clj 2>/dev/null || mv test/blog/utils/string_helpers_test.clj test/blog/text_test.clj; rmdir src/blog/utils test/blog/utils 2>/dev/null; ls src/blog test/blog\"}"
+      }
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "SoNqAWhw6GCW5avzs28D6n95fEVUJeCA",
+    "content" : "src/blog:\ncore.clj\nfeed.clj\nplugins.clj\npost.clj\nrender.clj\ntext.clj\n\ntest/blog:\nsite_test.clj\ntext_test.clj\n"
+  }, {
+    "role" : "assistant",
+    "content" : "Now update the namespace and function names in all files:",
+    "tool_calls" : [ {
+      "id" : "Jf1swsu0n1rqT5t4zOEOkQWPTSlovLMe",
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent40/blog && sed -i -e 's/blog\\\\.utils\\\\.string-helpers/blog.text/g' -e 's/string-helpers-test/text-test/g' -e 's/\\\\bslugify-str\\\\b/slugify/g' -e 's/\\\\btruncate-str\\\\b/truncate/g' src/blog/text.clj test/blog/text_test.clj src/blog/plugins.clj src/blog/post.clj src/blog/feed.clj src/blog/render.clj src/blog/core.clj && rg -n \\\"string-helpers|slugify|truncate\\\" src test\"}"
+      }
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "Jf1swsu0n1rqT5t4zOEOkQWPTSlovLMe",
+    "content" : "test/blog/text_test.clj:5:(deftest slugify-test\ntest/blog/text_test.clj:6:  (is (= \"hello-world\" (sh/slugify \"Hello, World!\")))\ntest/blog/text_test.clj:7:  (is (= \"a-b\" (sh/slugify \"  a -- b  \")))\ntest/blog/text_test.clj:8:  (is (= \"\" (sh/slugify nil))))\ntest/blog/text_test.clj:10:(deftest truncate-test\ntest/blog/text_test.clj:11:  (is (= \"short\" (sh/truncate \"short\" 10)))\ntest/blog/text_test.clj:12:  (is (= \"the quick…\" (sh/truncate \"the quick brown fox\" 12)))\ntest/blog/text_test.clj:13:  (is (= \"abcd…\" (sh/truncate \"abcdefghij\" 5))))\nsrc/blog/text.clj:10:(defn slugify\nsrc/blog/text.clj:18:(defn truncate\nsrc/blog/feed.clj:4:            [blog.text :refer [truncate]]))\nsrc/blog/feed.clj:13:   :summary (truncate (:body p) summary-length)})\nsrc/blog/render.clj:15:  (format \"<h%d id=\\\"%s\\\">%s</h%d>\" level (strings/slugify text) (escape text) level))\nsrc/blog/render.clj:20:  (str \"<p class=\\\"teaser\\\">\" (escape (strings/truncate body 40)) \"</p>\"))\nsrc/blog/core.clj:10:   `blog.text/slugify`, the same way post titles are.\"\nsrc/blog/core.clj:12:  (str \"/tags/\" (blog.text/slugify (name tag))))\nsrc/blog/post.clj:10:   :slug (sh/slugify title)\nsrc/blog/post.clj:12:   :tags (mapv (comp keyword sh/slugify name) tags)})\nsrc/blog/plugins.clj:7:  {:slug 'blog.text/slugify\n"
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "reasoning_content" : "Also, the docstring on line 10 of core.clj still says \"`blog.text/slugify`\" — this is fine. Check the file contents of text.clj and the ns of text_test. Then run the tests.",
+    "tool_calls" : [ {
+      "id" : "GGpieQHyU4oaM0MHPKeItttfBYnyPESG",
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent40/blog && head -5 src/blog/text.clj test/blog/text_test.clj && clojure -M:test\"}"
+      }
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "GGpieQHyU4oaM0MHPKeItttfBYnyPESG",
+    "content" : "==> src/blog/text.clj <==\n(ns blog.text\n  \"Text helpers shared by the blog engine.\"\n  (:require [clojure.string :as str]))\n\n(defn- collapse-dashes [s]\n\n==> test/blog/text_test.clj <==\n(ns blog.text-test\n  (:require [blog.text :as sh]\n            [clojure.test :refer [deftest is]]))\n\n(deftest slugify-test\n\nRunning tests in #{\"test\"}\n\nTesting blog.site-test\n\nTesting blog.text-test\n\nRan 8 tests containing 18 assertions.\n0 failures, 0 errors.\n"
+  }, {
+    "role" : "assistant",
+    "content" : "Done. Renamed everything and all 8 tests pass with 0 failures:\n\n**Files moved:**\n- `src/blog/utils/string_helpers.clj` → `src/blog/text.clj` (ns `blog.text`)\n- `test/blog/utils/string_helpers_test.clj` → `test/blog/text_test.clj` (ns `blog.text-test`)\n\n**Renames applied:**\n- `slugify-str` → `slugify`, `truncate-str` → `truncate` (`title-case` untouched)\n\n**Usages updated in:** `src/blog/core.clj` (including the docstring reference), `src/blog/feed.clj`, `src/blog/post.clj`, `src/blog/plugins.clj`, `src/blog/render.clj`, and `test/blog/text_test.clj`. A final grep confirms no references to `string-helpers`, `slugify-str`, or `truncate-str` remain in `src` or `test`, and `clojure -M:test` passes cleanly.",
+    "reasoning_content" : "All done. The tests passed. Also, I'll verify that there are no residual references to the old name (already grep'd). Confirmed."
+  } ]
+}

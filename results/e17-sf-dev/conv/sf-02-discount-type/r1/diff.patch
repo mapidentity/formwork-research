@@ -1,0 +1,328 @@
+diff --git a/src/shop/pricing.clj b/src/shop/pricing.clj
+index a3c5d03..aa51ef7 100644
+--- a/src/shop/pricing.clj
++++ b/src/shop/pricing.clj
+@@ -22,7 +22,8 @@
+     {:discount/type :discount/percentage :percent 10}
+     {:discount/type :discount/percentage :percent 10 :category :books}
+     {:discount/type :discount/fixed :amount 500}
+-    {:discount/type :discount/bulk :sku \"CHOC-BAR\" :min-qty 10 :percent 20}"
++    {:discount/type :discount/bulk :sku \"CHOC-BAR\" :min-qty 10 :percent 20}
++    {:discount/type :discount/multi-buy :category :books :group-size 3 :percent 100}"
+   (fn [discount _currency _lines] (:discount/type discount)))
+ 
+ (defmethod apply-discount :discount/percentage
+@@ -42,6 +43,27 @@
+       (money/percentage line-total percent)
+       (money/zero currency))))
+ 
++(defn- multi-buy-groups
++  "The complete groups of a :discount/multi-buy discount on `lines`.
++
++  The units of the lines whose product is in `category` (a line with quantity
++  four counts as four units) are sorted by unit price, most expensive first,
++  and cut into groups of `group-size`. The units left over at the end, which
++  do not fill a group, are dropped."
++  [category group-size lines]
++  (->> lines
++       (filter #(= category (get-in % [:product :category])))
++       (mapcat #(repeat (:qty %) (:unit-price %)))
++       (sort-by :amount >)
++       (partition group-size)
++       (remove #(< (count %) group-size))))
++
++(defmethod apply-discount :discount/multi-buy
++  [{:keys [category group-size percent]} currency lines]
++  (let [reduced (->> (multi-buy-groups category group-size lines)
++                     (map last))]
++    (money/percentage (money/sum currency reduced) (or percent 100))))
++
+ (defmethod apply-discount :default
+   [discount _currency _lines]
+   (throw (ex-info (str "Unknown discount type: " (:discount/type discount))
+diff --git a/src/shop/schema.clj b/src/shop/schema.clj
+index c28e7e0..9414748 100644
+--- a/src/shop/schema.clj
++++ b/src/shop/schema.clj
+@@ -63,7 +63,13 @@
+      [:discount/type [:= :discount/bulk]]
+      [:sku Sku]
+      [:min-qty [:int {:min 2}]]
+-     [:percent [:int {:min 1 :max 100}]]]]])
++     [:percent [:int {:min 1 :max 100}]]]]
++   [:discount/multi-buy
++    [:map
++     [:discount/type [:= :discount/multi-buy]]
++     [:category :keyword]
++     [:group-size [:int {:min 2}]]
++     [:percent {:optional true} [:int {:min 1 :max 100}]]]]])
+ 
+ (def Customer
+   "The person an order is for."
+diff --git a/test/shop/http_test.clj b/test/shop/http_test.clj
+index 9ff725e..27b83cf 100644
+--- a/test/shop/http_test.clj
++++ b/test/shop/http_test.clj
+@@ -96,6 +96,24 @@
+                                      :discounts [{:discount/type "discount/percentage" :percent 10}]})]
+         (is (= 800 (get-in body [:discount :amount])))
+         (is (= 9028 (get-in body [:total :amount])))))
++    (testing "a multi-buy discount, too"
++      (let [{:keys [body]}
++            (POST app "/cart/quote" {:items [{:sku "BOOK-SICP" :qty 2}
++                                             {:sku "BOOK-CLJ" :qty 1}
++                                             {:sku "BOOK-GEB" :qty 2}]
++                                     :discounts [{:discount/type "discount/multi-buy"
++                                                  :category "books"
++                                                  :group-size 2
++                                                  :percent 100}]})]
++        (is (= 6950 (get-in body [:discount :amount])))
++        (is (= 12630 (get-in body [:total :amount]))))
++      (testing "a malformed one is unprocessable"
++        (is (= [422 "schema/invalid"]
++               (status-and-type
++                (POST app "/cart/quote" {:items [{:sku "TEA-100" :qty 1}]
++                                         :discounts [{:discount/type "discount/multi-buy"
++                                                      :category "books"
++                                                      :group-size 1}]}))))))
+     (testing "quoting reserves nothing"
+       (is (= 40 (inventory/available (:store system) "TSHIRT-M"))))
+     (testing "what cannot be priced is unprocessable"
+@@ -142,6 +160,31 @@
+       (is (= [422 "schema/invalid"]
+              (status-and-type (POST app "/orders/ORD-000001/events" {:type "teleport"})))))))
+ 
++(deftest multi-buy-discount-test
++  (let [app (http/app (support/test-system))
++        body (assoc order-body :discounts [{:discount/type "discount/multi-buy"
++                                            :category "apparel"
++                                            :group-size 2
++                                            :percent 50}])]
++    (testing "a multi-buy discount on an order"
++      (let [response (POST app "/orders" body)]
++        (is (= 201 (:status response)))
++        (is (= 7997 (get-in response [:body :order/totals :subtotal])))
++        (is (= 1000 (get-in response [:body :order/totals :discount])))
++        (is (= 8542 (get-in response [:body :order/totals :total])))))
++    (testing "a malformed one is unprocessable"
++      (is (= [422 "schema/invalid"]
++             (status-and-type (POST app "/orders" (assoc body :discounts
++                                                         [{:discount/type "discount/multi-buy"
++                                                           :category "apparel"
++                                                           :group-size 1}])))))
++      (is (= [422 "schema/invalid"]
++             (status-and-type (POST app "/orders" (assoc body :discounts
++                                                         [{:discount/type "discount/multi-buy"
++                                                           :category "apparel"
++                                                           :group-size 2
++                                                           :percent 0}]))))))))
++
+ (deftest order-failures-test
+   (let [app (http/app (support/test-system))]
+     (testing "not enough stock"
+diff --git a/test/shop/orders_test.clj b/test/shop/orders_test.clj
+index 3372540..b977717 100644
+--- a/test/shop/orders_test.clj
++++ b/test/shop/orders_test.clj
+@@ -59,6 +59,26 @@
+     (is (= (eur 9028) (get-in order [:order/totals :total])))
+     (is (= [(eur 3599) (eur 3598)] (mapv :net-total (:order/lines order))))))
+ 
++(deftest place-order-multi-buy-test
++  (let [order (orders/place-order (support/test-system)
++                                  {:cart {:items {"BOOK-SICP" 2 "BOOK-CLJ" 1 "BOOK-GEB" 2}}
++                                   :customer (:customer request)
++                                   :discounts [{:discount/type :discount/multi-buy
++                                                :category :books
++                                                :group-size 2}]})]
++    (is (= (eur 6950) (get-in order [:order/totals :discount])))
++    (is (= [(eur 2446) (eur 2997) (eur 5506)] (mapv :net-total (:order/lines order))))
++    (testing "a malformed multi-buy discount is rejected before anything happens"
++      (let [system (support/test-system)]
++        (is (= :schema/invalid
++               (thrown-type (orders/place-order
++                             system
++                             (update request :discounts
++                                     conj {:discount/type :discount/multi-buy
++                                           :category :books
++                                           :group-size 1})))))
++        (is (= [] (orders/all-orders system)))))))
++
+ (deftest place-order-failures-test
+   (let [system (support/test-system)
+         stock-before (inventory/snapshot (:store system))]
+diff --git a/test/shop/pricing_test.clj b/test/shop/pricing_test.clj
+index 198f68f..4a56b03 100644
+--- a/test/shop/pricing_test.clj
++++ b/test/shop/pricing_test.clj
+@@ -15,6 +15,16 @@
+ 
+ (def lines (cart/lines shop-catalog a-cart))
+ 
++(def books-cart
++  "Five books at 45.00, 45.00, 39.99, 24.50 and 24.50."
++  {:items {"BOOK-SICP" 2 "BOOK-CLJ" 1 "BOOK-GEB" 2}})
++
++(def book-lines (cart/lines shop-catalog books-cart))
++
++(def multi-buy
++  "The cheapest book of every pair of books goes for free."
++  {:discount/type :discount/multi-buy :category :books :group-size 2 :percent 100})
++
+ (deftest subtotal-test
+   (is (= (eur 7997) (pricing/subtotal :EUR lines)))
+   (is (= (eur 0) (pricing/subtotal :EUR []))))
+@@ -35,6 +45,31 @@
+       (is (= (eur 1000) (pricing/apply-discount discount :EUR lines)))
+       (is (= (eur 0) (pricing/apply-discount (assoc discount :min-qty 3) :EUR lines)))
+       (is (= (eur 0) (pricing/apply-discount (assoc discount :sku "KETTLE") :EUR lines)))))
++  (testing "multi-buy: the cheapest unit of every complete group"
++    (is (= (eur 6950) (pricing/apply-discount multi-buy :EUR book-lines)))
++    (is (= (eur 3475) (pricing/apply-discount (assoc multi-buy :percent 50) :EUR book-lines)))
++    (is (= (eur 6950) (pricing/apply-discount (dissoc multi-buy :percent) :EUR book-lines))
++        "the percent defaults to 100")
++    (testing "a bigger group leaves more units over"
++      (is (= (eur 3999) (pricing/apply-discount (assoc multi-buy :group-size 3) :EUR book-lines)))
++      (is (= (eur 0) (pricing/apply-discount (assoc multi-buy :group-size 6) :EUR book-lines))))
++    (testing "units of one line count one by one"
++      (is (= (eur 4500) (pricing/apply-discount (assoc multi-buy :group-size 3) :EUR
++                                                (cart/lines shop-catalog {:items {"BOOK-SICP" 4}})))))
++    (testing "only the category takes part"
++      (is (= (eur 0) (pricing/apply-discount (assoc multi-buy :category :electronics) :EUR book-lines)))
++      (is (= (eur 6950) (pricing/apply-discount multi-buy :EUR
++                                                (cart/lines shop-catalog
++                                                            {:items {"BOOK-SICP" 2
++                                                                     "BOOK-CLJ" 1
++                                                                     "BOOK-GEB" 2
++                                                                     "TSHIRT-M" 9}})))))
++    (testing "the second T-shirt at half price"
++      (is (= (eur 1000) (pricing/apply-discount {:discount/type :discount/multi-buy
++                                                 :category :apparel
++                                                 :group-size 2
++                                                 :percent 50}
++                                                :EUR lines)))))
+   (testing "unknown types"
+     (is (= :pricing/unknown-discount
+            (thrown-type (pricing/apply-discount {:discount/type :discount/mystery} :EUR lines))))))
+@@ -45,11 +80,19 @@
+          (pricing/discount-total [{:discount/type :discount/percentage :percent 10}
+                                   {:discount/type :discount/fixed :amount 500}]
+                                  :EUR lines)))
++  (testing "a multi-buy discount combines with the others"
++    (is (= (eur 6950) (pricing/discount-total [multi-buy] :EUR book-lines)))
++    (is (= (eur 8740)
++           (pricing/discount-total [multi-buy {:discount/type :discount/percentage :percent 10}]
++                                   :EUR book-lines))))
+   (testing "capped at the subtotal"
+     (is (= (eur 7997)
+            (pricing/discount-total [{:discount/type :discount/percentage :percent 60}
+                                     {:discount/type :discount/percentage :percent 60}]
+-                                   :EUR lines)))))
++                                   :EUR lines)))
++    (is (= (eur 17899)
++           (pricing/discount-total [multi-buy {:discount/type :discount/percentage :percent 100}]
++                                   :EUR book-lines)))))
+ 
+ (deftest tax-test
+   (testing "each line is taxed at the rate of its tax class"
+@@ -79,6 +122,16 @@
+               :shipping (eur 495)
+               :total (eur 8772)}
+              (dissoc quoted :lines)))))
++  (testing "a multi-buy discount is spread over the lines before tax too"
++    (let [quoted (pricing/quote-cart shop-config shop-catalog books-cart {:discounts [multi-buy]})]
++      (is (= ["BOOK-CLJ" "BOOK-GEB" "BOOK-SICP"] (mapv :sku (:lines quoted))))
++      (is (= [(eur 2446) (eur 2997) (eur 5506)] (mapv :net-total (:lines quoted))))
++      (is (= {:subtotal (eur 17899)
++              :discount (eur 6950)
++              :tax (eur 986)
++              :shipping (eur 695)
++              :total (eur 12630)}
++             (dissoc quoted :lines)))))
+   (testing "region decides tax rates and shipping zone"
+     (let [quoted (pricing/quote-cart shop-config shop-catalog a-cart {:region :de})]
+       (is (= (eur 1040) (:tax quoted)))
+diff --git a/test/shop/schema_test.clj b/test/shop/schema_test.clj
+index 6e6d674..af8ad04 100644
+--- a/test/shop/schema_test.clj
++++ b/test/shop/schema_test.clj
+@@ -25,12 +25,50 @@
+   (testing "each discount type has its own shape"
+     (is (nil? (schema/validate schema/Discount {:discount/type :discount/percentage :percent 10 :category :books})))
+     (is (nil? (schema/validate schema/Discount {:discount/type :discount/fixed :amount 500})))
+-    (is (nil? (schema/validate schema/Discount {:discount/type :discount/bulk :sku "CHOC-BAR" :min-qty 10 :percent 20}))))
++    (is (nil? (schema/validate schema/Discount {:discount/type :discount/bulk :sku "CHOC-BAR" :min-qty 10 :percent 20})))
++    (is (nil? (schema/validate schema/Discount {:discount/type :discount/multi-buy
++                                                :category :books
++                                                :group-size 3
++                                                :percent 100})))
++    (is (nil? (schema/validate schema/Discount {:discount/type :discount/multi-buy
++                                                :category :books
++                                                :group-size 2}))
++        "the percent is optional"))
+   (testing "invalid discounts"
+     (is (some? (schema/validate schema/Discount {:discount/type :discount/percentage :percent 101})))
+     (is (some? (schema/validate schema/Discount {:discount/type :discount/fixed :percent 10})))
+     (is (= {:discount/type ["invalid dispatch value"]}
+-           (schema/validate schema/Discount {:discount/type :discount/mystery})))))
++           (schema/validate schema/Discount {:discount/type :discount/mystery}))))
++  (testing "invalid multi-buy discounts"
++    (is (= {:category ["missing required key"]
++            :group-size ["missing required key"]}
++           (schema/validate schema/Discount {:discount/type :discount/multi-buy})))
++    (is (= {:group-size ["missing required key"]}
++           (schema/validate schema/Discount {:discount/type :discount/multi-buy :category :books})))
++    (is (= {:category ["missing required key"]}
++           (schema/validate schema/Discount {:discount/type :discount/multi-buy :group-size 3})))
++    (is (= {:group-size ["should be at least 2"]}
++           (schema/validate schema/Discount {:discount/type :discount/multi-buy
++                                             :category :books
++                                             :group-size 1})))
++    (is (some? (schema/validate schema/Discount {:discount/type :discount/multi-buy
++                                                 :category :books
++                                                 :group-size 3
++                                                 :percent 0})))
++    (is (some? (schema/validate schema/Discount {:discount/type :discount/multi-buy
++                                                 :category :books
++                                                 :group-size 3
++                                                 :percent 101})))
++    (is (some? (schema/validate schema/Discount {:discount/type :discount/multi-buy
++                                                 :category "books"
++                                                 :group-size 3})))
++    (is (some? (schema/validate schema/Discount {:discount/type :discount/multi-buy
++                                                 :category :books
++                                                 :group-size "3"})))
++    (is (some? (schema/validate schema/Discount {:discount/type :discount/multi-buy
++                                                 :category :books
++                                                 :group-size 3
++                                                 :percent 2.5})))))
+ 
+ (deftest order-request-test
+   (is (nil? (schema/validate schema/OrderRequest request)))
+@@ -61,8 +99,25 @@
+                            :discounts [{:discount/type "discount/percentage"
+                                         :percent 10
+                                         :category "books"}]})))
++    (is (= {:items [{:sku "TEA-100" :qty 2}]
++            :discounts [{:discount/type :discount/multi-buy
++                         :category :books
++                         :group-size 3
++                         :percent 100}]}
++           (schema/coerce schema/QuoteBody
++                          {:items [{:sku "TEA-100" :qty 2}]
++                           :discounts [{:discount/type "discount/multi-buy"
++                                        :category "books"
++                                        :group-size 3
++                                        :percent 100}]})))
+     (is (= {:type :pay :reference "PSP-1"}
+            (schema/coerce schema/OrderEventBody {:type "pay" :reference "PSP-1"}))))
+   (testing "what cannot be coerced is rejected"
+     (is (= :schema/invalid (thrown-type (schema/coerce schema/OrderEventBody {:type "teleport"}))))
+-    (is (= :schema/invalid (thrown-type (schema/coerce schema/QuoteBody {:items [{:sku "TEA-100" :qty "2"}]}))))))
++    (is (= :schema/invalid (thrown-type (schema/coerce schema/QuoteBody {:items [{:sku "TEA-100" :qty "2"}]}))))
++    (is (= :schema/invalid
++           (thrown-type (schema/coerce schema/QuoteBody
++                                       {:items [{:sku "TEA-100" :qty 2}]
++                                        :discounts [{:discount/type "discount/multi-buy"
++                                                     :category "books"
++                                                     :group-size 1}]}))))))

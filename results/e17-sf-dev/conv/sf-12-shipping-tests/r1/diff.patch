@@ -1,0 +1,288 @@
+diff --git a/test/shop/shipping_test.clj b/test/shop/shipping_test.clj
+index f8acb2f..67db2ba 100644
+--- a/test/shop/shipping_test.clj
++++ b/test/shop/shipping_test.clj
+@@ -1,8 +1,279 @@
+ (ns shop.shipping-test
+   (:require [clojure.test :refer [deftest is]]
+-            [shop.shipping :as shipping]))
++            [shop.config :as config]
++            [shop.money :as money]
++            [shop.shipping :as shipping
++             :refer [parcel-weight rate batches cost add-business-days
++                     estimate-delivery]]
++            [shop.test-support :refer [now thrown-type]])
++  (:import (java.time Instant LocalDate)))
+ 
+-;; TODO: shipping has no real tests yet.
++;; The real config: max-parcel-weight-g 20000, free-shipping-threshold
++;; 15000, zones domestic (transit 1), eu (3) and world (7) with tiers
++;; 2000 / 10000 / 20000 g.
+ 
+-(deftest parcel-weight-test
+-  (is (= 0 (shipping/parcel-weight []))))
++(def config (config/load-config))
++
++(defn- date [s] (LocalDate/parse s))
++(defn- instant [s] (Instant/parse s))
++
++(defn- line
++  "A cart line of `qty` units of a product weighing `w` grams, SKU `sku`."
++  [sku qty w]
++  {:sku sku :qty qty :product {:sku sku :weight-g w}})
++
++;; ---------------------------------------------------------------------------
++;; parcel-weight
++
++(deftest parcel-weight-weights-lines
++  (is (= 0 (parcel-weight [])))
++  (is (= 0 (parcel-weight [(line "T" 0 500)])))
++  (is (= 850 (parcel-weight [(line "T" 2 300) (line "H" 1 250)])))
++  (is (= 3000 (parcel-weight [(line "T" 10 300)])))
++  ;; weights are per unit, multiplied by qty, not summed as-is
++  (is (not= 550 (parcel-weight [(line "T" 2 300) (line "H" 1 250)]))))
++
++;; ---------------------------------------------------------------------------
++;; rate
++
++(deftest rate-first-tier-including-the-boundary
++  (is (= {:amount 495 :currency :EUR} (rate config :domestic 0)))
++  (is (= {:amount 495 :currency :EUR} (rate config :domestic 1)))
++  (is (= {:amount 495 :currency :EUR} (rate config :domestic 1999)))
++  ;; exactly at the first tier's max-weight-g still costs the first price
++  (is (= {:amount 495 :currency :EUR} (rate config :domestic 2000)))
++  ;; one gram over falls through to the second tier
++  (is (= {:amount 695 :currency :EUR} (rate config :domestic 2001))))
++
++(deftest rate-second-and-last-tier
++  (is (= {:amount 695 :currency :EUR} (rate config :domestic 10000)))
++  (is (= {:amount 1295 :currency :EUR} (rate config :domestic 10001)))
++  ;; the last tier includes its own limit
++  (is (= {:amount 1295 :currency :EUR} (rate config :domestic 20000))))
++
++(deftest rate-other-zones-use-their-own-prices
++  (is (= {:amount 895 :currency :EUR} (rate config :eu 2000)))
++  (is (= {:amount 1495 :currency :EUR} (rate config :eu 2001)))
++  (is (= {:amount 1695 :currency :EUR} (rate config :world 2000)))
++  (is (= {:amount 3495 :currency :EUR} (rate config :world 10000))))
++
++(deftest rate-errors
++  (is (= :shipping/too-heavy
++         (thrown-type (rate config :domestic 20001))))
++  (is (= :shipping/unknown-zone
++         (thrown-type (rate config :mars 100))))
++  ;; ex-data carries the zone and the offending weight
++  (let [e (try (rate config :domestic 20001)
++               (catch clojure.lang.ExceptionInfo e e))]
++    (is (= :domestic (:zone (ex-data e))))
++    (is (= 20001 (:weight-g (ex-data e))))))
++
++;; ---------------------------------------------------------------------------
++;; batches
++
++(deftest batches-single-parcel
++  (is (= [] (batches [] 10000)))
++  (is (= [{:items {"T" 2 "H" 1} :weight-g 800}]
++         (vec (batches [(line "T" 2 300) (line "H" 1 200)] 10000))))
++  ;; zero-quantity lines contribute no units
++  (is (= [] (vec (batches [(line "T" 0 300)] 10000)))))
++
++(deftest batches-greedy-in-line-order
++  ;; units are packed in line order: A A B B with limit 10000 gives
++  ;; {A 2} (6000 g), then {B 2} (exactly 10000 g)
++  (is (= [{:items {"A" 2} :weight-g 6000}
++          {:items {"B" 2} :weight-g 10000}]
++         (vec (batches [(line "A" 2 3000) (line "B" 2 5000)] 10000)))))
++
++(deftest batches-spreads-a-line-over-parcels
++  ;; A alone would exceed the limit, so it is split across parcels
++  (is (= [{:items {"A" 1} :weight-g 6000}
++          {:items {"A" 1} :weight-g 6000}]
++         (vec (batches [(line "A" 2 6000)] 10000))))
++  ;; three units of 4000 g with a 10000 g limit: 2 + 1
++  (is (= [{:items {"A" 2} :weight-g 8000}
++          {:items {"A" 1} :weight-g 4000}]
++         (vec (batches [(line "A" 3 4000)] 10000)))))
++
++(deftest batches-weight-exactly-at-the-limit-is-packed
++  (is (= [{:items {"A" 1} :weight-g 10000}]
++         (vec (batches [(line "A" 1 10000)] 10000))))
++  ;; four units of 5000 fill exactly two parcels
++  (is (= [{:items {"A" 2} :weight-g 10000}
++          {:items {"A" 2} :weight-g 10000}]
++         (vec (batches [(line "A" 4 5000)] 10000))))
++  ;; one gram over the limit per unit: three parcels
++  (is (= [{:items {"A" 1} :weight-g 10001}
++          {:items {"A" 1} :weight-g 10001}
++          {:items {"A" 1} :weight-g 10001}]
++         (vec (batches [(line "A" 3 10001)] 10001)))))
++
++(deftest batches-goods-that-weigh-nothing
++  ;; weightless units fit anywhere; they join the first parcel that is
++  ;; still being filled
++  (is (= [{:items {"G" 10 "A" 1} :weight-g 4000}]
++         (vec (batches [(line "G" 10 0) (line "A" 1 4000)] 10000))))
++  ;; all-weightless lines pack into a single parcel
++  (is (= [{:items {"G" 3} :weight-g 0}]
++         (vec (batches [(line "G" 3 0)] 10000)))))
++
++(deftest batches-uses-the-configured-max-parcel-weight
++  ;; the real limit is 20000 g: two parcels of 12000 g each
++  (is (= [{:items {"K" 1} :weight-g 12000}
++          {:items {"K" 1} :weight-g 12000}]
++         (vec (batches [(line "K" 2 12000)] (:max-parcel-weight-g
++                                             (:shipping config)))))))
++
++(deftest batches-single-unit-over-the-limit-throws
++  (is (= :shipping/too-heavy
++         (thrown-type (doall (batches [(line "A" 1 10001)] 10000)))))
++  ;; ex-data names the offending sku
++  (let [e (try (doall (batches [(line "A" 1 10001)] 10000))
++               (catch clojure.lang.ExceptionInfo e e))]
++    (is (= "A" (:sku (ex-data e))))
++    (is (= 10001 (:weight-g (ex-data e)))))
++  ;; a parcel exactly at the limit is fine, the same unit over it is not
++  (is (= :shipping/too-heavy
++         (thrown-type (doall (batches [(line "A" 2 20001)] 20000))))))
++
++;; ---------------------------------------------------------------------------
++;; cost
++
++(deftest cost-charges-parcel-rates-by-weight
++  ;; one light domestic parcel
++  (is (= {:amount 495 :currency :EUR}
++         (cost config :nl [(line "T" 1 500)] (money/money 1000 :EUR))))
++  ;; domestic, 2500 g lands in the second tier
++  (is (= {:amount 695 :currency :EUR}
++         (cost config :nl [(line "T" 5 500)] (money/money 1000 :EUR))))
++  ;; other regions resolve to their own zones
++  (is (= {:amount 895 :currency :EUR}
++         (cost config :de [(line "T" 2 1000)] (money/money 1000 :EUR))))
++  (is (= {:amount 1695 :currency :EUR}
++         (cost config :us [(line "T" 2 1000)] (money/money 1000 :EUR))))
++  ;; two heavy parcels, each in the top tier: 1295 + 1295
++  (is (= {:amount 2590 :currency :EUR}
++         (cost config :nl [(line "K" 2 12000)] (money/money 1000 :EUR))))
++  ;; a single parcel of exactly 20000 g still ships as one parcel
++  (is (= {:amount 1295 :currency :EUR}
++         (cost config :nl [(line "K" 2 10000)] (money/money 1000 :EUR)))))
++
++(deftest cost-free-shipping-at-the-threshold
++  ;; 14999 is one cent short of the 15000 threshold: shipping is charged
++  (is (= {:amount 495 :currency :EUR}
++         (cost config :nl [(line "T" 1 500)] (money/money 14999 :EUR))))
++  ;; exactly at the threshold: free
++  (is (= {:amount 0 :currency :EUR}
++         (cost config :nl [(line "T" 1 500)] (money/money 15000 :EUR))))
++  ;; well over the threshold: free, even for an expensive parcel
++  (is (= {:amount 0 :currency :EUR}
++         (cost config :nl [(line "K" 2 12000)] (money/money 20000 :EUR))))
++  ;; without a configured threshold nothing ships for free
++  (let [no-threshold (update config :shipping dissoc :free-shipping-threshold)]
++    (is (= {:amount 495 :currency :EUR}
++           (cost no-threshold :nl [(line "T" 1 500)]
++                 (money/money 100000 :EUR))))))
++
++(deftest cost-parcels-that-weigh-nothing-ship-free
++  (is (= {:amount 0 :currency :EUR}
++         (cost config :nl [(line "G" 5 0)] (money/money 1000 :EUR))))
++  ;; weightless goods are still excluded when other parcels are charged
++  (is (= {:amount 695 :currency :EUR}
++         (cost config :nl [(line "G" 1 0) (line "T" 5 500)]
++               (money/money 1000 :EUR)))))
++
++(deftest cost-unknown-region-throws
++  (is (= :shipping/unknown-region
++         (thrown-type (cost config :fr [(line "T" 1 500)]
++                            (money/money 1000 :EUR)))))
++  ;; ex-data carries the region
++  (let [e (try (cost config :fr [(line "T" 1 500)]
++                     (money/money 1000 :EUR))
++               (catch clojure.lang.ExceptionInfo e e))]
++    (is (= :fr (:region (ex-data e))))))
++
++;; ---------------------------------------------------------------------------
++;; add-business-days
++
++(deftest add-business-days-zero-days-returns-the-same-date
++  (is (= (date "2026-03-02") (add-business-days (date "2026-03-02") 0)))
++  ;; even a Saturday stays a Saturday for zero days
++  (is (= (date "2026-03-07") (add-business-days (date "2026-03-07") 0))))
++
++(deftest add-business-days-within-a-week
++  (is (= (date "2026-03-03") (add-business-days (date "2026-03-02") 1)))
++  (is (= (date "2026-03-04") (add-business-days (date "2026-03-02") 2)))
++  ;; Monday + 3 is Thursday, not Friday
++  (is (= (date "2026-03-05") (add-business-days (date "2026-03-02") 3)))
++  (is (= (date "2026-03-06") (add-business-days (date "2026-03-02") 4))))
++
++(deftest add-business-days-skips-weekends
++  ;; Friday + 1 is Monday
++  (is (= (date "2026-03-09") (add-business-days (date "2026-03-06") 1)))
++  (is (= (date "2026-03-10") (add-business-days (date "2026-03-06") 2)))
++  ;; Friday + 3 is Wednesday
++  (is (= (date "2026-03-11") (add-business-days (date "2026-03-06") 3)))
++  ;; Monday + 5 is the following Monday, not the following Friday
++  (is (= (date "2026-03-09") (add-business-days (date "2026-03-02") 5))))
++
++(deftest add-business-days-starting-on-a-weekend
++  ;; Saturday + 1 is Monday
++  (is (= (date "2026-03-09") (add-business-days (date "2026-03-07") 1)))
++  (is (= (date "2026-03-10") (add-business-days (date "2026-03-07") 2)))
++  ;; Sunday + 1 is Monday too, Sunday + 3 is Wednesday
++  (is (= (date "2026-03-09") (add-business-days (date "2026-03-08") 1)))
++  (is (= (date "2026-03-11") (add-business-days (date "2026-03-08") 3))))
++
++;; ---------------------------------------------------------------------------
++;; estimate-delivery
++
++(deftest estimate-delivery-counts-business-days-from-the-shipping-date
++  ;; now is Monday 2 March 2026, 10:15:30 UTC (mid-morning in Amsterdam)
++  ;; domestic transit is 1 business day -> Tuesday 3 March
++  (is (= (date "2026-03-03")
++         (estimate-delivery config :domestic now)))
++  ;; eu transit is 3 business days -> Thursday 5 March
++  (is (= (date "2026-03-05")
++         (estimate-delivery config :eu now)))
++  ;; world transit is 7 business days -> Wednesday 11 March
++  (is (= (date "2026-03-11")
++         (estimate-delivery config :world now))))
++
++(deftest estimate-delivery-uses-the-shop-time-zone
++  ;; 23:30 UTC on Friday 6 March is already Saturday 00:30 in Amsterdam:
++  ;; the parcel ships on Saturday, so domestic (1 day) lands on Monday 9th,
++  ;; not on Saturday 7th as a UTC-based calculation would give
++  (is (= (date "2026-03-09")
++         (estimate-delivery config :domestic
++                            (instant "2026-03-06T23:30:00Z"))))
++  ;; the same instant with eu transit (3 business days from Saturday)
++  ;; is Wednesday 11 March
++  (is (= (date "2026-03-11")
++         (estimate-delivery config :eu
++                            (instant "2026-03-06T23:30:00Z")))))
++
++(deftest estimate-delivery-from-a-friday-lands-after-the-weekend
++  ;; Friday 6 March, domestic: Monday 9th
++  (is (= (date "2026-03-09")
++         (estimate-delivery config :domestic
++                            (instant "2026-03-06T09:00:00Z"))))
++  ;; Friday 6 March, eu (3 days): Wednesday 11th
++  (is (= (date "2026-03-11")
++         (estimate-delivery config :eu
++                            (instant "2026-03-06T09:00:00Z")))))
++
++(deftest estimate-delivery-zero-transit-days-arrives-the-same-day
++  (let [same-day (config/load-config {:shipping {:zones {:domestic {:transit-days 0}}}})]
++    (is (= (date "2026-03-02") (estimate-delivery same-day :domestic now)))
++    ;; a Saturday shipment with zero transit still leaves on Saturday
++    (is (= (date "2026-03-07")
++           (estimate-delivery same-day :domestic
++                              (instant "2026-03-06T23:30:00Z"))))))
++
++(deftest estimate-delivery-unknown-zone-throws
++  (is (= :shipping/unknown-zone
++         (thrown-type (estimate-delivery config :mars now))))
++  ;; ex-data carries the zone
++  (let [e (try (estimate-delivery config :mars now)
++               (catch clojure.lang.ExceptionInfo e e))]
++    (is (= :mars (:zone (ex-data e))))))

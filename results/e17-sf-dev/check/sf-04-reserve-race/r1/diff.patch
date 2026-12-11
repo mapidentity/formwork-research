@@ -1,0 +1,51 @@
+diff --git a/src/shop/inventory.clj b/src/shop/inventory.clj
+index 8b7c2c0..9801c04 100644
+--- a/src/shop/inventory.clj
++++ b/src/shop/inventory.clj
+@@ -24,10 +24,16 @@
+   (available [_ sku]
+     (get @state sku 0))
+   (reserve! [_ sku qty]
+-    (if (sufficient? @state sku qty)
+-      (do (swap! state update sku (fnil - 0) qty)
+-          true)
+-      false))
++    ;; Check-and-decrement must be a single step: a compare-and-set loop on
++    ;; the whole stock map. If another thread changed the map in between we
++    ;; start over, so a reservation never takes units that were just taken.
++    (loop []
++      (let [current @state]
++        (if (sufficient? current sku qty)
++          (if (compare-and-set! state current (update current sku (fnil - 0) qty))
++            true
++            (recur))
++          false))))
+   (release! [_ sku qty]
+     (get (swap! state update sku (fnil + 0) qty) sku))
+   (snapshot [_]
+@@ -52,11 +58,18 @@
+ 
+ (defn reserve-all!
+   "Reserves every entry of `items` (a map of sku -> quantity), or nothing at
+-  all. Returns true on success. When a SKU is short, nothing is reserved and
+-  the result is false."
++  all. Returns true on success. When a SKU is short, everything taken so far
++  in this call is released again and the result is false: a failed attempt
++  leaves the stock exactly as it was before it started. Each `reserve!` is
++  atomic per SKU, so a unit is never handed out twice no matter how many
++  threads call this at the same time."
+   [store items]
+-  (if (empty? (shortages store items))
+-    (do (doseq [[sku qty] items]
+-          (reserve! store sku qty))
+-        true)
+-    false))
++  (loop [entries (seq items)
++         taken (transient [])]
++    (if-let [[sku qty] (first entries)]
++      (if (reserve! store sku qty)
++        (recur (next entries) (conj! taken [sku qty]))
++        (do (doseq [[s q] (persistent! taken)]
++              (release! store s q))
++            false))
++      true)))

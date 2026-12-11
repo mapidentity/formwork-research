@@ -1,0 +1,154 @@
+diff --git a/src/rules/engine.clj b/src/rules/engine.clj
+index 601c708..6eb8748 100644
+--- a/src/rules/engine.clj
++++ b/src/rules/engine.clj
+@@ -1,9 +1,11 @@
+ (ns rules.engine
+   "A small rule engine. Rules are plain data:
+ 
+-     [:and rule*]  [:or rule*]  [:not rule]
++     [:and rule*]  [:or rule*]  [:not rule]  [:any path rule]
+      [:= path value]  [:!= path value]
+      [:> path number]  [:>= path number]  [:< path number]  [:<= path number]
++     [:between path lo hi]
++     [:in path values]
+      [:matches path regex-string]
+      [:exists path]
+ 
+@@ -64,6 +66,25 @@
+          (or (arity 1)
+              (path-problems rule (first args)))
+ 
++         (= :between op)
++         (or (arity 3)
++             (let [[path lo hi] args]
++               (concat (path-problems rule path)
++                       (when-not (and (number? lo) (number? hi))
++                         [(str "between needs two numeric bounds in " (pr-str rule))]))))
++
++         (= :in op)
++         (or (arity 2)
++             (let [[path values] args]
++               (concat (path-problems rule path)
++                       (when-not (vector? values)
++                         [(str "in needs a vector of values in " (pr-str rule))]))))
++
++         (= :any op)
++         (or (arity 2)
++             (concat (path-problems rule (first args))
++                     (validate (second args))))
++
+          :else
+          [(str "unknown operator " op " in " (pr-str rule))])))))
+ 
+@@ -78,6 +99,8 @@
+       := (str p " = " (pr-str (first args)))
+       :!= (str p " != " (pr-str (first args)))
+       (:> :>= :< :<=) (str p " " (name op) " " (first args))
++      :between (str p " between " (first args) " and " (second args))
++      :in (str p " in [" (str/join " " (map pr-str (first args))) "]")
+       :matches (str p " matches /" (first args) "/")
+       :exists (str p " exists"))))
+ 
+@@ -89,7 +112,7 @@
+    `:and` stops at the first failing rule and `:or` at the first passing one, so rules
+    after that point do not appear in the trace."
+   [facts rule]
+-  (letfn [(lookup [path]
++  (letfn [(lookup [facts path]
+             (reduce (fn [value k]
+                       (cond
+                         (nil? value) (reduced nil)
+@@ -101,13 +124,13 @@
+           (leaf [rule actual pass?]
+             {:pass? (boolean pass?)
+              :trace [{:rule rule :pass? (boolean pass?) :actual actual}]})
+-          (eval-rule [rule]
++          (eval-rule [rule facts]
+             (let [[op & args] rule]
+               (case op
+                 :and (loop [remaining args
+                             trace []]
+                        (if-let [[r & more] (seq remaining)]
+-                         (let [{:keys [pass?] sub-trace :trace} (eval-rule r)
++                         (let [{:keys [pass?] sub-trace :trace} (eval-rule r facts)
+                                trace (into trace sub-trace)]
+                            (if pass?
+                              (recur more trace)
+@@ -117,23 +140,37 @@
+                 :or (loop [remaining args
+                            trace []]
+                       (if-let [[r & more] (seq remaining)]
+-                        (let [{:keys [pass?] sub-trace :trace} (eval-rule r)
++                        (let [{:keys [pass?] sub-trace :trace} (eval-rule r facts)
+                               trace (into trace sub-trace)]
+                           (if pass?
+                             {:pass? true :trace trace}
+                             (recur more trace)))
+                         {:pass? false :trace trace}))
+ 
+-                :not (let [{:keys [pass? trace]} (eval-rule (first args))]
++                :not (let [{:keys [pass? trace]} (eval-rule (first args) facts)]
+                        {:pass? (not pass?) :trace trace})
+ 
++                :any (let [[path sub] args
++                             actual (lookup facts path)]
++                       (if-not (coll? actual)
++                         {:pass? false :trace []}
++                         (loop [[elem & more] (seq actual)
++                                trace []]
++                           (if elem
++                             (let [{:keys [pass?] sub-trace :trace} (eval-rule sub elem)
++                                   trace (into trace sub-trace)]
++                               (if pass?
++                                 {:pass? true :trace trace}
++                                 (recur more trace)))
++                             {:pass? false :trace trace}))))
++
+                 (:= :!=) (let [[path expected] args
+-                               actual (lookup path)
++                               actual (lookup facts path)
+                                equal? (= actual expected)]
+                            (leaf rule actual (if (= := op) equal? (not equal?))))
+ 
+                 (:> :>= :< :<=) (let [[path bound] args
+-                                      actual (lookup path)]
++                                      actual (lookup facts path)]
+                                   (leaf rule actual
+                                         (and (number? actual)
+                                              (case op
+@@ -142,20 +179,31 @@
+                                                :< (< actual bound)
+                                                :<= (<= actual bound)))))
+ 
++                :between (let [[path lo hi] args
++                                  actual (lookup facts path)]
++                           (leaf rule actual
++                                 (and (number? actual)
++                                      (>= actual lo)
++                                      (<= actual hi))))
++
++                :in (let [[path values] args
++                             actual (lookup facts path)]
++                      (leaf rule actual (some #(= actual %) values)))
++
+                 :matches (let [[path pattern] args
+-                               actual (lookup path)]
++                               actual (lookup facts path)]
+                            (leaf rule actual
+                                  (and (string? actual)
+                                       (some? (re-find (re-pattern pattern) actual)))))
+ 
+                 :exists (let [[path] args
+-                              actual (lookup path)]
++                              actual (lookup facts path)]
+                           (leaf rule actual (some? actual)))
+ 
+                 (throw (ex-info (str "Unknown operator: " op) {:rule rule})))))]
+     (when-let [problems (seq (validate rule))]
+       (throw (ex-info "Invalid rule" {:problems (vec problems)})))
+-    (eval-rule rule)))
++    (eval-rule rule facts)))
+ 
+ (defn explain
+   "Evaluates `rule` against `facts` and returns one line per evaluated leaf rule, e.g.

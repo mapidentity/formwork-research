@@ -1,0 +1,196 @@
+diff --git a/src/kv/cache.clj b/src/kv/cache.clj
+index d759479..a6006ab 100644
+--- a/src/kv/cache.clj
++++ b/src/kv/cache.clj
+@@ -1,37 +1,90 @@
+ (ns kv.cache
+-  "A read-through cache: values are computed by a loader function on first access.")
++  "A read-through cache: values are computed by a loader function on first access.
++
++   Concurrent `fetch!` calls for the same missing key run the loader at most once;
++   callers arriving while a load is in flight wait for its result. Loads for
++   different keys do not block each other."
++  (:refer-clojure :exclude [find]))
+ 
+ (defn new-cache
+   "Creates an empty cache."
+   []
+-  (atom {}))
++  (atom {:values {} :loading {}}))
++
++(defrecord ^:private LoadError [throwable])
++
++(defn- wait-on
++  "Waits for the result stored in `p`, rethrowing the loader's exception if the
++   load failed."
++  [p]
++  (let [result @p]
++    (if (instance? LoadError result)
++      (throw (:throwable result))
++      result)))
+ 
+ (defn fetch!
+-  "Returns the cached value for `k`. On a miss, calls `(loader k)`, caches the result
+-   (nil included) and returns it."
++  "Returns the cached value for `k`. On a miss, calls `(loader k)` at most once
++   per key even when called concurrently, caches the result (nil included) and
++   returns it. Callers arriving while a load is in flight wait for that load's
++   result. If the loader throws, the exception propagates to all waiting
++   callers and nothing is cached for `k`, so a later `fetch!` loads again."
+   [cache k loader]
+-  (if-let [entry (find @cache k)]
+-    (val entry)
+-    (let [v (loader k)]
+-      (swap! cache assoc k v)
+-      v)))
++  (let [{:keys [values loading]} @cache]
++    (if (clojure.core/find values k)
++      (get values k)
++      (let [p (clojure.core/get loading k)]
++        (if p
++          ;; A load is already in flight: wait for its result.
++          (wait-on p)
++          (let [p (promise)
++                ;; Atomically claim the load for `k` by installing our promise
++                ;; in :loading. If another thread got there first (or already
++                ;; finished), start over and ride along with its result.
++                claimed (promise)
++                _ (swap! cache
++                              (fn [{:keys [values loading] :as state}]
++                                (if (or (clojure.core/find values k)
++                                        (clojure.core/find loading k))
++                                  (do (deliver claimed false)
++                                      state)
++                                  (do (deliver claimed true)
++                                      (assoc state :loading (assoc loading k p))))))
++                _ @claimed]
++            (if-not claimed
++              (recur cache k loader)
++              (try
++                (let [v (loader k)]
++                  (swap! cache (fn [{:keys [values loading] :as state}]
++                                 (-> state
++                                     (assoc :values (assoc values k v))
++                                     (assoc :loading (dissoc loading k)))))
++                  (deliver p v)
++                  v)
++                (catch Throwable t
++                  ;; Leave nothing cached so a later fetch! retries.
++                  (swap! cache (fn [{:keys [loading] :as state}]
++                                 (assoc state :loading (dissoc loading k))))
++                  (deliver p (LoadError. t))
++                  (throw t))))))))))
+ 
+ (defn invalidate!
+   "Removes `k` from the cache. Returns nil."
+   [cache k]
+-  (swap! cache dissoc k)
++  (swap! cache (fn [{:keys [values] :as state}]
++                 (assoc state :values (dissoc values k))))
+   nil)
+ 
+ (defn cached-keys
+   "Returns the set of keys that have a cached value."
+   [cache]
+-  (set (keys @cache)))
++  (set (keys (:values @cache))))
+ 
+ (defn cached-value
+   "Returns the cached value for `k` without calling any loader, or `not-found`
+    (default nil) when `k` is not cached."
+   ([cache k] (cached-value cache k nil))
+   ([cache k not-found]
+-   (if-let [entry (find @cache k)]
+-     (val entry)
+-     not-found)))
++   (let [values (:values @cache)]
++     (if (clojure.core/find values k)
++       (get values k)
++       not-found))))
+\ No newline at end of file
+diff --git a/test/kv/cache_test.clj b/test/kv/cache_test.clj
+index 64e983e..6980676 100644
+--- a/test/kv/cache_test.clj
++++ b/test/kv/cache_test.clj
+@@ -19,6 +19,74 @@
+     (is (nil? (cache/fetch! c :a loader)))
+     (is (= 1 @calls))))
+ 
++(deftest concurrent-fetch-runs-loader-once
++  (let [c (cache/new-cache)
++        n-threads 20
++        gate (promise)
++        calls (atom 0)
++        results (atom (sorted-set))
++        loader (fn [k]
++                 (swap! calls inc)
++                 @gate ; hold the load open until every thread is waiting
++                 (str "value-" (name k)))
++        ts (doall (repeatedly n-threads
++                              #(future (swap! results conj (cache/fetch! c :a loader)))))]
++    ;; Give all threads time to pile up on the same key.
++    (Thread/sleep 100)
++    (deliver gate :go)
++    (doseq [t ts] @t)
++    (is (= 1 @calls))
++    (is (= #{"value-a"} @results))
++    (is (= #{:a} (cache/cached-keys c)))))
++
++(deftest concurrent-fetch-different-keys-do-not-block
++  (let [c (cache/new-cache)
++        gate (promise)
++        other-result (promise)
++        _ (future (cache/fetch! c :slow (fn [_] @gate 42))) ; blocks until gate opens
++        _ (Thread/sleep 50)
++        _ (future (deliver other-result (cache/fetch! c :other (constantly 1))))]
++    ;; :other must complete even though :slow's load is still in flight.
++    (is (= 1 @other-result))
++    (is (= #{:other} (cache/cached-keys c)))
++    (deliver gate :go)
++    ;; Let the slow future finish so it doesn't dangle.
++    (is (= 42 (cache/fetch! c :slow (constantly 42))))))
++
++(deftest loader-exception-propagates-and-is-not-cached
++  (let [c (cache/new-cache)
++        gate (promise)
++        boom (Exception. "boom")
++        calls (atom 0)
++        failing-loader (fn [_] (swap! calls inc) @gate (throw boom))
++        f (future (try (cache/fetch! c :a failing-loader)
++                       :no-throw
++                       (catch Exception e e)))]
++    (Thread/sleep 50)
++    (deliver gate :go)
++    (is (identical? boom @f) "the loader's exception reaches the caller")
++    (is (empty? (cache/cached-keys c)) "nothing is cached for a failed load")
++    (testing "a later fetch! tries again"
++      (is (= "ok" (cache/fetch! c :a (constantly "ok")))))))
++
++(deftest loader-exception-propagates-to-waiters
++  (let [c (cache/new-cache)
++        gate (promise)
++        boom (Exception. "boom")
++        loader (fn [_] @gate (throw boom))
++        results (atom [])
++        ts (doall (repeatedly 5
++                              #(future (try (cache/fetch! c :a loader)
++                                            :no-throw
++                                            (catch Exception e
++                                              (swap! results conj (identical? e boom)))))))]
++    (Thread/sleep 50)
++    (deliver gate :go)
++    (doseq [t ts] @t)
++    (is (= [true true true true true] @results)
++        "every waiting caller gets the very same exception")
++    (is (empty? (cache/cached-keys c)))))
++
+ (deftest invalidate-and-inspect
+   (let [c (cache/new-cache)]
+     (cache/fetch! c :a (constantly 1))
+@@ -28,4 +96,4 @@
+     (is (= ::none (cache/cached-value c :zzz ::none)))
+     (testing "invalidate! forgets the key"
+       (is (nil? (cache/invalidate! c :a)))
+-      (is (= #{:b} (cache/cached-keys c))))))
++      (is (= #{:b} (cache/cached-keys c))))))
+\ No newline at end of file

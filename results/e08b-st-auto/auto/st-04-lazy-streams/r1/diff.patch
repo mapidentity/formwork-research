@@ -1,0 +1,72 @@
+diff --git a/src/streams/core.clj b/src/streams/core.clj
+index d3b1692..741303b 100644
+--- a/src/streams/core.clj
++++ b/src/streams/core.clj
+@@ -11,7 +11,11 @@
+ 
+      (take-until neg? [3 1 -2 5]) ;=> (3 1 -2)"
+   [pred coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++    (when-let [x (seq coll)]
++      (if (pred x)
++        [x]
++        (cons x (take-until pred (rest coll)))))))
+ 
+ (defn dedupe-by
+   "Returns a lazy sequence of the items of `coll` without consecutive duplicates.
+@@ -20,7 +24,9 @@
+      (dedupe-by :id [{:id 1 :v :a} {:id 1 :v :b} {:id 2 :v :c} {:id 1 :v :d}])
+      ;=> ({:id 1 :v :a} {:id 2 :v :c} {:id 1 :v :d})"
+   [f coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++    (when-let [[x & more] (seq coll)]
++      (cons x (dedupe-by f (drop-while #(= (f %) (f x)) more))))))
+ 
+ (defn moving-average
+   "Returns a lazy sequence of the averages of every window of `n` consecutive numbers
+@@ -28,7 +34,23 @@
+ 
+      (moving-average 3 [1 2 3 4 5]) ;=> (2 3 4)"
+   [n coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (letfn [
++    (go [sum window coll]
++      (if (< (count window) n)
++        ;; still filling the first window
++        (when-let [x (seq coll)]
++          (lazy-seq
++            (go (+ sum (first x)) (conj window (first x)) (rest coll))))
++        ;; window is full: emit its average, then slide by one
++        (if-let [x (seq coll)]
++          (let [x (first x)]
++            (lazy-seq
++              (cons (/ sum n)
++                    (go (+ sum x (- (first window)))
++                        (conj (pop window) x)
++                        (rest coll)))))
++          (lazy-seq [(/ sum n)]))))]
++    (go 0 [] coll)))
+ 
+ (defn batch-by-weight
+   "Greedily groups consecutive items of `coll` into vectors whose total weight, the sum
+@@ -37,4 +59,17 @@
+ 
+      (batch-by-weight 10 identity [4 4 4 11 1 2]) ;=> ([4 4] [4] [11] [1 2])"
+   [max-weight weight-fn coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (letfn [
++    (go [w batch coll]
++      (if-let [x (seq coll)]
++        (let [x (first x) xw (weight-fn x)]
++          (cond
++            ;; an empty batch always accepts an item (so over-heavy items become singleton batches)
++            (empty? batch) (lazy-seq (go xw [x] (rest coll)))
++            ;; the item fits into the current batch
++            (<= (+ w xw) max-weight) (lazy-seq (go (+ w xw) (conj batch x) (rest coll)))
++            ;; the current batch is closed; the item starts a new one
++            :else (lazy-seq (cons batch (go xw [x] (rest coll))))))
++        ;; input exhausted: close any open batch
++        (lazy-seq (when (seq batch) [batch]))))]
++    (go 0 [] coll)))

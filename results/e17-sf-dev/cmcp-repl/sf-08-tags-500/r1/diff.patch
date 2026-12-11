@@ -1,0 +1,111 @@
+diff --git a/src/shop/http.clj b/src/shop/http.clj
+index 424cb13..c3d9ba9 100644
+--- a/src/shop/http.clj
++++ b/src/shop/http.clj
+@@ -99,13 +99,15 @@
+                         {:type :http/bad-request :param param :value value})))))
+ 
+ (defn- search-criteria
+-  "Translates the query parameters of GET /products into search criteria."
++  "Translates the query parameters of GET /products into search criteria.
++  The criteria are shaped like shop.catalog/search expects them: keywords,
++  not the strings of the query."
+   [{:strs [q category tags] :as query-params}]
+   (let [max-price (long-param query-params "max-price")]
+     (cond-> {}
+       q (assoc :text q)
+       category (assoc :category (keyword category))
+-      tags (assoc :tags (str/split tags #","))
++      tags (assoc :tags (set (map keyword (str/split tags #","))))
+       max-price (assoc :max-price max-price))))
+ 
+ (defn- items->cart
+@@ -147,9 +149,11 @@
+ 
+ (defmethod handle :orders/place
+   [system {:keys [body]}]
+-  (let [{:keys [items]} (schema/coerce schema/OrderBody body)
+-        order (orders/place-order system (-> body
+-                                             (dissoc :items)
++  ;; The coerced body, not the raw JSON one: its keys are keywords and its
++  ;; region and discounts are decoded, which is what shop.orders/place-order
++  ;; validates and prices against.
++  (let [{:keys [items] :as request} (schema/coerce schema/OrderBody body)
++        order (orders/place-order system (-> (dissoc request :items)
+                                              (assoc :cart (items->cart items))))]
+     {:status 201
+      :headers {"location" (path-for :orders/get {:id (:order/id order)})}
+diff --git a/test/shop/http_test.clj b/test/shop/http_test.clj
+index 9ff725e..7d339a2 100644
+--- a/test/shop/http_test.clj
++++ b/test/shop/http_test.clj
+@@ -76,6 +76,22 @@
+              (:body (GET app "/products/TEA-100"))))
+       (is (= [404 "catalog/not-found"] (status-and-type (GET app "/products/NOPE")))))))
+ 
++(deftest products-tag-filter-test
++  (let [app (http/app (support/test-system))
++        skus (fn [query-params]
++               (mapv :sku (get-in (GET app "/products" query-params) [:body :products])))]
++    (testing "products that carry at least one of the tags"
++      (is (= ["HOODIE-M" "MUG-STONE" "SOCKS-3PK"] (skus {"tags" "winter,ceramic"})))
++      (is (= ["COFFEE-1KG" "TSHIRT-L" "TSHIRT-M" "TEA-100"] (skus {"tags" "organic"}))))
++    (testing "together with the other criteria"
++      (is (= ["COFFEE-1KG" "TEA-100"] (skus {"tags" "organic" "category" "food"})))
++      (is (= ["TEA-100"] (skus {"tags" "organic" "max-price" "1000"})))
++      (is (= ["SOCKS-3PK"] (skus {"tags" "wool" "max-price" "5000"}))))
++    (testing "tags that no product has, or no tags at all"
++      (is (= [] (skus {"tags" "unicorn"})))
++      (is (= [] (skus {"tags" ""})))
++      (is (= 16 (count (skus {})))))))
++
+ (deftest quote-test
+   (let [system (support/test-system)
+         app (http/app system)]
+@@ -142,6 +158,46 @@
+       (is (= [422 "schema/invalid"]
+              (status-and-type (POST app "/orders/ORD-000001/events" {:type "teleport"})))))))
+ 
++(def ^:private totals-keys
++  "The keys of :order/totals and of a quote."
++  [:subtotal :discount :tax :shipping :total])
++
++(defn- totals-amounts
++  "The amounts of a quote or an order's totals: {:subtotal 7997 …}."
++  [totals]
++  (into {} (map (juxt key (comp :amount val)) (select-keys totals totals-keys))))
++
++(deftest orders-region-and-discounts-test
++  (let [app (http/app (support/test-system))
++        percentage {:discount/type "discount/percentage" :percent 10}
++        regional (assoc order-body :region "de")
++        discounted (assoc order-body :discounts [percentage])
++        both (assoc order-body :region "de" :discounts [percentage])
++        requests [["region" regional] ["discounts" discounted] ["region and discounts" both]]]
++    (testing "a region is part of the order and of its price"
++      (let [{:keys [status body]} (POST app "/orders" regional)]
++        (is (= 201 status))
++        (is (= "de" (get-in body [:order/region])))
++        (is (= {:subtotal 7997 :discount 0 :tax 1040 :shipping 895 :total 9932}
++               (totals-amounts (get-in body [:order/totals]))))))
++    (testing "discounts are part of the order"
++      (let [{:keys [status body]} (POST app "/orders" discounted)]
++        (is (= 201 status))
++        (is (= {:subtotal 7997 :discount 800 :tax 1080 :shipping 495 :total 8772}
++               (totals-amounts (get-in body [:order/totals]))))))
++    (testing "an order costs exactly what a quote of the same request costs"
++      (doseq [[label body] requests]
++        (testing label
++          (is (= (totals-amounts (get-in (POST app "/cart/quote" body) [:body]))
++                 (totals-amounts (get-in (POST app "/orders" body) [:body :order/totals])))))))
++    (testing "what cannot be priced is unprocessable"
++      (is (= [422 "config/unknown-tax-rate"]
++             (status-and-type (POST app "/orders" (assoc order-body :region "zz")))))
++      (is (= [422 "schema/invalid"]
++             (status-and-type (POST app "/orders" (assoc order-body
++                                                         :discounts [{:discount/type "discount/sprinkles"
++                                                                      :percent 10}]))))))))
++
+ (deftest order-failures-test
+   (let [app (http/app (support/test-system))]
+     (testing "not enough stock"

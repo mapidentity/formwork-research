@@ -1,0 +1,114 @@
+diff --git a/lazy_check.clj b/lazy_check.clj
+new file mode 100644
+index 0000000..a9cb536
+--- /dev/null
++++ b/lazy_check.clj
+@@ -0,0 +1,14 @@
++(let [calls (atom [])
++      ls (lazy-seq (do (swap! calls conj :body) 42))
++      _ (swap! calls (constantly []))
++      f (first ls)]
++  (println "first:" f "calls:" @calls))
++
++(let [calls (atom [])
++      f (first (lazy-seq (do (swap! calls conj 1) (cons 1 (lazy-seq (do (swap! calls conj 2) (cons 2 nil)))))))]
++  (println "nested first:" f "calls:" @calls))
++
++(println "mapf:" (class (map identity [1])))
++(let [calls (atom [])
++      m (map (fn [x] (swap! calls conj x) x) [1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35])]
++  (println "first of 35-map:" (first m) "calls:" @calls))
+diff --git a/src/streams/core.clj b/src/streams/core.clj
+index d3b1692..0beac39 100644
+--- a/src/streams/core.clj
++++ b/src/streams/core.clj
+@@ -5,13 +5,29 @@
+    realize more of its input than the consumer asks for (at most one element of
+    look-ahead is acceptable).")
+ 
++(defn- take-until-step [pred s]
++  (lazy-seq
++    (when (seq s)
++      (let [x (first s)]
++        (cons x (when-not (pred x) (take-until-step pred (rest s))))))))
++
+ (defn take-until
+   "Returns a lazy sequence of the items of `coll` up to and including the first item
+    for which `(pred item)` is truthy. When no item matches, all items are returned.
+ 
+      (take-until neg? [3 1 -2 5]) ;=> (3 1 -2)"
+   [pred coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (take-until-step pred (seq coll)))
++
++(defn- dedupe-step [f prev-key have-prev? s]
++  (lazy-seq
++    (when (seq s)
++      (let [x (first s)
++            k (f x)
++            rest-seq (dedupe-step f k true (rest s))]
++        (if (or (not have-prev?) (not= k prev-key))
++          (cons x rest-seq)
++          rest-seq)))))
+ 
+ (defn dedupe-by
+   "Returns a lazy sequence of the items of `coll` without consecutive duplicates.
+@@ -20,7 +36,20 @@
+      (dedupe-by :id [{:id 1 :v :a} {:id 1 :v :b} {:id 2 :v :c} {:id 1 :v :d}])
+      ;=> ({:id 1 :v :a} {:id 2 :v :c} {:id 1 :v :d})"
+   [f coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (dedupe-step f nil false (seq coll)))
++
++(defn- avg-step [n buf sum s]
++  (lazy-seq
++    (when (seq s)
++      (let [x (first s)
++            buf' (conj buf x)
++            sum' (+ sum x)
++            [buf'' sum''] (if (> (count buf') n)
++                            [(subvec buf' 1) (- sum' (buf' 0))]
++                            [buf' sum'])]
++        (if (= n (count buf''))
++          (cons (/ sum'' n) (avg-step n buf'' sum'' (rest s)))
++          (avg-step n buf'' sum'' (rest s)))))))
+ 
+ (defn moving-average
+   "Returns a lazy sequence of the averages of every window of `n` consecutive numbers
+@@ -28,7 +57,29 @@
+ 
+      (moving-average 3 [1 2 3 4 5]) ;=> (2 3 4)"
+   [n coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (avg-step n [] 0 (seq coll)))
++
++(defn- batch-step [max-weight weight-fn batch batch-w s]
++  (lazy-seq
++    (if (seq s)
++      (let [item (first s)
++            w (weight-fn item)]
++        (cond
++          (> w max-weight)
++          (if (seq batch)
++            (cons batch (batch-step max-weight weight-fn [item] w (rest s)))
++            (cons [item] (batch-step max-weight weight-fn [] 0 (rest s))))
++
++          (and (seq batch) (> (+ batch-w w) max-weight))
++          (cons batch (batch-step max-weight weight-fn [item] w (rest s)))
++
++          :else
++          (batch-step max-weight weight-fn
++                      (if (seq batch) (conj batch item) [item])
++                      (+ batch-w w)
++                      (rest s))))
++      (when (seq batch)
++        (list batch)))))
+ 
+ (defn batch-by-weight
+   "Greedily groups consecutive items of `coll` into vectors whose total weight, the sum
+@@ -37,4 +88,4 @@
+ 
+      (batch-by-weight 10 identity [4 4 4 11 1 2]) ;=> ([4 4] [4] [11] [1 2])"
+   [max-weight weight-fn coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (batch-step max-weight weight-fn [] 0 (seq coll)))

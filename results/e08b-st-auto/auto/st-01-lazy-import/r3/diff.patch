@@ -1,0 +1,99 @@
+diff --git a/src/importer/core.clj b/src/importer/core.clj
+index 9b88370..a89f998 100644
+--- a/src/importer/core.clj
++++ b/src/importer/core.clj
+@@ -9,9 +9,10 @@
+   [line]
+   (let [[id name email] (map str/trim (str/split line #","))]
+     (when (and (seq id) (seq name) (seq email) (str/includes? email "@"))
+-      {:id (parse-long id)
+-       :name name
+-       :email (str/lower-case email)})))
++      (when-let [n (try (parse-long id) (catch Exception _ nil))]
++        {:id n
++         :name name
++         :email (str/lower-case email)}))))
+ 
+ (defn read-records
+   "Reads the user records from the file at `path`, skipping blank and malformed lines."
+@@ -19,12 +20,15 @@
+   (with-open [rdr (io/reader path)]
+     (->> (line-seq rdr)
+          (remove str/blank?)
+-         (keep parse-line))))
++         (keep parse-line)
++         doall)))
+ 
+ (defn import-users!
+   "Imports the users found in the file at `path` into `store`.
++   Users whose id already exists in `store` are left untouched.
+    Returns the number of imported users."
+   [store path]
+-  (let [users (read-records path)]
+-    (map #(store/save-user! store %) users)
+-    (count users)))
++  (let [new-users (remove #(store/find-user store (:id %)) (read-records path))]
++    (doseq [user new-users]
++      (store/save-user! store user))
++    (count new-users)))
+diff --git a/test/importer/core_test.clj b/test/importer/core_test.clj
+index 8f9447f..09c1da3 100644
+--- a/test/importer/core_test.clj
++++ b/test/importer/core_test.clj
+@@ -1,6 +1,8 @@
+ (ns importer.core-test
+   (:require [clojure.test :refer [deftest is testing]]
+-            [importer.core :as core]))
++            [clojure.java.io :as io]
++            [importer.core :as core]
++            [importer.store :as store]))
+ 
+ (deftest parse-line-test
+   (testing "well-formed lines"
+@@ -8,4 +10,45 @@
+            (core/parse-line "7, Ada, Ada@Example.com"))))
+   (testing "malformed lines"
+     (is (nil? (core/parse-line "7,Ada")))
+-    (is (nil? (core/parse-line "7,Ada,not-an-email")))))
++    (is (nil? (core/parse-line "7,Ada,not-an-email")))
++    (is (nil? (core/parse-line "seven,Ada,ada@example.com")))))
++
++(deftest read-records-test
++  (testing "returns a fully realized, reusable sequence"
++    (io/delete-file "test-resources/imported-users.csv" true)
++    (spit "test-resources/imported-users.csv"
++          "7,Ada,ada@example.com\n\nnot-a-number,Bo,bo@example.com\n8,Bo,bo@example.com\n")
++    (let [users (core/read-records "test-resources/imported-users.csv")]
++      ;; Realizing it a second time must not blow up (stream closed).
++      (is (= [{:id 7 :name "Ada" :email "ada@example.com"}
++              {:id 8 :name "Bo" :email "bo@example.com"}]
++             users))
++      (is (= 2 (count users))))))
++
++(deftest import-users-test
++  (testing "imports users into the store and returns the count"
++    (io/delete-file "test-resources/imported-users2.csv" true)
++    (spit "test-resources/imported-users2.csv"
++          "1,Ada,ada@example.com\n2,Bo,bo@example.com\n")
++    (let [store (store/new-store)]
++      (is (= 2 (core/import-users! store "test-resources/imported-users2.csv")))
++      (is (= [{:id 1 :name "Ada" :email "ada@example.com"}
++              {:id 2 :name "Bo" :email "bo@example.com"}]
++             (store/all-users store)))))
++  (testing "does not overwrite existing users"
++    (io/delete-file "test-resources/imported-users3.csv" true)
++    (spit "test-resources/imported-users3.csv"
++          "1,Ada,ada@example.com\n2,Impostor,impostor@example.com\n")
++    (let [store (store/new-store)]
++      (store/save-user! store {:id 1 :name "Original Ada" :email "ada@example.com"})
++      (is (= 1 (core/import-users! store "test-resources/imported-users3.csv")))
++      (is (= {:id 1 :name "Original Ada" :email "ada@example.com"}
++             (store/find-user store 1)))))
++  (testing "skips lines with non-integer ids"
++    (io/delete-file "test-resources/imported-users4.csv" true)
++    (spit "test-resources/imported-users4.csv"
++          "one,Ada,ada@example.com\n2,Bo,bo@example.com\n")
++    (let [store (store/new-store)]
++      (is (= 1 (core/import-users! store "test-resources/imported-users4.csv")))
++      (is (= [{:id 2 :name "Bo" :email "bo@example.com"}]
++             (store/all-users store))))))

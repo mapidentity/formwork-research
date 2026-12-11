@@ -1,0 +1,97 @@
+diff --git a/src/shop/money.clj b/src/shop/money.clj
+index da95182..3c43dcd 100644
+--- a/src/shop/money.clj
++++ b/src/shop/money.clj
+@@ -47,13 +47,15 @@
+   "Rounds a rational number to the nearest long, ties away from zero."
+   [x]
+   (if (ratio? x)
+-    (let [n (numerator x)
++    (let [sign (if (neg? x) -1 1)
++          x (if (neg? x) (- x) x)
++          n (numerator x)
+           d (denominator x)
+-          fraction (mod n d)
+-          floor (quot (- n fraction) d)]
+-      (long (if (< (* 2 fraction) d)
+-              floor
+-              (inc floor))))
++          q (quot n d)
++          r (- n (* d q))]
++      (* sign (long (if (>= (* 2 r) d)
++                      (inc q)
++                      q))))
+     (long x)))
+ 
+ (defn multiply
+@@ -82,10 +84,12 @@
+           shares (mapv #(* (abs amount) %) ratios)
+           bases (mapv #(quot % total) shares)
+           leftover (- (abs amount) (reduce + bases))
+-          largest-first (fn [[_ a] [_ b]] (compare b a))
++          ; largest remainder first, earlier parts first when remainders tie
+           lucky (->> shares
+                      (map-indexed (fn [i share] [i (rem share total)]))
+-                     (into (sorted-set-by largest-first))
++                     (sort (fn [[i ra] [j rb]]
++                             (let [c (compare rb ra)]
++                               (if (zero? c) (compare i j) c))))
+                      (take leftover)
+                      (into #{} (map first)))]
+       (vec (map-indexed (fn [i base]
+diff --git a/test/shop/money_test.clj b/test/shop/money_test.clj
+index 7130b69..8a45af1 100644
+--- a/test/shop/money_test.clj
++++ b/test/shop/money_test.clj
+@@ -21,8 +21,10 @@
+     (is (= (eur 420) (money/multiply (eur 1999) 0.21)))
+     (is (= (eur 333) (money/multiply (eur 1000) 1/3)))
+     (is (= (eur 667) (money/multiply (eur 1000) 2/3))))
+-  (testing "half a cent is rounded up"
+-    (is (= (eur 3) (money/multiply (eur 5) 1/2)))))
++  (testing "half a cent is rounded away from zero, also for negatives"
++    (is (= (eur 3) (money/multiply (eur 5) 1/2)))
++    (is (= (eur -3) (money/multiply (eur -5) 1/2)))
++    (is (= (eur -167) (money/multiply (eur -1850) 9/100)))))
+ 
+ (deftest percentage-test
+   (is (= (eur 2100) (money/percentage (eur 10000) 21)))
+@@ -35,6 +37,14 @@
+     (is (= [(eur 667) (eur 333)] (money/allocate (eur 1000) [2 1]))))
+   (testing "a zero ratio gets nothing"
+     (is (= [(eur 100) (eur 0)] (money/allocate (eur 100) [1 0]))))
++  (testing "equal remainders go to the earlier parts first"
++    ;; two identical lines with equal remainders: the hoodie's larger remainder
++    ;; must not outrank them
++    (is (= [(eur 495) (eur 200) (eur 200)] (money/allocate (eur 895) [4950 1999 1999])))
++    ;; three equal remainders: no cent may disappear
++    (is (= [(eur 327) (eur 247) (eur 426)] (money/allocate (eur 1000) [4900 3700 6400]))))
++  (testing "allocating a negative amount mirrors the positive one"
++    (is (= [(eur -327) (eur -247) (eur -426)] (money/allocate (eur -1000) [4900 3700 6400]))))
+   (testing "ratios must add up to something"
+     (is (= :money/invalid-ratios (thrown-type (money/allocate (eur 100) [0 0]))))))
+ 
+diff --git a/test/shop/pricing_test.clj b/test/shop/pricing_test.clj
+index 198f68f..3422f4e 100644
+--- a/test/shop/pricing_test.clj
++++ b/test/shop/pricing_test.clj
+@@ -84,6 +84,19 @@
+       (is (= (eur 1040) (:tax quoted)))
+       (is (= (eur 895) (:shipping quoted)))
+       (is (= (eur 9932) (:total quoted)))))
++  (testing "equal lines are treated equally and the spread adds up to the discount"
++    (let [quoted (pricing/quote-cart shop-config shop-catalog
++                                     {:items {"HOODIE-M" 1 "TSHIRT-L" 1 "TSHIRT-M" 1}}
++                                     {:discounts [{:discount/type :discount/percentage :percent 10}]})]
++      (is (= [(eur 4455) (eur 1799) (eur 1799)] (mapv :net-total (:lines quoted))))
++      (is (= (eur 10240) (:total quoted))))
++    (let [quoted (pricing/quote-cart shop-config shop-catalog
++                                     {:items {"BOOK-GEB" 2 "COFFEE-1KG" 2 "KETTLE" 1}}
++                                     {:discounts [{:discount/type :discount/fixed :amount 1000}]})]
++      ;; shares 327/247/426 add up to exactly 10.00
++      (is (= [(eur 4573) (eur 3453) (eur 5974)] (mapv :net-total (:lines quoted))))
++      (is (= 1000 (reduce + (map #(- (:amount (:line-total %)) (:amount (:net-total %)))
++                                 (:lines quoted)))))))
+   (testing "large orders ship for free"
+     (is (= (eur 0) (:shipping (pricing/quote-cart shop-config shop-catalog {:items {"KEYBOARD" 2}})))))
+   (testing "an empty cart costs nothing"

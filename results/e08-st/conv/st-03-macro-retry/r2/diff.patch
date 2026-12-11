@@ -1,0 +1,125 @@
+diff --git a/src/retry/core.clj b/src/retry/core.clj
+index 3a1f117..1d2bc06 100644
+--- a/src/retry/core.clj
++++ b/src/retry/core.clj
+@@ -1,6 +1,11 @@
+ (ns retry.core
+   "Retrying flaky operations.")
+ 
++(defn sleep
++  "Waits for `ms` milliseconds. Public so tests can redefine it."
++  [ms]
++  (Thread/sleep ms))
++
+ (defmacro with-retry
+   "Evaluates `body` and returns its value, evaluating it again when it throws.
+ 
+@@ -8,17 +13,26 @@
+      :max-attempts  total number of attempts, default 3
+      :retry-on      exception class to retry on, default Exception;
+                     other exceptions are rethrown immediately
++     :on-retry      function of two args (attempt exception), called before
++                    each retry with the number of the attempt that just failed;
++                    not called when giving up
++     :delay-ms      milliseconds to wait before each retry, default 0
+ 
+    When the last attempt fails its exception is rethrown."
+   [opts & body]
+-  `(loop [~'attempt 1]
+-     (let [~'result (try
+-                      {:value (do ~@body)}
+-                      (catch Exception ~'e
+-                        (if (and (< ~'attempt (:max-attempts ~opts 3))
+-                                 (instance? (:retry-on ~opts Exception) ~'e))
+-                          ::retry
+-                          (throw ~'e))))]
+-       (if (= ::retry ~'result)
+-         (recur (inc ~'attempt))
+-         (:value ~'result)))))
++  `(let [opts# ~opts]
++     (loop [attempt# 1]
++       (let [outcome# (try
++                       {:value (do ~@body)}
++                       (catch Exception e#
++                         (if (and (< attempt# (:max-attempts opts# 3))
++                                  (instance? (:retry-on opts# Exception) e#))
++                           {:retry e#}
++                           (throw e#))))]
++         (if-let [e# (:retry outcome#)]
++           (do
++             (when-let [on-retry# (:on-retry opts#)]
++               (on-retry# attempt# e#))
++             (retry.core/sleep (:delay-ms opts# 0))
++             (recur (inc attempt#)))
++           (:value outcome#))))))
+\ No newline at end of file
+diff --git a/test/retry/core_test.clj b/test/retry/core_test.clj
+index 9db5904..b39ea99 100644
+--- a/test/retry/core_test.clj
++++ b/test/retry/core_test.clj
+@@ -1,6 +1,7 @@
+ (ns retry.core-test
+-  (:require [clojure.test :refer [deftest is]]
+-            [retry.core :refer [with-retry]]))
++  (:require [clojure.test :refer [deftest is testing]]
++            [retry.core :refer [with-retry]]
++            [retry.core]))
+ 
+ (deftest returns-the-value-of-the-body
+   (is (= 42 (with-retry {} 42)))
+@@ -21,3 +22,55 @@
+                             (swap! calls inc)
+                             (throw (ex-info "always" {})))))
+     (is (= 4 @calls))))
++
++(deftest evaluates-the-options-expression-only-once
++  (let [hits (atom 0)]
++    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"always"
++          (with-retry (do (swap! hits inc) {:max-attempts 2})
++            (throw (ex-info "always" {})))))
++    (is (= 1 @hits))))
++
++(deftest does-not-leak-its-locals
++  (testing "attempt, result, e and opts do not shadow caller bindings"
++    (let [attempt 5
++          result  :my-result
++          e       42
++          opts    :my-opts]
++      (is (= 42 (with-retry opts attempt result e)))
++      (let [calls (atom 0)]
++        (is (= :ok (with-retry {:max-attempts 5}
++                       (when (< (swap! calls inc) 3)
++                         (throw (ex-info "flaky" {})))
++                       :ok)))
++        (is (= 3 @calls)))
++      (is (= [attempt result e opts] [5 :my-result 42 :my-opts])))))
++
++(deftest on-retry-is-called-before-each-retry
++  (let [seen (atom [])
++        calls (atom 0)]
++    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"always"
++          (with-retry {:max-attempts 3
++                       :on-retry (fn [attempt ex]
++                                   (swap! seen conj [attempt (instance? Exception ex)]))}
++            (swap! calls inc)
++            (throw (ex-info "always" {})))))
++    (is (= 3 @calls))
++    ;; called for attempts 1 and 2, but not when giving up
++    (is (= [[1 true] [2 true]] @seen))))
++
++(deftest delay-ms-waits-before-each-retry
++  (let [slept (atom [])
++        calls (atom 0)]
++    (testing "defaults to no waiting"
++      (with-retry {:max-attempts 2}
++        (when (< (swap! calls inc) 2) (throw (ex-info "flaky" {})))
++        :ok)
++      (is (empty? @slept)))
++    (testing "calls retry.core/sleep with :delay-ms before each retry"
++      (with-redefs [retry.core/sleep (fn [ms] (swap! slept conj ms))]
++        (reset! calls 0)
++        (is (= :ok (with-retry {:max-attempts 3 :delay-ms 17}
++                      (when (< (swap! calls inc) 3)
++                        (throw (ex-info "flaky" {})))
++                      :ok)))
++        (is (= [17 17] @slept))))))

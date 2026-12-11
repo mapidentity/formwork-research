@@ -1,0 +1,28 @@
+diff --git a/src/shop/inventory.clj b/src/shop/inventory.clj
+index 8b7c2c0..c48cadb 100644
+--- a/src/shop/inventory.clj
++++ b/src/shop/inventory.clj
+@@ -23,11 +23,18 @@
+   StockStore
+   (available [_ sku]
+     (get @state sku 0))
+-  (reserve! [_ sku qty]
+-    (if (sufficient? @state sku qty)
+-      (do (swap! state update sku (fnil - 0) qty)
+-          true)
+-      false))
++  (reserve! [this sku qty]
++    ;; Compare-and-set loop so that the availability check and the
++    ;; decrement happen atomically with regard to each other. A plain
++    ;; deref followed by a swap! would let concurrent reservers both
++    ;; pass the check against the same state and take the units twice.
++    (loop []
++      (let [current @state]
++        (if-not (sufficient? current sku qty)
++          false
++          (if (compare-and-set! state current (update current sku (fnil - 0) qty))
++            true
++            (recur))))))
+   (release! [_ sku qty]
+     (get (swap! state update sku (fnil + 0) qty) sku))
+   (snapshot [_]

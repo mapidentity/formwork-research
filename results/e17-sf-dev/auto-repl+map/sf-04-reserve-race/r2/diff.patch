@@ -1,0 +1,151 @@
+diff --git a/src/shop/inventory.clj b/src/shop/inventory.clj
+index 8b7c2c0..427cee1 100644
+--- a/src/shop/inventory.clj
++++ b/src/shop/inventory.clj
+@@ -15,19 +15,24 @@
+   (snapshot [store]
+     "The current stock levels as a map of sku -> quantity."))
+ 
+-(defn- sufficient?
+-  [stock sku qty]
+-  (>= (get stock sku 0) qty))
+-
+ (defrecord MemoryStore [state]
+   StockStore
+   (available [_ sku]
+     (get @state sku 0))
+   (reserve! [_ sku qty]
+-    (if (sufficient? @state sku qty)
+-      (do (swap! state update sku (fnil - 0) qty)
+-          true)
+-      false))
++    ;; The check and the decrement must happen in one atomic step, otherwise
++    ;; concurrent reservations can both see the same stock level and oversell.
++    ;; `swap!` retries the function when the atom changed meanwhile, and the
++    ;; last invocation is the one that determines the committed value.
++    (let [ok (volatile! false)]
++      (swap! state
++             (fn [stock]
++               (if (>= (get stock sku 0) qty)
++                 (do (vreset! ok true)
++                     (update stock sku (fnil - 0) qty))
++                 (do (vreset! ok false)
++                     stock))))
++      @ok))
+   (release! [_ sku qty]
+     (get (swap! state update sku (fnil + 0) qty) sku))
+   (snapshot [_]
+@@ -52,11 +57,22 @@
+ 
+ (defn reserve-all!
+   "Reserves every entry of `items` (a map of sku -> quantity), or nothing at
+-  all. Returns true on success. When a SKU is short, nothing is reserved and
+-  the result is false."
++  all. Returns true on success only when every unit of every SKU was really
++  taken out of stock; otherwise everything that was reserved during this call
++  is released again and the result is false, as if the call had never
++  happened. Works with any StockStore: reservations are per SKU and each one
++  is atomic on its own, and a failure is undone by compensating releases."
+   [store items]
+-  (if (empty? (shortages store items))
+-    (do (doseq [[sku qty] items]
+-          (reserve! store sku qty))
+-        true)
+-    false))
++  (let [entries (vec items)]
++    (loop [[entry & more] entries taken []]
++      (cond
++        (nil? entry)
++        true
++
++        (reserve! store (key entry) (val entry))
++        (recur more (conj taken entry))
++
++        :else
++        (do (doseq [[sku qty] taken]
++              (release! store sku qty))
++            false)))))
+diff --git a/test/shop/inventory_test.clj b/test/shop/inventory_test.clj
+index ab09b73..5e79cde 100644
+--- a/test/shop/inventory_test.clj
++++ b/test/shop/inventory_test.clj
+@@ -41,3 +41,36 @@
+       (is (= {"A" 5 "B" 1 "C" 5} (inventory/snapshot store)))))
+   (testing "nothing to reserve"
+     (is (true? (inventory/reserve-all! (inventory/memory-store) {})))))
++
++(defn- run-concurrently [fns]
++  (let [threads (mapv (fn [f] (Thread. f)) fns)]
++    (run! #(.start ^Thread %) threads)
++    (run! #(.join ^Thread %) threads)))
++
++(deftest concurrent-reserve-test
++  ;; Regression: reserve! used to check and decrement in two steps, so
++  ;; concurrent reservations could all see the same stock level and oversell.
++  (dotimes [_ 50]
++    (let [store (inventory/memory-store {"A" 5})
++          success (atom 0)
++          attempts (fn []
++                     (when (inventory/reserve! store "A" 1)
++                       (swap! success inc)))]
++      (run-concurrently (repeat 16 attempts))
++      (is (= 5 @success) "exactly the units in stock are handed out")
++      (is (= 0 (inventory/available store "A"))))))
++
++(deftest concurrent-reserve-all-test
++  (testing "multi-SKU reservations are all or nothing under contention"
++    (dotimes [_ 20]
++      (let [store (inventory/memory-store {"A" 10 "B" 5})
++            success (atom 0)
++            attempt (fn []
++                      (when (inventory/reserve-all! store {"A" 1 "B" 1})
++                        (swap! success inc)))]
++        (run-concurrently (repeat 20 attempt))
++        (is (= 5 @success) "exactly the smallest stock is consumed in full")
++        (let [snap (inventory/snapshot store)]
++          (is (= 5 (get snap "A")))
++          (is (= 0 (get snap "B")))
++          (is (every? #(>= % 0) (vals snap))))))))
+diff --git a/test/shop/orders_test.clj b/test/shop/orders_test.clj
+index 3372540..924c6ff 100644
+--- a/test/shop/orders_test.clj
++++ b/test/shop/orders_test.clj
+@@ -80,6 +80,38 @@
+       (is (= [] (orders/all-orders system)))
+       (is (= [] (events/events (:log system)))))))
+ 
++(deftest concurrent-place-order-test
++  ;; Regression: the flash-sale oversell. 24 orders compete for the last 3
++  ;; keyboards at the same moment; exactly 3 must be accepted, the rest must
++  ;; fail with the insufficient-stock error and the stock must not go negative.
++  (let [system (support/test-system {:config {:inventory {"KEYBOARD" 3}}})
++        flash-order {:cart {:items {"KEYBOARD" 1}}
++                     :customer {:name "Ada Lovelace" :email "ada@example.com"}}
++        outcomes
++        (let [futures
++              (mapv (fn [_]
++                      (future
++                        (try [:ok (:order/id (orders/place-order system flash-order))]
++                             (catch clojure.lang.ExceptionInfo e
++                               [:refused (get-in (ex-data e) [:type])]))))
++                    (range 24))]
++          (run! deref futures)
++          (mapv deref futures))]
++    (is (= 3 (count (filter #{:ok} (map first outcomes))))
++        "exactly the 3 keyboards in stock are sold")
++    (is (= 21 (count (filter #{[:refused :inventory/insufficient-stock]} outcomes))))
++    (is (= 0 (inventory/available (:store system) "KEYBOARD")))
++    (is (= 3 (count (orders/all-orders system)))))
++  ;; and once a cancelled order has released its unit, the next buyer gets it
++  (let [system (support/test-system {:config {:inventory {"KEYBOARD" 1}}})
++        flash-order {:cart {:items {"KEYBOARD" 1}}
++                     :customer {:name "Ada Lovelace" :email "ada@example.com"}}
++        order (orders/place-order system flash-order)]
++    (is (thrown? clojure.lang.ExceptionInfo
++                 (orders/place-order system flash-order)))
++    (orders/cancel! system (:order/id order))
++    (is (some? (:order/id (orders/place-order system flash-order))))))
++
+ (def pending-order
+   {:order/id "ORD-1"
+    :order/status :pending

@@ -1,0 +1,131 @@
+diff --git a/src/shop/catalog.clj b/src/shop/catalog.clj
+index 1022169..a6aef81 100644
+--- a/src/shop/catalog.clj
++++ b/src/shop/catalog.clj
+@@ -56,7 +56,8 @@
+ 
+   Criteria that are absent (or nil) do not restrict the result."
+   [catalog {:keys [text category tags max-price]}]
+-  (let [xform (cond-> (map identity)
++  (let [tag-set (set tags)
++        xform (cond-> (map identity)
+                 (not (str/blank? text))
+                 (comp (filter #(matches-text? text %)))
+ 
+@@ -64,7 +65,7 @@
+                 (comp (filter #(= category (:category %))))
+ 
+                 (seq tags)
+-                (comp (filter #(some tags (:tags %))))
++                (comp (filter #(some tag-set (:tags %))))
+ 
+                 max-price
+                 (comp (filter #(<= (get-in % [:price :amount]) max-price))))]
+diff --git a/src/shop/http.clj b/src/shop/http.clj
+index 424cb13..65ac78e 100644
+--- a/src/shop/http.clj
++++ b/src/shop/http.clj
+@@ -98,14 +98,25 @@
+         (throw (ex-info (str param " must be a whole number")
+                         {:type :http/bad-request :param param :value value})))))
+ 
++(defn- tag-set
++  "The comma-separated query parameter `tags` as a set of keywords, or nil when
++  the request does not have it."
++  [tags]
++  (when tags
++    (not-empty (set (->> (str/split tags #",")
++                         (map str/trim)
++                         (remove str/blank?)
++                         (map keyword))))))
++
+ (defn- search-criteria
+   "Translates the query parameters of GET /products into search criteria."
+   [{:strs [q category tags] :as query-params}]
+-  (let [max-price (long-param query-params "max-price")]
++  (let [max-price (long-param query-params "max-price")
++        tags (tag-set tags)]
+     (cond-> {}
+       q (assoc :text q)
+       category (assoc :category (keyword category))
+-      tags (assoc :tags (str/split tags #","))
++      tags (assoc :tags tags)
+       max-price (assoc :max-price max-price))))
+ 
+ (defn- items->cart
+@@ -147,10 +158,12 @@
+ 
+ (defmethod handle :orders/place
+   [system {:keys [body]}]
+-  (let [{:keys [items]} (schema/coerce schema/OrderBody body)
+-        order (orders/place-order system (-> body
+-                                             (dissoc :items)
+-                                             (assoc :cart (items->cart items))))]
++  (let [{:keys [items customer region discounts]} (schema/coerce schema/OrderBody body)
++        order (orders/place-order system
++                                  (cond-> {:cart (items->cart items)
++                                           :customer customer}
++                                    region (assoc :region region)
++                                    discounts (assoc :discounts discounts)))]
+     {:status 201
+      :headers {"location" (path-for :orders/get {:id (:order/id order)})}
+      :body (present-order system order)}))
+diff --git a/test/shop/catalog_test.clj b/test/shop/catalog_test.clj
+index bf61bcf..6939026 100644
+--- a/test/shop/catalog_test.clj
++++ b/test/shop/catalog_test.clj
+@@ -41,7 +41,10 @@
+     (is (= ["CHOC-BAR" "COFFEE-1KG" "TEA-100"] (skus (catalog/search shop-catalog {:category :food})))))
+   (testing "tags: any of the given tags is enough"
+     (is (= ["HOODIE-M" "MUG-STONE" "SOCKS-3PK"]
+-           (skus (catalog/search shop-catalog {:tags #{:winter :ceramic}})))))
++           (skus (catalog/search shop-catalog {:tags #{:winter :ceramic}}))))
++    (testing "the tags may come in any collection"
++      (is (= ["HOODIE-M" "MUG-STONE" "SOCKS-3PK"]
++             (skus (catalog/search shop-catalog {:tags [:winter :ceramic]}))))))
+   (testing "max-price is inclusive"
+     (is (= ["CHOC-BAR" "TEA-100"] (skus (catalog/search shop-catalog {:max-price 895})))))
+   (testing "criteria are combined"
+diff --git a/test/shop/http_test.clj b/test/shop/http_test.clj
+index 9ff725e..1b57007 100644
+--- a/test/shop/http_test.clj
++++ b/test/shop/http_test.clj
+@@ -65,6 +65,17 @@
+              (mapv :sku (get-in (GET app "/products" {"q" "mug"}) [:body :products])))))
+     (testing "a max-price that is not a number"
+       (is (= [400 "http/bad-request"] (status-and-type (GET app "/products" {"max-price" "cheap"})))))
++    (testing "filtering by tags: at least one of them is enough"
++      (is (= ["HOODIE-M" "MUG-STONE" "SOCKS-3PK"]
++             (mapv :sku (get-in (GET app "/products" {"tags" "winter,ceramic"})
++                                [:body :products]))))
++      (is (= ["COFFEE-1KG" "TSHIRT-L" "TSHIRT-M" "TEA-100"]
++             (mapv :sku (get-in (GET app "/products" {"tags" "organic"}) [:body :products]))))
++      (testing "tags combine with the other criteria"
++        (is (= ["HOODIE-M" "SOCKS-3PK"]
++               (mapv :sku (get-in (GET app "/products" {"tags" "winter" "max-price" "5000"})
++                                  [:body :products])))))
++      (is (= [] (mapv :sku (get-in (GET app "/products" {"tags" "no-such-tag"}) [:body :products])))))
+     (testing "a single product"
+       (is (= {:sku "TEA-100"
+               :name "Sencha green tea 100 g"
+@@ -118,6 +129,20 @@
+       (is (= {:amount 9692 :currency "EUR"} (get-in placed [:body :order/totals :total])))
+       (is (= "2026-03-02T10:15:30Z" (get-in placed [:body :order/created-at])))
+       (is (= 38 (inventory/available (:store system) "TSHIRT-M"))))
++    (testing "placing an order for another region, with a discount"
++      (let [body (-> order-body
++                     (assoc :region "de")
++                     (assoc :discounts [{:discount/type "discount/percentage" :percent 10}]))
++            placed (POST app "/orders" body)
++            quote (POST app "/cart/quote" body)
++            parts [:subtotal :discount :tax :shipping :total]]
++        (is (= 201 (:status placed)))
++        (is (= "de" (get-in placed [:body :order/region])))
++        (is (= {:amount 800 :currency "EUR"} (get-in placed [:body :order/totals :discount])))
++        (testing "the order carries exactly the totals the quote shows"
++          (is (= (select-keys (get-in quote [:body]) parts)
++                 (select-keys (get-in placed [:body :order/totals]) parts)))
++          (is (= {:amount 9028 :currency "EUR"} (get-in placed [:body :order/totals :total]))))))
+     (testing "fetching it"
+       (is (= (:body placed) (:body (GET app "/orders/ORD-000001"))))
+       (is (= [404 "order/not-found"] (status-and-type (GET app "/orders/ORD-999999")))))

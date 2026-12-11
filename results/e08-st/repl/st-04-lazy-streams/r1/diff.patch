@@ -1,0 +1,96 @@
+diff --git a/src/streams/core.clj b/src/streams/core.clj
+index d3b1692..7640971 100644
+--- a/src/streams/core.clj
++++ b/src/streams/core.clj
+@@ -3,7 +3,8 @@
+ 
+    Every function here returns a lazy sequence, works on infinite input, and does not
+    realize more of its input than the consumer asks for (at most one element of
+-   look-ahead is acceptable).")
++   look-ahead is acceptable)."
++  {:clj-kondo/config '{:linters {:unused-binding {:level :off}}}})
+ 
+ (defn take-until
+   "Returns a lazy sequence of the items of `coll` up to and including the first item
+@@ -11,7 +12,12 @@
+ 
+      (take-until neg? [3 1 -2 5]) ;=> (3 1 -2)"
+   [pred coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++    (when-let [s (seq coll)]
++      (let [x (first s)]
++        (if (pred x)
++          [x]
++          (cons x (take-until pred (rest s))))))))
+ 
+ (defn dedupe-by
+   "Returns a lazy sequence of the items of `coll` without consecutive duplicates.
+@@ -20,7 +26,27 @@
+      (dedupe-by :id [{:id 1 :v :a} {:id 1 :v :b} {:id 2 :v :c} {:id 1 :v :d}])
+      ;=> ({:id 1 :v :a} {:id 2 :v :c} {:id 1 :v :d})"
+   [f coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  (lazy-seq
++    (when-let [s (seq coll)]
++      (let [x (first s)
++            k (f x)]
++        (cons x (dedupe-by f (drop-while #(= k (f %)) (rest s))))))))
++
++(defn- averages
++  "Helper for `moving-average`: `window` holds up to `n` items already seen (oldest
++   first); `coll` is the not-yet-consumed remainder. Emits one average whenever the
++   window is full, consuming exactly one new item per step."
++  [n window coll]
++  (lazy-seq
++    (when-let [s (seq coll)]
++      (let [x (first s)
++            window (if (< (count window) n)
++                     (conj (vec window) x)
++                     (conj (vec (subvec window 1)) x))]
++        (if (= (count window) n)
++          (cons (/ (reduce + 0 window) n)
++                (averages n window (rest s)))
++          (averages n window (rest s)))))))
+ 
+ (defn moving-average
+   "Returns a lazy sequence of the averages of every window of `n` consecutive numbers
+@@ -28,7 +54,27 @@
+ 
+      (moving-average 3 [1 2 3 4 5]) ;=> (2 3 4)"
+   [n coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  {:pre [(pos? n)]}
++  (averages n [] (seq coll)))
++
++(defn- fill-batches
++  "Helper for `batch-by-weight`: greedily accumulates items from `rem` into the current
++   `batch` (total weight `total`) until the next item would overflow. An item heavier
++   than `max-weight` when the batch is empty forms a batch of one."
++  [max-weight weight-fn rem batch total]
++  (if-let [item (first rem)]
++    (let [w (weight-fn item)]
++      (if (empty? batch)
++        (if (> w max-weight)
++          (cons [item] (lazy-seq (fill-batches max-weight weight-fn (next rem) [] 0)))
++          (recur max-weight weight-fn (next rem) [item] w))
++        (let [new-total (+ total w)]
++          (if (> new-total max-weight)
++            (cons batch (lazy-seq (fill-batches max-weight weight-fn (next rem) [item] w)))
++            (recur max-weight weight-fn (next rem) (conj batch item) new-total)))))
++    ;; input exhausted: flush the trailing batch, if any
++    (when (seq batch)
++      (list batch))))
+ 
+ (defn batch-by-weight
+   "Greedily groups consecutive items of `coll` into vectors whose total weight, the sum
+@@ -37,4 +83,7 @@
+ 
+      (batch-by-weight 10 identity [4 4 4 11 1 2]) ;=> ([4 4] [4] [11] [1 2])"
+   [max-weight weight-fn coll]
+-  (throw (UnsupportedOperationException. "not implemented yet")))
++  {:pre [(pos? max-weight)]}
++  (lazy-seq
++    (when-let [s (seq coll)]
++      (fill-batches max-weight weight-fn s [] 0))))
+\ No newline at end of file

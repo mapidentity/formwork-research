@@ -1,0 +1,100 @@
+diff --git a/src/importer/core.clj b/src/importer/core.clj
+index 9b88370..8ad76d6 100644
+--- a/src/importer/core.clj
++++ b/src/importer/core.clj
+@@ -8,7 +8,9 @@
+   "Parses \"id,name,email\" into a user map, or returns nil when the line is malformed."
+   [line]
+   (let [[id name email] (map str/trim (str/split line #","))]
+-    (when (and (seq id) (seq name) (seq email) (str/includes? email "@"))
++    (when (and (seq id) (seq name) (seq email)
++               (str/includes? email "@")
++               (re-matches #"-?\d+" id))
+       {:id (parse-long id)
+        :name name
+        :email (str/lower-case email)})))
+@@ -17,14 +19,19 @@
+   "Reads the user records from the file at `path`, skipping blank and malformed lines."
+   [path]
+   (with-open [rdr (io/reader path)]
+-    (->> (line-seq rdr)
+-         (remove str/blank?)
+-         (keep parse-line))))
++    (doall
++     (->> (line-seq rdr)
++          (remove str/blank?)
++          (keep parse-line)))))
+ 
+ (defn import-users!
+   "Imports the users found in the file at `path` into `store`.
+    Returns the number of imported users."
+   [store path]
+   (let [users (read-records path)]
+-    (map #(store/save-user! store %) users)
+-    (count users)))
++    (count
++     (doall
++      (keep (fn [user]
++              (when-not (store/find-user store (:id user))
++                (store/save-user! store user)))
++            users)))))
+diff --git a/test/importer/core_test.clj b/test/importer/core_test.clj
+index 8f9447f..9ccfcfe 100644
+--- a/test/importer/core_test.clj
++++ b/test/importer/core_test.clj
+@@ -1,6 +1,8 @@
+ (ns importer.core-test
+-  (:require [clojure.test :refer [deftest is testing]]
+-            [importer.core :as core]))
++  (:require [clojure.java.io :as io]
++            [clojure.test :refer [deftest is testing]]
++            [importer.core :as core]
++            [importer.store :as store]))
+ 
+ (deftest parse-line-test
+   (testing "well-formed lines"
+@@ -8,4 +10,43 @@
+            (core/parse-line "7, Ada, Ada@Example.com"))))
+   (testing "malformed lines"
+     (is (nil? (core/parse-line "7,Ada")))
+-    (is (nil? (core/parse-line "7,Ada,not-an-email")))))
++    (is (nil? (core/parse-line "7,Ada,not-an-email")))
++    (is (nil? (core/parse-line "seven,Ada,ada@example.com")))
++    (is (nil? (core/parse-line "7.5,Ada,ada@example.com")))))
++
++(defn- with-temp-csv [f]
++  (let [file (java.io.File/createTempFile "users" ".csv")]
++    (.deleteOnExit file)
++    (spit file f)
++    file))
++
++(deftest read-records-test
++  (testing "returns a fully realized sequence usable after the file is closed"
++    (let [file (with-temp-csv "7,Ada,ada@example.com\n\nbad,line\n9,Grace,grace@example.com")]
++      (is (= [{:id 7 :name "Ada" :email "ada@example.com"}
++              {:id 9 :name "Grace" :email "grace@example.com"}]
++             (vec (core/read-records file)))))))
++
++(deftest import-users!-test
++  (testing "imports users into the store and returns the count"
++    (let [s (store/new-store)
++          file (with-temp-csv "7,Ada,ada@example.com\n9,Grace,grace@example.com")]
++      (is (= 2 (core/import-users! s file)))
++      (is (= [{:id 7 :name "Ada" :email "ada@example.com"}
++              {:id 9 :name "Grace" :email "grace@example.com"}]
++             (store/all-users s)))))
++  (testing "skips non-integer ids"
++    (let [s (store/new-store)
++          file (with-temp-csv "seven,Ada,ada@example.com\n9,Grace,grace@example.com")]
++      (is (= 1 (core/import-users! s file)))
++      (is (= [{:id 9 :name "Grace" :email "grace@example.com"}]
++             (store/all-users s)))))
++  (testing "does not overwrite existing users and counts only added ones"
++    (let [s (store/new-store)
++          _ (store/save-user! s {:id 7 :name "Original" :email "orig@example.com"})
++          file (with-temp-csv "7,Ada,ada@example.com\n9,Grace,grace@example.com")]
++      (is (= 1 (core/import-users! s file)))
++      (is (= {:id 7 :name "Original" :email "orig@example.com"} (store/find-user s 7)))
++      (is (= [{:id 7 :name "Original" :email "orig@example.com"}
++              {:id 9 :name "Grace" :email "grace@example.com"}]
++             (store/all-users s))))))

@@ -1,0 +1,241 @@
+diff --git a/src/rules/engine.clj b/src/rules/engine.clj
+index 601c708..d73c3c7 100644
+--- a/src/rules/engine.clj
++++ b/src/rules/engine.clj
+@@ -4,6 +4,9 @@
+      [:and rule*]  [:or rule*]  [:not rule]
+      [:= path value]  [:!= path value]
+      [:> path number]  [:>= path number]  [:< path number]  [:<= path number]
++     [:between path lo hi]
++     [:in path values]
++     [:any path rule]
+      [:matches path regex-string]
+      [:exists path]
+ 
+@@ -37,6 +40,28 @@
+          (or (arity 1)
+              (validate (first args)))
+ 
++         (= :any op)
++         (or (arity 2)
++             (let [[path sub-rule] args]
++               (concat (path-problems rule path)
++                       (validate sub-rule))))
++
++         (= :between op)
++         (or (arity 3)
++             (let [[path lo hi] args]
++               (concat (path-problems rule path)
++                       (when-not (number? lo)
++                         [(str "between needs a number as lower bound in " (pr-str rule))])
++                       (when-not (number? hi)
++                         [(str "between needs a number as upper bound in " (pr-str rule))]))))
++
++         (= :in op)
++         (or (arity 2)
++             (let [[path values] args]
++               (concat (path-problems rule path)
++                       (when-not (vector? values)
++                         [(str "in needs a vector of values in " (pr-str rule))]))))
++
+          (#{:= :!=} op)
+          (or (arity 2)
+              (path-problems rule (first args)))
+@@ -78,6 +103,8 @@
+       := (str p " = " (pr-str (first args)))
+       :!= (str p " != " (pr-str (first args)))
+       (:> :>= :< :<=) (str p " " (name op) " " (first args))
++      :between (let [[lo hi] args] (str p " between " lo " and " hi))
++      :in (str p " in " (pr-str (first args)))
+       :matches (str p " matches /" (first args) "/")
+       :exists (str p " exists"))))
+ 
+@@ -86,28 +113,29 @@
+ 
+    Returns {:pass? boolean :trace [...]}. The trace has one entry per leaf rule that was
+    evaluated, in evaluation order: {:rule rule :pass? boolean :actual value-at-path}.
+-   `:and` stops at the first failing rule and `:or` at the first passing one, so rules
+-   after that point do not appear in the trace."
++   `:and` stops at the first failing rule and `:or` (and `:any`) at the first passing
++   one, so rules after that point do not appear in the trace. `:any` evaluates its rule
++   with each element of the collection at its path as the facts, in order."
+   [facts rule]
+-  (letfn [(lookup [path]
++  (letfn [(lookup-in [facts* path]
+             (reduce (fn [value k]
+                       (cond
+                         (nil? value) (reduced nil)
+                         (map? value) (get value k)
+                         (and (vector? value) (integer? k)) (nth value k nil)
+                         :else (reduced nil)))
+-                    facts
++                    facts*
+                     path))
+           (leaf [rule actual pass?]
+             {:pass? (boolean pass?)
+              :trace [{:rule rule :pass? (boolean pass?) :actual actual}]})
+-          (eval-rule [rule]
++          (eval-against [facts* rule]
+             (let [[op & args] rule]
+               (case op
+                 :and (loop [remaining args
+                             trace []]
+                        (if-let [[r & more] (seq remaining)]
+-                         (let [{:keys [pass?] sub-trace :trace} (eval-rule r)
++                         (let [{:keys [pass?] sub-trace :trace} (eval-against facts* r)
+                                trace (into trace sub-trace)]
+                            (if pass?
+                              (recur more trace)
+@@ -117,23 +145,37 @@
+                 :or (loop [remaining args
+                            trace []]
+                       (if-let [[r & more] (seq remaining)]
+-                        (let [{:keys [pass?] sub-trace :trace} (eval-rule r)
++                        (let [{:keys [pass?] sub-trace :trace} (eval-against facts* r)
+                               trace (into trace sub-trace)]
+                           (if pass?
+                             {:pass? true :trace trace}
+                             (recur more trace)))
+                         {:pass? false :trace trace}))
+ 
+-                :not (let [{:keys [pass? trace]} (eval-rule (first args))]
++                :not (let [{:keys [pass? trace]} (eval-against facts* (first args))]
+                        {:pass? (not pass?) :trace trace})
+ 
++                :any (let [[path rule] args
++                           actual (lookup-in facts* path)]
++                       (if-not (coll? actual)
++                         {:pass? false :trace []}
++                         (loop [elements (seq actual)
++                                trace []]
++                           (if-let [[element & more] elements]
++                             (let [{:keys [pass?] sub-trace :trace} (eval-against element rule)
++                                   trace (into trace sub-trace)]
++                               (if pass?
++                                 {:pass? true :trace trace}
++                                 (recur more trace)))
++                             {:pass? false :trace trace}))))
++
+                 (:= :!=) (let [[path expected] args
+-                               actual (lookup path)
++                               actual (lookup-in facts* path)
+                                equal? (= actual expected)]
+                            (leaf rule actual (if (= := op) equal? (not equal?))))
+ 
+                 (:> :>= :< :<=) (let [[path bound] args
+-                                      actual (lookup path)]
++                                      actual (lookup-in facts* path)]
+                                   (leaf rule actual
+                                         (and (number? actual)
+                                              (case op
+@@ -142,20 +184,32 @@
+                                                :< (< actual bound)
+                                                :<= (<= actual bound)))))
+ 
++                :between (let [[path lo hi] args
++                               actual (lookup-in facts* path)]
++                           (leaf rule actual
++                                 (and (number? actual)
++                                      (>= actual lo)
++                                      (<= actual hi))))
++
++                :in (let [[path values] args
++                          actual (lookup-in facts* path)]
++                      (leaf rule actual
++                            (some #(= actual %) values)))
++
+                 :matches (let [[path pattern] args
+-                               actual (lookup path)]
++                               actual (lookup-in facts* path)]
+                            (leaf rule actual
+                                  (and (string? actual)
+                                       (some? (re-find (re-pattern pattern) actual)))))
+ 
+                 :exists (let [[path] args
+-                              actual (lookup path)]
++                              actual (lookup-in facts* path)]
+                           (leaf rule actual (some? actual)))
+ 
+                 (throw (ex-info (str "Unknown operator: " op) {:rule rule})))))]
+     (when-let [problems (seq (validate rule))]
+       (throw (ex-info "Invalid rule" {:problems (vec problems)})))
+-    (eval-rule rule)))
++    (eval-against facts rule)))
+ 
+ (defn explain
+   "Evaluates `rule` against `facts` and returns one line per evaluated leaf rule, e.g.
+diff --git a/test/rules/engine_test.clj b/test/rules/engine_test.clj
+index 15ae0aa..fd46c00 100644
+--- a/test/rules/engine_test.clj
++++ b/test/rules/engine_test.clj
+@@ -14,7 +14,23 @@
+   (is (= ["unknown operator :wat in [:wat [:a] 1]"] (rules/validate [:wat [:a] 1])))
+   (is (= ["path must be a non-empty vector in [:exists :user]"] (rules/validate [:exists :user])))
+   (is (= ["invalid regular expression in [:matches [:user :email] \"(\"]"]
+-         (rules/validate [:matches [:user :email] "("]))))
++         (rules/validate [:matches [:user :email] "("])))
++  (is (= [] (rules/validate [:between [:user :age] 18 65])))
++  (is (= ["between needs a number as lower bound in [:between [:user :age] \"18\" 65]"]
++         (rules/validate [:between [:user :age] "18" 65])))
++  (is (= ["between needs a number as upper bound in [:between [:user :age] 18 \"65\"]"]
++         (rules/validate [:between [:user :age] 18 "65"])))
++  (is (= ["between takes 3 arguments in [:between [:user :age] 18]"]
++         (rules/validate [:between [:user :age] 18])))
++  (is (= [] (rules/validate [:in [:user :country] ["NL" "BE"]])))
++  (is (= ["in needs a vector of values in [:in [:user :country] \"NL\"]"]
++         (rules/validate [:in [:user :country] "NL"])))
++  (is (= [] (rules/validate [:any [:order :lines] [:> [:qty] 1]])))
++  (is (= ["unknown operator :wat in [:wat [:a] 1]"]
++         (rules/validate [:any [:order :lines] [:wat [:a] 1]])))
++  (is (= ["path must be a non-empty vector in [:any :lines [:> [:qty] 1]]"]
++         (rules/validate [:any :lines [:> [:qty] 1]])))
++  (is (= [] (rules/validate [:any [:order :lines] [:and [:> [:qty] 1] [:< [:qty] 10]]]))))
+ 
+ (deftest evaluate-test
+   (is (true? (:pass? (rules/evaluate facts [:and [:= [:user :country] "NL"] [:>= [:user :age] 18]]))))
+@@ -22,19 +38,43 @@
+   (is (true? (:pass? (rules/evaluate facts [:= [:order :lines 1 :sku] "B7"]))))
+   (is (true? (:pass? (rules/evaluate facts [:matches [:user :email] "@example\\.com$"]))))
+   (is (true? (:pass? (rules/evaluate facts [:not [:exists [:user :phone]]]))))
++  (testing ":between"
++    (is (true? (:pass? (rules/evaluate facts [:between [:user :age] 18 65]))))
++    (is (true? (:pass? (rules/evaluate facts [:between [:user :age] 36 36]))))
++    (is (false? (:pass? (rules/evaluate facts [:between [:user :age] 40 65]))))
++    (is (false? (:pass? (rules/evaluate facts [:between [:user :name] 1 5])))))
++  (testing ":in"
++    (is (true? (:pass? (rules/evaluate facts [:in [:user :country] ["NL" "BE"]]))))
++    (is (false? (:pass? (rules/evaluate facts [:in [:user :country] ["DE" "BE"]]))))
++    (is (false? (:pass? (rules/evaluate facts [:in [:user :country] [36 40]]))))
++    (is (false? (:pass? (rules/evaluate facts [:in [:user :age] ["NL"]])))))
++  (testing ":any"
++    (is (true? (:pass? (rules/evaluate facts [:any [:order :lines] [:>= [:qty] 10]]))))
++    (is (false? (:pass? (rules/evaluate facts [:any [:order :lines] [:>= [:qty] 100]]))))
++    (is (false? (:pass? (rules/evaluate facts [:any [:user :name] [:exists [:x]]]))))
++    (is (= [] (:trace (rules/evaluate facts [:any [:user :name] [:exists [:x]]])))))
+   (testing "trace"
+     (is (= [{:rule [:= [:user :country] "BE"] :pass? false :actual "NL"}]
+            (:trace (rules/evaluate facts [:and [:= [:user :country] "BE"] [:> [:user :age] 18]]))))
+     (is (= [{:rule [:= [:user :country] "BE"] :pass? false :actual "NL"}
+             {:rule [:> [:user :age] 18] :pass? true :actual 36}]
+-           (:trace (rules/evaluate facts [:or [:= [:user :country] "BE"] [:> [:user :age] 18] [:exists [:user :name]]])))))
++           (:trace (rules/evaluate facts [:or [:= [:user :country] "BE"] [:> [:user :age] 18] [:exists [:user :name]]]))))
++    (is (= [{:rule [:>= [:qty] 10] :pass? false :actual 2}
++            {:rule [:>= [:qty] 10] :pass? true :actual 12}]
++           (:trace (rules/evaluate facts [:any [:order :lines] [:>= [:qty] 10]])))))
+   (testing "invalid rules are rejected"
+     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Invalid rule" (rules/evaluate facts [:wat])))))
+ 
+ (deftest explain-test
+   (is (= ["✓ user.country = \"NL\" (actual: \"NL\")"
+           "✗ order.total < 100 (actual: 120)"]
+-         (rules/explain facts [:and [:= [:user :country] "NL"] [:< [:order :total] 100]]))))
++         (rules/explain facts [:and [:= [:user :country] "NL"] [:< [:order :total] 100]])))
++  (is (= ["✓ user.age between 18 and 65 (actual: 36)"
++          "✓ user.country in [\"NL\" \"BE\"] (actual: \"NL\")"]
++         (rules/explain facts [:and [:between [:user :age] 18 65] [:in [:user :country] ["NL" "BE"]]])))
++  (is (= ["✗ qty >= 10 (actual: 2)"
++          "✓ qty >= 10 (actual: 12)"]
++         (rules/explain facts [:any [:order :lines] [:>= [:qty] 10]]))))
+ 
+ (deftest matching-test
+   (is (= [:adult :big-order]

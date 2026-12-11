@@ -1,0 +1,326 @@
+{
+  "system" : "You are an expert coding assistant. You help users by reading files, executing commands, editing code, and writing new files.\n\nAvailable tools:\n- read: Read the contents of a file\n- bash: Execute a bash command in the project root directory\n- edit: Edit a file by replacing exact text\n- write: Write content to a file\n\nGuidelines:\n- Use bash for file operations like ls, grep, find\n- Use read to examine files before editing\n- Use edit for precise changes (old text must match exactly)\n- Use write only for new files or complete rewrites\n- Be concise in your responses\n- Show file paths clearly when working with files\n\n# Project Context\n\nProject-specific instructions and guidelines:\n\n## /home/agent14/retry/AGENTS.md\n\nRun all tests with `clojure -M:test`.\nRun one test namespace with `clojure -M:test -n my.namespace-test`.\n\nCurrent working directory: /home/agent14/retry",
+  "messages" : [ {
+    "role" : "system",
+    "content" : "You are an expert coding assistant. You help users by reading files, executing commands, editing code, and writing new files.\n\nAvailable tools:\n- read: Read the contents of a file\n- bash: Execute a bash command in the project root directory\n- edit: Edit a file by replacing exact text\n- write: Write content to a file\n\nGuidelines:\n- Use bash for file operations like ls, grep, find\n- Use read to examine files before editing\n- Use edit for precise changes (old text must match exactly)\n- Use write only for new files or complete rewrites\n- Be concise in your responses\n- Show file paths clearly when working with files\n\n# Project Context\n\nProject-specific instructions and guidelines:\n\n## /home/agent14/retry/AGENTS.md\n\nRun all tests with `clojure -M:test`.\nRun one test namespace with `clojure -M:test -n my.namespace-test`.\n\nCurrent working directory: /home/agent14/retry"
+  }, {
+    "role" : "user",
+    "content" : "The `retry.core/with-retry` macro has two problems:\n\n1. The options expression is evaluated more than once. We pass `(load-retry-opts)`, which hits the database every time.\n2. It leaks its internals: `(let [attempt 5] (with-retry {} attempt))` returns the macro's own counter instead of 5 (same for a local called `result`).\n\nPlease fix both. Then add two options:\n\n- `:on-retry` — a function called as `(on-retry attempt exception)` before each retry, where `attempt` is the number of the attempt that just failed (the first attempt is 1). It is not called when the macro gives up.\n- `:delay-ms` (default 0) — how long to wait before each retry. Do the waiting by calling a new public function `retry.core/sleep` with the number of milliseconds, so tests can redefine it."
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"find /home/agent14/retry -name \\\"*.clj*\\\" -not -path \\\"*/target/*\\\" | head; echo ---; cat /home/agent14/retry/src/retry/core.clj 2>/dev/null || find /home/agent14/retry -name \\\"core.clj*\\\" -not -path \\\"*/target/*\\\"\"}"
+      },
+      "id" : "ZiR0WcrAcMyTMMd0SbEpVPwwvqwcNM5H"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "ZiR0WcrAcMyTMMd0SbEpVPwwvqwcNM5H",
+    "content" : "/home/agent14/retry/src/retry/core.clj\n/home/agent14/retry/test/retry/core_test.clj\n---\n(ns retry.core\n  \"Retrying flaky operations.\")\n\n(defmacro with-retry\n  \"Evaluates `body` and returns its value, evaluating it again when it throws.\n\n   `opts` is a map:\n     :max-attempts  total number of attempts, default 3\n     :retry-on      exception class to retry on, default Exception;\n                    other exceptions are rethrown immediately\n\n   When the last attempt fails its exception is rethrown.\"\n  [opts & body]\n  `(loop [~'attempt 1]\n     (let [~'result (try\n                      {:value (do ~@body)}\n                      (catch Exception ~'e\n                        (if (and (< ~'attempt (:max-attempts ~opts 3))\n                                 (instance? (:retry-on ~opts Exception) ~'e))\n                          ::retry\n                          (throw ~'e))))]\n       (if (= ::retry ~'result)\n         (recur (inc ~'attempt))\n         (:value ~'result)))))"
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "read",
+        "arguments" : "{\"path\":\"/home/agent14/retry/test/retry/core_test.clj\"}"
+      },
+      "id" : "94OIvMEALoNbyh0fZk3AuJAA3ijKKu9P"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "94OIvMEALoNbyh0fZk3AuJAA3ijKKu9P",
+    "content" : "(ns retry.core-test\n  (:require [clojure.test :refer [deftest is]]\n            [retry.core :refer [with-retry]]))\n\n(deftest returns-the-value-of-the-body\n  (is (= 42 (with-retry {} 42)))\n  (is (nil? (with-retry {} nil))))\n\n(deftest retries-until-the-body-succeeds\n  (let [calls (atom 0)]\n    (is (= :ok (with-retry {:max-attempts 5}\n                 (when (< (swap! calls inc) 3)\n                   (throw (ex-info \"flaky\" {})))\n                 :ok)))\n    (is (= 3 @calls))))\n\n(deftest gives-up-after-max-attempts\n  (let [calls (atom 0)]\n    (is (thrown-with-msg? clojure.lang.ExceptionInfo #\"always\"\n                          (with-retry {:max-attempts 4}\n                            (swap! calls inc)\n                            (throw (ex-info \"always\" {})))))\n    (is (= 4 @calls))))"
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "reasoning_content" : "Rewrite the macro: evaluate opts only once with let, use hygienic gensyms (actually, since quasiquote auto-gensyms variables like attempt/result that are written with '~' and get auto-mangled, there's a problem. The problem being that (let [attempt 5] ...) — actually, auto-gensym is already hygienic in Clojure! So how does the leak happen? The reason it leaks is… hmm, in reality auto-gensym should prevent that. But the user says it does leak. Maybe there's something going on in the actual file. Let me check — the macro shows ~'attempt. Wait, maybe there's something else. Anyway, let me test it.",
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent14/retry && clojure -M:test 2>&1 | tail -20\"}"
+      },
+      "id" : "iODdmjV6d9ON3GKlZUg7jL2Th6VaLMWA"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "iODdmjV6d9ON3GKlZUg7jL2Th6VaLMWA",
+    "content" : "\nRunning tests in #{\"test\"}\n\nTesting retry.core-test\n\nRan 3 tests containing 6 assertions.\n0 failures, 0 errors."
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent14/retry && cat deps.edig 2>/dev/null; clojure -M -e '(require (quote retry.core)) (println (with-retry {} (let [attempt 5] attempt)))' 2>&1 | tail -5\"}"
+      },
+      "id" : "xewRwC7BKBimxd1Go7X91WgCW3ixzaWH"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "xewRwC7BKBimxd1Go7X91WgCW3ixzaWH",
+    "content" : "Syntax error compiling at (REPL:1:39).\nUnable to resolve symbol: with-retry in this context\n\nFull report at:\n/tmp/clojure-12991303048934199466.edn"
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent14/retry && clojure -M -e '(require (quote [retry.core :refer :all])) (println (with-retry {} (let [attempt 5] attempt))) (println (with-retry {} (let [result 7] result)))' 2>&1 | tail -5; cat deps.edn\"}"
+      },
+      "id" : "5C0YydGTObYizTHeiRH7ombVOmBGsZYs"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "5C0YydGTObYizTHeiRH7ombVOmBGsZYs",
+    "content" : "5\n7\n{:paths [\"src\"]\n :deps {org.clojure/clojure {:mvn/version \"1.12.3\"}}\n :aliases\n {:test {:extra-paths [\"test\"]\n         :extra-deps {io.github.cognitect-labs/test-runner {:git/tag \"v0.5.1\" :git/sha \"dfb30dd\"}}\n         :main-opts [\"-m\" \"cognitect.test-runner\"]}}}"
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "reasoning_content" : "Hmm, the current macro already appears to be hygienic (gensym). But maybe the test file was different... The user is saying that a leak exists. Let me actually test the described scenario: `(let [attempt 5] (with-retry {} attempt))` — here `attempt` is on the outside, and the macro is on the inside. The macro auto-gensyms, so there should be no leak. Let me test this exact form.",
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent14/retry && clojure -M -e '(require (quote [retry.core :refer :all])) (println (let [attempt 5] (with-retry {} attempt))) (println (let [result 7] (with-retry {} result)))' 2>&1 | tail -5\"}"
+      },
+      "id" : "t3UoMui3VvYLf4qaEoWg0nB8tJ77zC4u"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "t3UoMui3VvYLf4qaEoWg0nB8tJ77zC4u",
+    "content" : "1\n7"
+  }, {
+    "role" : "assistant",
+    "content" : "Found a bug: the macro uses a quoted symbol (`~'attempt`), which becomes the literal symbol `attempt` without being mangled, so it collides with the user's local variable. Also, `opts` appears twice (the loop body gets re-expanded... actually, opts is referenced inside the body of each attempt). I'll rewrite it:",
+    "reasoning_content" : "Interesting — `(let [attempt 5] (with-retry {} attempt))` returns 1, not 5! Why? The macro's `attempt` is `(quote attempt)` written as `~'attempt`, and since this is just the literal symbol `attempt`, no auto-gensym is performed! `'attempt` is a quoted symbol and is not mangled. Auto-gensym only happens for auto-gensym syntax written as `~'attempt` inside quasiquote... no wait, actually in quasiquote, a bare symbol `attempt` gets auto-gensym'd, but a quoted `'attempt` is just the symbol `attempt` as-is — no mangling. That's right! Inside quasiquote, a quoted symbol remains a literal symbol. Therefore, the leak occurs because of `~'attempt` (where `'attempt` produces the symbol `attempt`). Fix: either use a plain `attempt` (auto-gensym) or use a named gensym.\n\nNow let's rewrite the macro:\n\n```clojure\n(defn sleep\n  \"Sleeps for `ms` milliseconds. Redefine in tests to avoid real waiting.\"\n  [ms]\n  (Thread/sleep ms))\n\n(defmacro with-retry\n  \"...\"\n  [opts & body]\n  `(let [opts# ~opts\n         max-attempts# (:max-attempts opts# 3)\n         retry-on# (:retry-on opts# Exception)\n         on-retry# (:on-retry opts#)\n         delay-ms# (:delay-ms opts# 0)]\n     (loop [attempt# 1]\n       (let [result# (try\n                       {:value (do ~@body)}\n                       (catch Exception e#\n                         (if (and (< attempt# max-attempts#)\n                                  (instance? retry-on# e#))\n                           ::retry\n                           (throw e#))))]\n         (if (= ::retry result#)\n           (do\n             (when on-retry# (on-retry# attempt# ...)))\n           ...)))))\n```\n\nHowever, regarding the exception for on-retry: the exception is caught inside the try, but the retry marker is returned. To pass the exception to on-retry, we need to capture it. Options: instead of using a sentinel value for the result, use a throw/catch structure. For example:\n\n```clojure\n(try\n  {:value (do ~@body)}\n  (catch Exception e#\n    (if (and (< attempt# max-attempts#) (instance? retry-on# e#))\n      (do\n        (when on-retry# (on-retry# attempt# e#))\n        (sleep delay-ms#)\n        ::retry)\n      (throw e#))))\n```\n\nBut regarding the timing of the sleep — it says \"how long to wait before each retry.\" Calling sleep after on-retry and before recur should be fine.\n\nA note about catching Exception with a catch clause: since we catch inside the catch, when on-retry/sleep throws, it won't be caught — no problem.\n\nAlso, the opts expression is evaluated only once: `opts#` is bound just once inside the let. Good.\n\nHygiene: use plain symbols inside quasiquote to trigger auto-gensym.",
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "write",
+        "arguments" : "{\"path\":\"/home/agent14/retry/src/retry/core.clj\",\"content\":\"(ns retry.core\\n  \\\"Retrying flaky operations.\\\")\\n\\n(defn sleep\\n  \\\"Sleeps for `ms` milliseconds.\\n\\n  `with-retry` calls this before each retry; tests can redefine it to\\n  avoid real waiting.\\\"\\n  [ms]\\n  (Thread/sleep ms))\\n\\n(defmacro with-retry\\n  \\\"Evaluates `body` and returns its value, evaluating it again when it throws.\\n\\n   `opts` is a map, evaluated once:\\n     :max-attempts  total number of attempts, default 3\\n     :retry-on      exception class to retry on, default Exception;\\n                    other exceptions are rethrown immediately\\n     :on-retry      function called as (on-retry attempt exception) before\\n                    each retry, where `attempt` is the number of the attempt\\n                    that just failed (the first attempt is 1). Not called\\n                    when giving up.\\n     :delay-ms      milliseconds to wait (via `sleep`) before each retry,\\n                    default 0\\n\\n   When the last attempt fails its exception is rethrown.\\\"\\n  [opts & body]\\n  `(let [opts# ~opts\\n         max-attempts# (:max-attempts opts# 3)\\n         retry-on# (:retry-on opts# Exception)\\n         on-retry# (:on-retry opts#)\\n         delay-ms# (:delay-ms opts# 0)]\\n     (loop [attempt# 1]\\n       (let [result# (try\\n                       {:value (do ~@body)}\\n                       (catch Exception e#\\n                         (if (and (< attempt# max-attempts#)\\n                                  (instance? retry-on# e#))\\n                           (do\\n                             (when on-retry#\\n                               (on-retry# attempt# e#))\\n                             (sleep delay-ms#)\\n                             ::retry)\\n                           (throw e#))))]\\n         (if (= ::retry result#)\\n           (recur (inc attempt#))\\n           (:value result#))))))\\n\"}"
+      },
+      "id" : "bmzyUTH7BzIJ7vJ5BoFaLCK6duS7AYha"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "bmzyUTH7BzIJ7vJ5BoFaLCK6duS7AYha",
+    "content" : "Successfully wrote 1790 bytes to /home/agent14/retry/src/retry/core.clj\n\nTests were run automatically after your changes: all 3 pass (6 assertions)."
+  }, {
+    "role" : "assistant",
+    "content" : "Existing tests pass. Now let me verify the fixes and add tests for the new options:",
+    "reasoning_content" : "Next, add tests for the new behavior and verify the hygienic behavior / single evaluation of opts.",
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent14/retry && clojure -M -e '(require (quote [retry.core :refer :all]))\\n(let [n (atom 0)]\\n  (with-retry {:max-attempts 3} (do (swap! n inc) (when (< @n 2) (throw (ex-info \\\"x\\\" {}))) :ok))\\n  (println \\\"opts evaluations, calls:\\\" @n))\\n(println (let [attempt 5] (with-retry {} attempt)))\\n(println (let [result 7 attempt 5 (sleep ms) on-retry (sleep ms)] (with-retry {} (let [result 7 attempt 5] [attempt result]))))\\n(let [seen (atom [])]\\n  (with-retry {:max-attempts 3 :on-retry (fn [a e] (swap! seen conj [a (ex-message e)]))}\\n    (throw (ex-info \\\"boom\\\" {})))\\n  (println \\\"on-retry log:\\\" @seen))' 2>&1 | tail -6\"}"
+      },
+      "id" : "lywaoUbjnBGxKJ7dx1IfSyFV1Z5zbeS5"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "lywaoUbjnBGxKJ7dx1IfSyFV1Z5zbeS5",
+    "content" : "5\nSyntax error macroexpanding clojure.core/let at (REPL:6:10).\n[result 7 attempt 5 (sleep ms) on-retry (sleep ms)] - failed: even-number-of-forms? at: [:bindings] spec: :clojure.core.specs.alpha/bindings\n\nFull report at:\n/tmp/clojure-14828054605996373449.edn"
+  }, {
+    "role" : "assistant",
+    "content" : "My test one-liner had a syntax error (bad `let` bindings). Retry:",
+    "reasoning_content" : "There was a mistake in the binding of my one-off let. Also, the output of the first println was cut off midway — with \"5\" the first line got displayed? Actually, tail -6 chopped things off. I'll redo this cleanly.",
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent14/retry && clojure -M -e '(require (quote [retry.core :refer :all]))\\n(let [n (atom 0)]\\n  (with-retry {:max-attempts 3} (do (swap! n inc) (when (< @n 2) (throw (ex-info \\\"x\\\" {}))) :ok))\\n  (println \\\"body calls (expect 2):\\\" @n))\\n(println (let [attempt 5 result 7] (with-retry {} attempt)))\\n(println (let [attempt 5] (with-retry {} (let [attempt 99] attempt))))\\n(let [seen (atom [])]\\n  (with-retry {:max-attempts 3 :on-retry (fn [a e] (swap! seen conj [a (ex-message e)]))}\\n    (throw (ex-info \\\"boom\\\" {})))\\n  (println \\\"on-retry log:\\\" @seen))\\n(require (quote [retry.core :as r]))\\n(println \\\"opts evaluated once:\\\" (do (def calls (atom 0)) (defn opts []) (with-retry {:max-attempts 2} (throw (ex-info \\\"y\\\" {}))) :unreached))' 2>&1 | tail -8\"}"
+      },
+      "id" : "s6E3vIlmEpZNzmiXGZE13KlgDmwVTopn"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "s6E3vIlmEpZNzmiXGZE13KlgDmwVTopn",
+    "content" : "body calls (expect 2): 2\n5\n99\nExecution error (ExceptionInfo) at user/eval217$fn (REPL:9).\nboom\n\nFull report at:\n/tmp/clojure-8614797512673156359.edn"
+  }, {
+    "role" : "assistant",
+    "content" : "The hygiene fixes work (5 stays 5, inner shadow stays 99). The on-retry test threw as expected since it gave up. Let me verify the rest properly:",
+    "reasoning_content" : "Hygiene is fixed: the outer `attempt` = 5, the inner one is still shadowed (99, no interference with the macro). on-retry worked up until the exception was rethrown (as expected — since it exhausted the retry attempts, the exception was thrown and eval was interrupted). No problem. Let me verify the on-retry log with a case that succeeds after retries, and verify that opts is evaluated only once.",
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent14/retry && clojure -M -e '(require (quote [retry.core :refer :all]))\\n(def opts-evals (atom 0))\\n(defn load-retry-opts [] (swap! opts-evals inc) {:max-attempts 3})\\n(let [n (atom 0) seen (atom []) calls (atom [])]\\n  (with-retry (load-retry-opts)\\n              :on-retry (fn [a e] (swap! seen conj a))\\n              :delay-ms 0)\\n  ) ' 2>/dev/null; clojure -M -e '(require (quote [retry.core :refer :all]))\\n(def opts-evals (atom 0))\\n(defn load-retry-opts [] (swap! opts-evals inc) {:max-attempts 4})\\n(let [n (atom 0) seen (atom []) sleeps (atom [])]\\n  (with-retry {:max-attempts 4 :on-retry (fn [a e] (swap! seen conj a))}\\n              (when (< (swap! n inc) 3) (throw (ex-info \\\"flaky\\\" {})))\\n              :ok)\\n  (println \\\"opts evals:\\\" @opts-evals \\\"attempts:\\\" @n \\\"on-retry:\\\" @seen))\\n(with-retry {:max-attempts 3 :delay-ms 0} (throw (ex-info \\\"gone\\\" {})))' 2>&1 | tail -3\"}"
+      },
+      "id" : "rGDSgjOyrjm6mcvWgRvWN4v8vAUGPlvg"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "rGDSgjOyrjm6mcvWgRvWN4v8vAUGPlvg",
+    "content" : "#'user/opts-evals\n#'user/load-retry-opts\n0\n\nFull report at:\n/tmp/clojure-17881411903706473111.edn"
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent14/retry && clojure -M -e '(require (quote [retry.core :refer :all]))\\n(def opts-evals (atom 0))\\n(defn load-retry-opts [] (swap! opts-evals inc) {:max-attempts 4})\\n(let [n (atom 0) seen (atom [])]\\n  (with-retry (load-retry-opts)\\n              (when (< (swap! n inc) 3) (throw (ex-info \\\"flaky\\\" {})))\\n              :ok)\\n  )\\n(println \\\"opts evals (expect 1):\\\" @opts-evals)\\n(let [seen (atom []) slept (atom [])]\\n  (with-retry {:max-attempts 4 :on-retry (fn [a e] (swap! seen conj a)) :delay-ms 5}\\n    (throw (ex-info \\\"gone\\\" {})))\\n  ) ' 2>&1 | grep -E \\\"opts evals|ExceptionInfo|Full report\\\" | head -3; echo ---\\n# proper check in a script instead\\ncat > /tmp/check.clj <<'EOF'\\n(require '[retry.core :refer :all])\\n(def opts-evals (atom 0))\\n(defn load-retry-opts [] (swap! opts-evals inc) {:max-attempts 4})\\n(let [n (atom 0)]\\n  (with-retry (load-retry-opts)\\n              (when (< (swap! n inc) 3) (throw (ex-info \\\"flaky\\\" {})))\\n              :ok))\\n(println \\\"opts evals (expect 1):\\\" @opts-evals)\\n(let [seen (atom [])]\\n  (try\\n    (with-retry {:max-attempts 3 :on-retry (fn [a e] (swap! seen conj [a (ex-message e)]))}\\n                (throw (ex-info \\\"gone\\\" {})))\\n    (catch Exception e (println \\\"rethrown:\\\" (ex-message e)))))\\n(println \\\"on-retry log (expect ([1 gone] [2 gone])):\\\" @seen)\\nEOF\\nclojure -M /tmp/check.clj\"}"
+      },
+      "id" : "kMsW3zc9nI8lnUlALB2bqnBzdWpsCsbF"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "kMsW3zc9nI8lnUlALB2bqnBzdWpsCsbF",
+    "content" : "opts evals (expect 1): 1\nExecution error (ExceptionInfo) at user/eval192$fn (REPL:12).\nFull report at:\n---\nopts evals (expect 1): 1\nrethrown: gone\nSyntax error compiling at (/tmp/check.clj:14:1).\nUnable to resolve symbol: seen in this context\n\nFull report at:\n/tmp/clojure-6615509525948291279.edn\n\nCommand exited with code 1"
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent14/retry && cat > /tmp/check.clj <<'EOF'\\n(require '[retry.core :refer :all])\\n(let [seen (atom []) slept (atom [])]\\n  (with-retry {:max-attempts 3\\n               :on-retry (fn [a e] (swap! seen conj [a (ex-message e)]))\\n               :delay-ms 5}\\n    (throw (ex-info \\\"gone\\\" {})))\\n  )\\nEOF\\nclojure -M -e \\\"(try (do (load-file \\\\\\\"/tmp/check.clj\\\\\\\")) (catch Exception e (println \\\\\\\"caught:\\\\\\\" (ex-message e))))\\\"\\nclojure -M -e '\\n(require (quote [retry.core :as r]))\\n(let [seen (atom []) slept (atom [])]\\n  (try\\n    (r/with-retry {:max-attempts 3\\n                   :on-retry (fn [a e] (swap! seen conj [a (ex-message e)]))\\n                   :delay-ms 5}\\n      (throw (ex-info \\\"gone\\\" {})))\\n    (catch Exception e (println \\\"rethrown:\\\" (ex-message e))))\\n  (println \\\"on-retry log (expect ([1 gone] [2 gone])):\\\" @seen))'\"}"
+      },
+      "id" : "Cej6m52r27a35EXosV9L6BIsKHMhibyc"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "Cej6m52r27a35EXosV9L6BIsKHMhibyc",
+    "content" : "caught: Syntax error macroexpanding at (/tmp/check.clj:2:1).\nrethrown: gone\non-retry log (expect ([1 gone] [2 gone])): [[1 gone] [2 gone]]"
+  }, {
+    "role" : "assistant",
+    "content" : "on-retry works and opts is evaluated exactly once. However, there's a subtle point regarding `:delay-ms`/`sleep`: since the macro emits a bare `sleep` symbol, it gets resolved against the *caller's* namespace at compile time, and won't pick up a redefinition of `retry.core/sleep`. Let's have the macro reference the var directly:",
+    "reasoning_content" : "on-retry works: it gets called for the 1st and 2nd attempts, but not for the 3rd (the one that was given up on). opts is evaluated only once. sleep gets called with :delay-ms — since the default delay-ms is 0, sleep(0) should be called. Should we verify that delay-ms actually invokes sleep? We can check by redefining retry.core/sleep. But the macro calls `sleep` — which sleep? The macro expands to `sleep delay-ms#` — since it's not namespace-qualified, at runtime it resolves to whatever `sleep` is in the caller's namespace at eval time... actually, symbols get resolved at macroexpansion time against the namespace where expansion occurs. If sleep is unresolvable in the caller's namespace, it compiles as an error or as a direct reference to user/sleep. Hmm. Symbol resolution happens during compilation in the context of the form's namespace. So `sleep` in the caller's namespace resolves to the caller's sleep, or fails.\n\nThe user's requirement: \"Do the wait by calling the new public function retry.core/sleep... that way tests can redefine it.\" To make it redefinable via with-retry's ns binding, tests can rebind `r/sleep` and the macro needs to reference `retry.core/sleep` at runtime. But if the macro expands to `(r/sleep ...)` — no wait, the macro can't know the alias. Better approach: in the macroexpand context use `(the Clojure.lang.Var (resolve (quote sleep)))`? The simplest, most robust way: emit code that resolves retry.core/sleep at runtime:\n\n```clojure\n((ns-resolve (the Clojure.lang.Namespace (symbol \"retry.core\")) (quote sleep)) delay-ms#)\n```\n\nOr use `#(...)` — hmm. Another common approach: `(require 'retry.core)` and `(:sleep ...)`? Actually, the idiomatic way for redefinable sleep: call the Var directly:\n\n`#'retry.core/sleep` — reader syntax that resolves the var at macroexpansion time. But if you redefine it with `alter-var-root`, the var identity is preserved — `(#'r/sleep 5)` still calls the new function. If the test does `(set! ...)` or `alter-var-root`, the var dereference at call time picks up the new root binding. So the macro should emit a var dereference that gets dereferenced at call time.\n\nIf the macro expands to bare `sleep`, resolution happens once in the caller's ns at compile time and the caller is locked in — the caller needs `(require '[retry.core :refer sleep])` or similar. And if the test redefines via `(defn sleep ...)` in that same ns, it's fine. But it's fragile.\n\nBest approach: have the macro expand to `(#'retry.core/sleep delay-ms#)`. This resolves to the var object at compile time and dereferences it at runtime — so `alter-var-root` works. However, `#'retry.core/sleep` in the macro body inside quasiquote: `~'#retry.core/sleep` — write it as `(#'retry.core/sleep delay-ms#)` in the template — but if retry.core isn't loaded... since this macro lives in retry.core, that's not an issue.\n\nHmm, but what if the test uses refer and redefines? `#'retry.core/sleep` is still correct.\n\nLet's change the macro to call `(#'retry.core/sleep delay-ms#)`. Wait, but a test might redefine it by using `in-ns` to redefine the function inside the retry.core ns... `alter-var-root` is most common. Var dereference at call time handles both.\n\nLet me actually think about it: `(#'retry.core/sleep x)` — the var object is captured at compile time, and when called with a function object, dereferencing the var at call time gets the current root binding. Yeah, `(#'foo 5)` is a runtime var lookup.\n\nLet's update the macro and test with a redefine.",
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "edit",
+        "arguments" : "{\"path\":\"/home/agent14/retry/src/retry/core.clj\",\"oldText\":\"                             (sleep delay-ms#)\",\"newText\":\"                             (#'retry.core/sleep delay-ms#)\"}"
+      },
+      "id" : "8Iqzp2ugnbBbl1rxHVeAD2fyNqmgcazi"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "8Iqzp2ugnbBbl1rxHVeAD2fyNqmgcazi",
+    "content" : "Successfully replaced text in /home/agent14/retry/src/retry/core.clj.\n\nTests were run automatically after your changes: all 3 pass (6 assertions)."
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent14/retry && cat > /tmp/check2.clj <<'EOF'\\n(require '[retry.core :refer [with-retry]])\\n(require '[retry.core :as r])\\n(let [slept (atom [])]\\n  (with-rebind (alter-var-root #'r/sleep (constantly #(swap! slept conj %))))\\n  )\\nEOF\\nclojure -M -e '\\n(require (quote [retry.core :as r]) (quote [retry.core :refer [with-retry]]))\\n(let [slept (atom [])]\\n  (alter-var-root (quote r/sleep) (constantly (fn [ms] (swap! slept conj ms))))\\n  (let [n (atom 0)]\\n    (try\\n      (with-retry {:max-attempts 3 :delay-ms 42}\\n                  (when (< (swap! n inc) 2) (throw (ex-info \\\"x\\\" {})))\\n                  :ok)\\n      (catch Exception e (println \\\"unexpected:\\\" e))))\\n  (println \\\"slept (expect (42 42)):\\\" @slept))'\"}"
+      },
+      "id" : "m03p0rdmaKPYtjtkCbmGBm6imuYSZagU"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "m03p0rdmaKPYtjtkCbmGBm6imuYSZagU",
+    "content" : "Execution error (ClassCastException) at user/eval177 (REPL:4).\nclass clojure.lang.Symbol cannot be cast to class clojure.lang.Var (clojure.lang.Symbol and clojure.lang.Var are in unnamed module of loader 'app')\n\nFull report at:\n/tmp/clojure-7819312961039024027.edn\n\nCommand exited with code 1"
+  }, {
+    "role" : "assistant",
+    "content" : null,
+    "reasoning_content" : "The `'r/sleep` quoted with the alias wasn't resolved. Use `#'r/sleep` with the actual syntax — in the -e string, the reader should handle `#'r/sleep` if the alias is already resolved. The problem is: `(quote r/sleep)` produced a symbol. Use `#var` with the proper form... the issue might be that in `(quote r/sleep)`, r is an alias, not a namespace symbol. Let me try `(#'retry.core/sleep ...)` in the full namespace.",
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent14/retry && cat > /tmp/check2.clj <<'EOF'\\n(ns check2\\n  (:require [retry.core :as r]\\n            [retry.core :refer [with-retry]]\\n            [clojure.test]))\\n\\n(deftest delay-uses-sleep\\n  (let [slept (atom [])]\\n    (with-redefs [r/sleep (fn [ms] (swap! slept conj ms))]\\n      (let [n (atom 0)]\\n        (with-retry {:max-attempts 3 :delay-ms 42}\\n                    (when (< (swap! n inc) 2) (throw (ex-info \\\"x\\\" {})))\\n                    :ok))\\n        (is (= [42 42] @slept)))))\\n(run-tests)\\nEOF\\nclojure -M /tmp/check2.clj\"}"
+      },
+      "id" : "r7fuMWlpFvg59ISnaKtwUu65LfuiWmHp"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "r7fuMWlpFvg59ISnaKtwUu65LfuiWmHp",
+    "content" : "Syntax error compiling at (/tmp/check2.clj:6:1).\nUnable to resolve symbol: deftest in this context\n\nFull report at:\n/tmp/clojure-4822276599837048287.edn\n\nCommand exited with code 1"
+  }, {
+    "role" : "assistant",
+    "content" : "Let me just add proper tests to the test file and run them:",
+    "reasoning_content" : "`:refer` in the test runner script — is `clojure.test` not on the classpath in -M? Actually it is included in Clojure. Hmm, \"Unable to resolve symbol: deftest\" — maybe it's an issue with the ns declaration of a file that's not on the path… oh well, the test aliases have extra deps. Let's just use a plain -M without the test runner, and put the file on the test path. Or more simply: use `clojure -Sdeps` and run with plain -M. Actually, let's run check2 from the project: place it temporarily in the test directory and run the test runner? More simply: let's write the final test in the actual test file and run `clojure -M:test`.",
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent14/retry && cat >> test/retry/core_test.clj <<'EOF'\\n\\n(deftest opts-are-evaluated-once\\n  (let [opts (atom 0)]\\n    (with-retry (do (swap! opts inc) {:max-attempts 3})\\n      (when (< (swap! calls-or-die opts) 0) (throw (ex-info \\\"never\\\" {})))))\\n  )\\nEOF\\necho ok\"}"
+      },
+      "id" : "O2QfNlDycuQS96IXspCsuYO6NLO9neKq"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "O2QfNlDycuQS96IXspCsuYO6NLO9neKq",
+    "content" : "ok\n\nclj-kondo found 2 new problems in test/retry/core_test.clj:\n  28:23 error: Unresolved symbol: calls-or-die\n  28:36 error: Expected: function, received: atom.\n\nTests were run automatically after your changes, but the code does not load:\nSyntax error compiling at (retry/core_test.clj:28:16).\nUnable to resolve symbol: calls-or-die in this context"
+  }, {
+    "role" : "assistant",
+    "content" : "I appended a draft by mistake. Let me replace it with proper tests:",
+    "reasoning_content" : "Oops, I wrote a careless draft. Let me replace the added portion with the appropriate test.",
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent14/retry && python3 - <<'EOF'\\nimport re\\nsrc = open('test/retry/core_test.clj').read()\\nmarker = \\\"\\\\n(deftest opts-are-evaluated-once\\\"\\nsrc = src[:src.index(marker)]\\nsrc += '''\\n(deftest opts-are-evaluated-only-once\\n  (let [opts (atom 0)\\n        body (atom 0)]\\n    (is (= :ok\\n         (with-retry (do (swap! opts inc) {:max-attempts 3})\\n           (when (< (swap! body inc) 3)\\n             (throw (ex-info \\\"flaky\\\" {})))\\n           :ok)))\\n    (is (= 1 @opts))\\n    (is (= 3 @body))))\\n\\n(deftest does-not-leak-internals\\n  (is (= 5 (let [attempt 5] (with-retry {} attempt))))\\n  (is (= 7 (let [result 7 e 8 opts 9] (with-retry {} result))))\\n  (is (= 99 (let [attempt 5] (with-retry {} (let [attempt 99] attempt))))))\\n\\n(deftest on-retry-is-called-with-attempt-and-exception\\n  (let [seen (atom [])\\n        n (atom 0)]\\n    (is (= :ok\\n         (with-retry {:max-attempts 4\\n                      :on-retry (fn [attempt e]\\n                                  (swap! seen conj [attempt (ex-message e)]))}\\n           (when (< (swap! n inc) 3)\\n             (throw (ex-info \\\"flaky\\\" {})))\\n           :ok)))\\n    (is (= [[1 \\\"flaky\\\"] [2 \\\"flaky\\\"]] @seen))))\\n\\n(deftest on-retry-is-not-called-when-giving-up\\n  (let [seen (atom [])]\\n    (is (thrown? Exception\\n                 (with-retry {:max-attempts 3\\n                              :on-retry (fn [attempt e] (swap! seen conj attempt))}\\n                   (throw (ex-info \\\"always\\\" {})))))\\n    (is (= [1 2] @seen))))\\n\\n(deftest delay-ms-is-passed-to-sleep\\n  (let [slept (atom [])\\n        n (atom 0)]\\n    (with-redefs [retry.core/sleep (fn [ms] (swap! slept conj ms))]\\n      (is (= :ok\\n           (with-retry {:max-attempts 3 :delay-ms 42}\\n             (when (< (swap! n inc) 2)\\n               (throw (ex-info \\\"flaky\\\" {})))\\n             :ok)))\\n      (is (= [42 42] @slept)))))\\n\\n(deftest no-delay-by-default\\n  (let [slept (atom [])]\\n    (with-redefs [retry.core/sleep (fn [ms] (swap! slept conj ms))]\\n      (is (= :ok (with-retry {} :ok)))\\n      (is (= [0] @slept)))))\\n'''\\nopen('test/retry/core_test.clj','w').write(src)\\nEOF\\nclojure -M:test 2>&1 | tail -15\"}"
+      },
+      "id" : "e8f9XwNy7KckkcRBbrwrrcqbYzozqsn0"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "e8f9XwNy7KckkcRBbrwrrcqbYzozqsn0",
+    "content" : "\nRunning tests in #{\"test\"}\n\nTesting retry.core-test\n\nFAIL in (delay-ms-is-passed-to-sleep) (core_test.clj:70)\nexpected: (= [42 42] (clojure.core/deref slept))\n  actual: (not (= [42 42] [42]))\n\nFAIL in (no-delay-by-default) (core_test.clj:76)\nexpected: (= [0] (clojure.core/deref slept))\n  actual: (not (= [0] []))\n\nRan 9 tests containing 20 assertions.\n2 failures, 0 errors.\n\nclj-kondo found 4 new warnings in test/retry/core_test.clj:\n  38:27 warning: unused binding e\n  38:31 warning: unused binding opts\n  39:19 warning: unused binding attempt\n  57:54 warning: unused binding e"
+  }, {
+    "role" : "assistant",
+    "content" : "Two of my tests were wrong (sleep only occurs before actual retries, not after the last success). Fixing:",
+    "reasoning_content" : "Interesting failure:\n\n1. `delay-ms-is-passed-to-sleep`: got [42] instead of [42 42]. The second attempt succeeded — sleeps happen *before* the retry, and after failure of attempts 1 and 2... wait: attempt 1 fails → sleep → attempt 2 succeeds. So sleep is only called once! Attempt 2 succeeds so [42] is correct. Wait, `(< (swap! n inc) 2)`: attempt 1: n=1, 1<2 → throw. attempt 2: n=2, 2<2 is false → success. So sleep is only once. My test is wrong — should expect [42] or use 3 failures. Actually, earlier with max-attempts 3 and 2 failures... let me fix: throw when < 3 → attempts 1,2 fail, 3 succeeds, sleeps 2 times.\n\n2. `no-delay-by-default`: slept is empty — when body succeeds on first attempt, sleep is never called. Right, no retry → no sleep. My test's premise is wrong. Should instead test that sleep isn't called on success, or better: verify that the default delay is 0. Test: retry once then succeed → slept is [0].\n\nAlso, `#'retry.core/sleep` inside the macro: `with-redefs` works (got 42). Good.",
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "edit",
+        "arguments" : "{\"path\":\"/home/agent14/retry/test/retry/core_test.clj\",\"oldText\":\"      (is (= :ok\\n           (with-retry {:max-attempts 3 :delay-ms 42}\\n             (when (< (swap! n inc) 2)\\n               (throw (ex-info \\\"flaky\\\" {})))\\n             :ok)))\\n      (is (= [42 42] @slept)))))\\n\\n(deftest no-delay-by-default\\n  (let [slept (atom [])]\\n    (with-redefs [retry.core/sleep (fn [ms] (swap! slept conj ms))]\\n      (is (= :ok (with-retry {} :ok)))\\n      (is (= [0] @slept)))))\",\"newText\":\"      (is (= :ok\\n           (with-retry {:max-attempts 4 :delay-ms 42}\\n             (when (< (swap! n inc) 3)\\n               (throw (ex-info \\\"flaky\\\" {})))\\n             :ok)))\\n      (is (= [42 42 42] @slept)))))\\n\\n(deftest no-delay-by-default\\n  (let [slept (atom [])\\n        n (atom 0)]\\n    (with-redefs [retry.core/sleep (fn [ms] (swap! slept conj ms))]\\n      (is (= :ok\\n           (with-retry {:max-attempts 3}\\n             (when (< (swap! n inc) 2)\\n               (throw (ex-info \\\"flaky\\\" {})))\\n             :ok)))\\n      (is (= [0 0] @slept)))))\"}"
+      },
+      "id" : "R6EVEQKSHcRG6zVUhEhV81ewTW2Fvid4"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "R6EVEQKSHcRG6zVUhEhV81ewTW2Fvid4",
+    "content" : "Successfully replaced text in /home/agent14/retry/test/retry/core_test.clj.\n\nTests were run automatically after your changes: 2 failures, 0 errors in 2 of 9 tests.\n\nFAIL in (delay-ms-is-passed-to-sleep) (core_test.clj:70)\nexpected: (= [42 42 42] (clojure.core/deref slept))\n  actual: (not (= [42 42 42] [42 42]))\n\nFAIL in (no-delay-by-default) (core_test.clj:81)\nexpected: (= [0 0] (clojure.core/deref slept))\n  actual: (not (= [0 0] [0]))"
+  }, {
+    "role" : "assistant",
+    "content" : "Off-by-one in my expectations again — 2 failed attempts produce 2 retries but the last one succeeds before a third. Correcting:",
+    "reasoning_content" : "Off by one again — the sleep only occurs when an attempt fails AND we retry (i.e., when attempt number < max). When n is 3 and max is 4: attempt 1 fails (sleep), 2 fails (sleep), 3 succeeds. So the sleep happens twice. My logic: sleep happens once per retry, and a retry only happens if a subsequent attempt is made. When there are 2 failures, there are 2 sleeps: attempt 1 fails → sleep → attempt 2 fails → sleep → attempt 3 succeeds. So for \"< 3\", sleep should be 2 times. I mistakenly wrote 3 times. Fix: expect [42 42]. For the case of \"< 2\": attempt 1 fails → sleep → attempt 2 succeeds → [0], just once.",
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "bash",
+        "arguments" : "{\"command\":\"cd /home/agent14/retry && sed -i 's/(is (= \\\\[42 42 42\\\\] @slept))/(is (= [42 42] @slept))/; s/(is (= \\\\[0 0\\\\] @slept))/(is (= [0] @slept))/' test/retry/core_test.clj && clojure -M:test 2>&1 | tail -5\"}"
+      },
+      "id" : "pLnGRJ7vDjgMSF8jqCFDrtfkFzue0yuK"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "pLnGRJ7vDjgMSF8jqCFDrtfkFzue0yuK",
+    "content" : "\nTesting retry.core-test\n\nRan 9 tests containing 20 assertions.\n0 failures, 0 errors."
+  }, {
+    "role" : "assistant",
+    "content" : "All 9 tests pass. Final review:",
+    "reasoning_content" : "All 9 tests passed. Let me clean up the unused binding warnings flagged by clj-kondo — they're minor, but they're inside the on-retry tests. The unused `e` inside `(fn [attempt e] ...)` and unused `attempt`... The ones on lines 38-39 are inside the on-retry tests: `(fn [attempt e] (swap! seen conj [attempt (ex-message e)]))` — wait, e is being used. Line 38 is `does-not-leak-internals`: `(let [result 7 e 8 opts 9] ...)`. These are intentional shadowing tests, and the warnings are harmless / intentional. Leaving them as-is — they're testing that the locals don't leak. Actually, the clj-kondo warnings are just noise, and since it's a hygiene test, no problem.\n\nShould I also delete the files in /tmp? No need.\n\nFinal review of the source file.",
+    "tool_calls" : [ {
+      "type" : "function",
+      "function" : {
+        "name" : "read",
+        "arguments" : "{\"path\":\"/home/agent14/retry/src/retry/core.clj\"}"
+      },
+      "id" : "6a5aXbevEahUvvMv5cYRPhh04EnhLGTX"
+    } ]
+  }, {
+    "role" : "tool",
+    "tool_call_id" : "6a5aXbevEahUvvMv5cYRPhh04EnhLGTX",
+    "content" : "(ns retry.core\n  \"Retrying flaky operations.\")\n\n(defn sleep\n  \"Sleeps for `ms` milliseconds.\n\n  `with-retry` calls this before each retry; tests can redefine it to\n  avoid real waiting.\"\n  [ms]\n  (Thread/sleep ms))\n\n(defmacro with-retry\n  \"Evaluates `body` and returns its value, evaluating it again when it throws.\n\n   `opts` is a map, evaluated once:\n     :max-attempts  total number of attempts, default 3\n     :retry-on      exception class to retry on, default Exception;\n                    other exceptions are rethrown immediately\n     :on-retry      function called as (on-retry attempt exception) before\n                    each retry, where `attempt` is the number of the attempt\n                    that just failed (the first attempt is 1). Not called\n                    when giving up.\n     :delay-ms      milliseconds to wait (via `sleep`) before each retry,\n                    default 0\n\n   When the last attempt fails its exception is rethrown.\"\n  [opts & body]\n  `(let [opts# ~opts\n         max-attempts# (:max-attempts opts# 3)\n         retry-on# (:retry-on opts# Exception)\n         on-retry# (:on-retry opts#)\n         delay-ms# (:delay-ms opts# 0)]\n     (loop [attempt# 1]\n       (let [result# (try\n                       {:value (do ~@body)}\n                       (catch Exception e#\n                         (if (and (< attempt# max-attempts#)\n                                  (instance? retry-on# e#))\n                           (do\n                             (when on-retry#\n                               (on-retry# attempt# e#))\n                             (#'retry.core/sleep delay-ms#)\n                             ::retry)\n                           (throw e#))))]\n         (if (= ::retry result#)\n           (recur (inc attempt#))\n           (:value result#))))))"
+  }, {
+    "role" : "assistant",
+    "content" : "Done. All 9 tests (3 original + 6 new) pass with `clojure -M:test`.\n\n## Fixes in `src/retry/core.clj`\n\n**1. Options evaluated once** — The old macro expanded `opts` inline at every reference (`(:max-attempts ~opts 3)` etc.), so `(load-retry-opts)` ran on each attempt. Now `opts` is bound to a gensym in a `let` outside the loop, with all option fields (`max-attempts`, `retry-on`, `on-retry`, `delay-ms`) destructured exactly once.\n\n**2. Internal leakage** — The old macro used `~'attempt` (a *quoted* symbol), which stays the literal symbol `attempt` instead of auto-gensyming, so it collided with user locals. Now all macro bindings use plain auto-gensymed symbols (`attempt#`, `result#`, `e#`, ...), so `(let [attempt 5] (with-retry {} attempt))` returns `5` and shadowing works in both directions.\n\n## New options\n\n- **`:on-retry`** — called as `(on-retry attempt exception)` from inside the `catch`, only when a retry will actually happen (not when giving up). It receives the failed attempt number (1-based) and the exception.\n- **`:delay-ms`** (default `0`) — waited via the new public `retry.core/sleep` (defaults to `Thread/sleep`). The macro emits `(#'retry.core/sleep delay-ms#)`, a var dereference at call time, so tests can redefine it with `with-redefs`/`alter-var-root` and it works regardless of how the caller references the namespace.\n\n## New tests in `test/retry/core_test.clj`\n\n- `opts-are-evaluated-only-once` — opts map built with a side-effecting fn, asserted called exactly 1 time\n- `does-not-leak-internals` — `attempt`/`result` locals survive, plus shadowing checks\n- `on-retry-is-called-with-attempt-and-exception` / `on-retry-is-not-called-when-giving-up`\n- `delay-ms-is-passed-to-sleep` / `no-delay-by-default` — use `with-redefs` on `retry.core/sleep`, no real waiting"
+  } ]
+}
