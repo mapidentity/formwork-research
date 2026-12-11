@@ -190,7 +190,8 @@ where the measured benefit is); MCP last (it cannot see built-in edits).
 - Tool definitions: 30.5k characters for clojure-mcp's default tool set against 3.5k for all
   six formwork tools, and none for the checks.
 
-Measured comparison on the same tasks and model: report, section "Comparison with clojure-mcp".
+Measured comparison on the same tasks and model: report, Sections 7.6 (standalone tasks) and 7.7
+(the larger project).
 The two are complementary where a team already runs nREPL: clojure-mcp's `clojure_eval` talks
 to the developer's live REPL, which formwork does not try to do.
 
@@ -232,20 +233,24 @@ following the README only.
 
 ## 12. Roadmap
 
-Ordered by measured impact first, then information gain per effort. Items marked [H] rest on
-hypotheses, not measurements.
+The same list as Section 11.2 of the report: ordered by measured impact first, then by
+information gained per unit of effort. Items marked [H] rest on hypotheses, not measurements.
 
 | # | item | why | effort |
 |---|---|---|---|
-| 1 | Package the MVP (bbin/brew, Pi package, CI) | turns the prototype into something installable | days |
-| 2 | Independent replication: publish the benchmark with a one-command runner for any OpenAI-compatible endpoint; run two more local models and one hosted model | the results here are one model, one quantization, small tasks | days |
-| 3 | Hook adapters verified in Claude Code and Codex CLI; OpenCode plugin; ECA hooks | reach | days each |
-| 4 | Test selection for automatic verification (affected namespaces first, whole suite at turn end) and a prewarmed JVM for fresh test runs [H: keeps verification under 2 s on projects 10× larger] | removes the suite-size limit | 1–2 weeks |
-| 5 | "Wrapped but not re-indented" detection in repair [H] | the one known systematic repair error | days |
-| 6 | Requirement checklist at the end of a run [H: the dominant remaining failure is an unimplemented edge case that the task states] | targets what is left after syntax and feedback | 1–2 weeks incl. evaluation |
-| 7 | Leiningen, shadow-cljs/ClojureScript test commands, Kaocha | reach | week |
-| 8 | Windows | reach | week |
-| 9 | Fine-tuning study (data pipeline exists; needs tasks and a GPU) [H] | efficiency, not capability | weeks |
+| 1 | Package the MVP (bbin/brew, Pi package, CI) | turns measured effects into something installable | days |
+| 2 | Independent replication: the benchmark with a one-command runner for any OpenAI-compatible endpoint; two more local models, one hosted model, a second code base | every result is one model, one quantization, small projects — the largest uncertainty of the study | days |
+| 3 | Bounded execution for anything the agent runs, not only tests and evaluations | hangs are the largest remaining cost in the configurations without a REPL | days |
+| 4 | Keep automatic verification on after a slow run: test selection (affected namespaces first, whole suite at the end) instead of switching itself off; a prewarmed JVM [H: keeps verification under 2 s on projects ten times larger] | one run was lost to the present rule; removes the suite-size limit | 1–2 weeks |
+| 5 | [H] Context for the two semantic areas where the model fails: one line on `delay` for once-only computation, an explanation attached to the compiler's `recur` message inside `lazy-seq` | the largest remaining failure class on the standalone tasks; the cheapest test of it | days, plus one experiment |
+| 6 | [H] Completion check against the requirements the task states | the second remaining failure class | 1–2 weeks incl. evaluation |
+| 7 | Hook adapters verified inside Claude Code and Codex CLI; OpenCode plugin; ECA hooks | reach; two of three adapter defects were found only inside the harness | days each |
+| 8 | Leiningen, Kaocha, shadow-cljs/ClojureScript test commands; Windows | reach | weeks |
+| 9 | [H] Fine-tuning study (data pipeline exists; needs hundreds of verified tasks and a GPU) | efficiency, not capability | weeks |
+
+Small items that the repair audit suggests (report, Section 7.2), each a matter of hours: say in
+the note for a *removed* closer that a missing opener would look the same; treat a line of
+clj-kondo output without a position as not reportable.
 
 ## 13. Maintenance strategy
 
