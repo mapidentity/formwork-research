@@ -5,7 +5,7 @@ problems, side by side, and the idiom variants against the plain runs of their o
     python3 scripts/plain_replicates.py
 
 Runs of the plain request:
-  E01 `low` (09:20), E14 `low` (56 problems at midday, 25 at 19:08), the first answers of
+  E01 `low` (09:20), E14 `low` (56 problems at about 14:35, 25 at 19:08), the first answers of
   `low+lint` and `low+review` (the answer before any second request; identical request), and the
   control replicate `e14-idiom-control` (run after the other variants, rule fixed beforehand).
 "Early" = the first two, "late" = the last three (all after 19:15); everything on the same day.
@@ -43,7 +43,7 @@ def main():
     names = set(order)
     plain = [
         ("E01 `low` (09:20)", "early", {r["name"]: bool(r["pass"]) for r in load("e01", "low") if r["name"] in names}),
-        ("E14 `low` (56 at midday, 25 at 19:08)", "early", {r["name"]: bool(r["pass"]) for r in low}),
+        ("E14 `low` (56 at about 14:35, 25 at 19:08)", "early", {r["name"]: bool(r["pass"]) for r in low}),
         ("first answers of `low+lint` (19:16–19:19)", "late", {r["name"]: first_answer(r) for r in load("e14-idiom", "low+lint")}),
         ("first answers of `low+review` (19:19–19:32)", "late", {r["name"]: first_answer(r) for r in load("e14-idiom", "low+review")}),
         ("control replicate (19:32–19:38)", "late", {r["name"]: bool(r["pass"]) for r in load("e14-idiom-control", "low")}),

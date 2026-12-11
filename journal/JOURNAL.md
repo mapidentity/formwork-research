@@ -1240,7 +1240,7 @@ No time measure: Pi's event stream has no generation time, and the "compute seco
 | run of the plain request (low effort, no system prompt) | when | passed of 81 |
 |---|---|---|
 | E01 `low`, the same 81 problems | 09:20 | 71 |
-| E14 `low` | 56 problems at midday, 25 at 19:08 | 70 |
+| E14 `low` | 56 problems at about 14:35, 25 at 19:08 | 70 |
 | first answers of `low+lint` (before any second request) | 19:16–19:19 | 62 |
 
 62 against 70: 13 problems lost, 5 gained (p = 0.10); against 71: 15 / 6 (p = 0.08). So an identical request differs by 8 to 9 problems between runs — as much as most of the differences the variants show — and the two low values come from the same half hour as the guidance variants. The server reports the same settings as in the morning (`/props`: one slot, context 109,824, temperature 1.0, top-k 20, top-p 0.95; checked now). Either the 62 is chance, or something makes answers in this batch worse; the data in hand cannot tell.
@@ -1263,7 +1263,7 @@ No time measure: Pi's event stream has no generation time, and the "compute seco
 | run of the plain request | when | passed of 81 | problems 0–58 (56) | problems 59–83 (25) |
 |---|---|---|---|---|
 | E01 `low` | 09:20 | 71 | 50 | 21 |
-| E14 `low` | 56 at midday, 25 at 19:08 | 70 | 46 | 24 |
+| E14 `low` | 56 at about 14:35, 25 at 19:08 | 70 | 46 | 24 |
 | first answers of `low+lint` | 19:16–19:19 | 62 | 45 | 17 |
 | first answers of `low+review` | 19:19–19:32 | 59 | 43 | 16 |
 | control | 19:32–19:38 | 64 | 45 | 19 |
