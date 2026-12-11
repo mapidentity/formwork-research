@@ -32,7 +32,8 @@ Deterministic computation done by tools (parsing, linting, running tests) is cou
 | Observed failure modes of the model | 4 (baseline and taxonomy), 8 (trajectories) |
 | Structural editing | 7.4 (edit interfaces compared), 5.3 and 7.2 (delimiter repair) |
 | Idiomatic Clojure | 7.5 |
-| Deterministic tooling | 5 (design), 7.1 (ablation), 7.2 |
+| Deterministic tooling | 5 (design; 5.7 which work belongs to the model), 7.1 (ablation), 7.2 |
+| Tool interface | 7.4 (edit interfaces; the brief's list of interface questions), 7.1 (tools the model must choose) |
 | Context engineering and retrieval | 7.7, 8 |
 | REPL-driven development | 7.1 (what the REPL tools add), 5.2 |
 | Inference optimization | 2, 7.3 |

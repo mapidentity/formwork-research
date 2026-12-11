@@ -137,3 +137,34 @@ Threads inside project code:
 | Schemas and specs are data (malli, spec) | schema-aware checking and retrieval | not used [H] |
 | Macros, code as data | macro expansion as an explanation in the REPL | available through `clj_eval`; not measured |
 | Laziness | here a hazard: an infinite sequence in a failing assertion or a forgotten `doall` | handled by print limits and the watchdog (4.2) |
+
+### 5.7 Which work belongs to the model, which to deterministic software
+
+The brief asks for a rule and a classification (§13). The rule this study arrived at [J, from the measurements cited]:
+
+> Give to deterministic software every question whose answer does not depend on intent — *does it read, does it resolve, does it pass, why does it not return* — and deliver the answer without waiting to be asked. Leave to the model what depends on intent — *what* to change and *how* — and let it say so in the cheapest form it masters, which for this model is plain text. Do not ask the model for well-formed structure as an *argument*; check structure in the *result*.
+
+The operations the brief lists, classified by its five classes (1 fully deterministic; 2 deterministic with parameters from the model; 3 heuristic; 4 model-driven with deterministic validation; 5 fully model-driven):
+
+| Operation | Class here | In the prototype | Evidence |
+|---|---|---|---|
+| Repairing delimiters | 3, with deterministic refusal rules | automatic, after every change, reported | 7.2; reader-repair turns −81% (7.1) |
+| Detecting unresolved symbols, invalid arities, namespace mismatches | 1 | automatic: diagnostics delta | 124 wrong-arity and 66 unresolved-name findings in 120 runs; after such a note the next turn is a correction in 60% of cases (7.1) |
+| Detecting unused bindings | 1 | automatic, as a warning | 87 findings; mostly not acted on (8.8) |
+| Running tests | 1 | automatic after the last change of a turn (`auto`), or one call | the round trip to verify halves; total turns unchanged on small tasks (7.1) |
+| Validating transformations | 1 | read check, diagnostics delta, test delta on every change | 7.1 |
+| Inspecting runtime values, expanding macros | 2 (the model supplies the expression) | `clj_eval` with reload, deadline and stall report | used in 14 of 24 runs when offered; tool time −82 to −89% in the three arms that have it (7.1) |
+| Finding dependencies | 1 | reload order; project map | 7.7 |
+| Locating definitions, selecting context | 5 at this project size (the model's own `grep` and `read`), 3 as an aid (map) | optional outline and map | offline ranking 7.9; map arm 7.7 |
+| Replacing expressions | 4: the model writes text, the result is validated | the harness's own edit tool plus the checks | exact text applied in 80 of 80 isolated requests, an expression-level tool in 31 of 80 (7.4) |
+| Locating a form, replacing it, validating and linting in one call (the brief's combined operation) | 2 | `clj_replace_form`, optional | applied 36 of 36 times, used in a third of the runs, no measurable gain over separate calls (7.1, 7.4) |
+| Renaming symbols, moving definitions | 4 here (2 is possible with clojure-lsp) | not built | the rename task passed in all 21 runs, in every arm, with the conventional tools |
+| Adding and removing namespace requirements | 4 | validated by the diagnostics delta | 10 unused-namespace notes in 8 runs |
+| Extracting functions | 4–5 | not built | not examined |
+| Finding references and callers | 1 | not built as a tool; the arity findings at call sites cover the case that cost turns | 76 wrong-arity findings on the project's own functions (8.3) |
+| Selecting relevant tests | 3 | not built: the whole suite runs | roadmap; suites here take 1–3 s |
+| Formatting | 1 | deliberately not applied | it changes text the model holds in its context [J] |
+| Checking schemas | 1–2 | not built | [H] |
+| Managing revisions and rollbacks | 1 | a snapshot for deltas only; an unreadable edit is kept and reported, not reverted | SWE-agent's revert gate was considered and not adopted: with repair, 11 changes in 120 runs were left unreadable and reported [J] |
+
+Two answers to the brief's direct questions. *Can deterministic components eliminate whole inference cycles?* Yes where the cycle exists only to fetch a deterministic answer: the turns spent on unreadable files, and the turn that only runs the tests. The first is a net saving; the second was not, on small tasks, because the model spent the saved turns elsewhere (7.1). *Do combined operations beat separate low-level calls?* Not as tools the model must choose: the combined form edit was reliable and changed nothing measurable. Combination pays when it needs no choice — the check, the lint and the test run that ride on an ordinary edit.
