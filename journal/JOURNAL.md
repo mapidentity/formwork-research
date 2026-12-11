@@ -630,3 +630,17 @@ Output tokens are unchanged (`edit` 150 / 155 / 146; `write` 1,756 / 1,802 / 1,7
 **Whole-file rewrites keep untouched text intact** (`collateral.py`, final): 80 rewrites of files of 159 lines on average; of 9,824 non-blank lines outside the top-level forms the reference change touches (86 comment lines, 1,964 docstring lines) **none** was changed or dropped, and none was re-indented.
 
 **Rule of 12:50 applied**: among the thinking-off variants the highest HumanEval count is T 0.7 without penalty (114); its exact-text edit success (28 / 40) is not below the default's (28 / 40). **E16 runs its thinking-off arms as `@none_t07`.**
+
+### 14:26 — Selection rule applied to E08/E08b: the arm that goes on is `check`; E17 starts now with six arms; order of the remaining experiments changed [M] + [J]
+
+State when the rule could be decided [M]: `check` 23 of 24 passed (all runs finished; mean 7,749 output tokens per run), `auto-repl` 21 of 24 (all finished; 7,909). `repl` stands at 20 of 22 with two runs open, `auto` 20 of 23, `full` 16 of 20, `conv` 18 of 22; none of the open runs can lift another arm above 23.
+
+Rule of 12:50: "`auto-repl` unless another arm has both a higher pass count and fewer output tokens per run". `check` has both (23 > 21; 7,749 < 7,909), and no arm can pass it. **Selected arm: `check`** — the conventional tools with automatic checks on their results, no added tool, no test run. [J] The margins are inside the noise (two runs; 2% of the tokens); the rule was written to prefer `auto-repl` only if nothing simpler does at least as well, and that is what happened. It says nothing yet about which arm is better on a larger project; that is E17's question.
+
+Consequences, as fixed at 14:22:
+- **E17** runs six arms: `conv`, `check`, `auto`, `auto-repl`, `auto-repl+map`, `cmcp-repl` × 9 storefront development tasks × 2 = 108 runs. Candidates for the held-out evaluation: `check`, `auto`, `auto-repl`, `auto-repl+map` under the rule of 12:50 (highest pass count; within one pass the fewer output tokens per run; within 5% the simpler, i.e. the earlier in that list).
+- **E16** will compare `conv` with `check` at `@none_t07` and `@low`.
+
+Order changed, no rule depends on it: E17 starts now instead of after E16, E13 and E11, and E18 follows it, because the two storefront experiments carry the recommendation and should not be the ones cut short if time runs out; E16, E13 and E11 follow. The large-context probe E20 is held back until the storefront experiments are done (its 33k-token prompts would push the agents' conversations out of the server's prompt cache); the one-response edit follow-up E09b and the single-shot queue (E19's last variant, E14) continue, their prompts are small. E17 uses four workers: two to three conversations already saturate the single slot, more only add queueing and cache losses. It overlaps for a few minutes with the last seven runs of E08/E08b; costs are compared through generation and tool time, which do not depend on that.
+
+Command: `bb -m bench.run run --exp e17-sf-dev --configs conv,check,auto,auto-repl,auto-repl+map,cmcp-repl --tasks 'sf-*' --split dev --reps 2 --workers 4 --worker-offset 20`.
