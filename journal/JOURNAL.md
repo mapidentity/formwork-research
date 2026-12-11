@@ -896,6 +896,7 @@ E18 started at 17:05:12: `conv` against `check`, 8 held-out tasks × 3 = 48 runs
 |---|---|---|---|---|---|
 | Outline of a 33-form source file | 968 tokens | 1,170 (+21%) | 2,063 (+113%) | 1,301 (+34%) | 1,588 (+64%) |
 | Six linter findings | 97 | 176 (+81%) | 343 (+254%) | 205 (+111%) | 259 (+167%) |
-| A failing test run | 3,021 as the runner prints it | | | | 1,064 condensed (35%) |
+
+A failing test run of the baseline traces: 3,021 tokens as the runner prints it, 1,064 as the condensed report (35%).
 
 Compact text costs a fifth to a half fewer tokens than the cheapest structured form of the same content; pretty-printing doubles to triples the cost. Per character, EDN and pretty-printed forms tokenize worse than JSON on this model's tokenizer (2.2–2.7 characters per token against 3.0–3.6 for compact JSON).
