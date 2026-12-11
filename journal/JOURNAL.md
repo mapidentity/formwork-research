@@ -719,3 +719,5 @@ Automatic verification [M]: 5.0 automatic test runs per run in `auto` (73 pass, 
 **Selection.** Unchanged from 14:26: `check` (23 passes, the highest count; rule of 13:21 with the amendment of 14:22).
 
 **Limitations.** Eight tasks written by the supervisor; three runs per cell; two code versions inside E08 and a third in E08b (the differences are in the repair implementation and where verification lives, not in what the model sees); E08b was not interleaved with E08's arms, though it ran at the same time; the pooled comparison is post hoc.
+
+*14:53.* E09b (one-response edit follow-up) paused at 146 of 320 trials for the same reason as E14 at 14:40: E17 had finished 7 of 108 runs in 26 minutes while sharing the slot with five other queues. The slot now serves E17 (four workers) and E16 (two workers) only; E09b and E14 resume when E16 has finished.

@@ -15,3 +15,8 @@
 - 07-2-repair: 'The model's own errors' paragraph -> from journal 'Repair audit on real runs' + final audit over all experiments; re-read rate after repair vs base rate.
 - 12-risks: 'silent when nothing is wrong: cost near zero (7.1)' -> note frequency and characters per run from events.py; E08 per-half check.
 - Section 8/11/12: verification self-disable after an idle deadline hit (journal 13:43; 1 of 35 E08b runs so far) — count over all experiments; roadmap item "keep verification on after an idle deadline hit"; also `tail`-piped shell test runs that time out without output (count).
+- 05-design 5.2: Pi extension row names `adapters/pi/formwork.ts` (214 lines); the extension with verification used in E13 is `formwork-next.ts` (259 lines) -> name the right file, say which was measured.
+- 05-design 5.5 "No retrieval system": reword with 7.9 (offline evaluation) and E17 (+map) once E17 is final.
+- README (top level): "Keep the number of simultaneous agent conversations at or below about eight" contradicts the later measurement (two to four) -> fix.
+- 07-1: selection paragraph cites 7.3 (E16) and 7.7 (E17) -> check wording when both are final.
+- 04-baseline 4.3 row 5 and 7.1: counts of hallucinated names come from e08-lint-findings (re-read at the end).

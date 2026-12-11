@@ -12,8 +12,8 @@ Every experiment that produced data, including those stopped early and those sup
 | E04 | checks after every change, first version | `check`, 8 × 3 | **stopped after 13 of 24 runs** (tool defects: a repair note the model could not verify and therefore distrusted; checks after each of several edits of one turn judged states the model never intended) | 7.1 (history) |
 | E05, E06, E07 | second version: + REPL tools, + form tools, checks alone | `repl`, `full`, `check`, 8 × 3 each | **stopped after 20, 20 and 16 of 24 runs** (a wrong repair by the inference library then in use; two code versions mixed across the three experiments; nesting notes that repeated) | 7.1 (history), 7.2 |
 | repair-bench | accuracy of delimiter repair on synthetic damage | 400 files × 8 kinds of damage × 4 policies; no model | done (v4 with the final code) | 7.2 |
-| E08 | the ablation, final tools | `conv`, `check`, `repl`, `full` × 8 × 3, interleaved | ⟨status⟩ (paused and resumed once; second half on a slightly newer code version) | 7.1 |
-| E08b | does automatic verification add to it | `auto`, `auto-repl` × 8 × 3 | ⟨status⟩ | 7.1 |
+| E08 | the ablation, final tools | `conv`, `check`, `repl`, `full` × 8 × 3, interleaved | done (96 runs; paused and resumed once: the first 50 runs and the last 46 ran on two code versions) | 7.1 |
+| E08b | does automatic verification add to it | `auto`, `auto-repl` × 8 × 3 | done (48 runs) | 7.1 |
 | E09 | edit interfaces in isolation | 40 edit items × 6 interfaces × none / high; one request each | done (480 trials) | 7.4 |
 | E09b | is E09 biased against interfaces that need several calls | 40 items × `edit`, `sexp`, `lines`, `form` × none / high, the model told that it has one response | ⟨status⟩ | 7.4 |
 | E09c | do the non-thinking sampling settings hurt exact-text edits | 40 items × `edit`, `write` × two sampling variants, thinking off | done (160 trials; one further trial, on a smoke item that a first start without item filter included, is in the file and not used) | 7.3 |

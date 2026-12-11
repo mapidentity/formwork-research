@@ -113,7 +113,7 @@ The 25 categories of the brief, with what the baseline shows for each. "Events" 
 | E08 st-02 r3 | finished | the visible tests pass; the loader runs twice under contention (one hidden assertion) |
 | E08 st-01 r3 | finished | to make its own test pass the run **rewrote the bundled fixture file**; the hidden test expects the original three users |
 
-Three failures are delimiter spirals — a tooling problem. Two are concurrency semantics the visible tests did not exercise, one is a decision no tool forbade. Section 7.1 lists the failures of the arms with tooling: ⟨none of them is a delimiter spiral — verify⟩.
+Three failures are delimiter spirals — a tooling problem. Two are concurrency semantics the visible tests did not exercise, one is a decision no tool forbade. Section 7.1 lists the failures of the arms with tooling: none of them is a delimiter spiral.
 
 ### 4.5 What the baseline says about what to build
 
