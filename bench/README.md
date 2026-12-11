@@ -121,6 +121,9 @@ results (about half a minute; no model calls). The pieces:
 | `scripts/repair_rule_replay.py` | replays a candidate rule ("do not repair after an edit that deleted an opening line") on the repairs that were read one by one (`results/repair-audit/`) |
 | `scripts/tmp_collisions.py` | runs in which a sandbox user met another user's file in the shared `/tmp` ("Permission denied" on a path there), with what the run did next |
 | `scripts/explore_compare.py` | turns and calls before the first change, two configurations compared by task (the project-map comparison of 7.7) |
+| `scripts/phase_compare.py` | turns per phase (no error pending, unreadable file, compile error, runtime error, failing test), two configurations compared by task; experiments can be pooled with `+` (7.8; exploratory) |
+| `scripts/repair_undo_replay.py` | which repairs put back exactly what the triggering edit had changed (7.2) |
+| `scripts/tool_usage.py` | calls per run and runs with a call, per tool and configuration; shell calls split into test runs, other Clojure code and the rest (7.6) |
 | `scripts/tmp_private.sh` | keeps sandbox users' files in the shared `/tmp` private to their owner (see Sandbox) |
 | `scripts/eval_usage.py` | what the model sent to the REPL, by textual rules: defining helpers, probing exceptions, concurrency experiments, lookups |
 | `scripts/verdict_e18.py` | applies the reading rule fixed in advance for the held-out evaluation to the two comparison tables |

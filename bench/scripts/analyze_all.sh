@@ -116,6 +116,11 @@ if have e11-cmcp-st; then
   run e11-task-matrix python3 scripts/task_matrix.py e11-cmcp-st cmcp-repl cmcp-full
   run e11-failures-md python3 scripts/failures_md.py e11-cmcp-st
   run e11-status      python3 scripts/exp_status.py e11-cmcp-st 32 --reps 2
+  run e11-tool-usage  python3 scripts/tool_usage.py e11-cmcp-st e17-sf-dev:cmcp-repl
+  run e11-phases      bb -m bench.analyze phases --exp e11-cmcp-st
+  run e11-reader-where python3 scripts/reader_where.py e11-cmcp-st:cmcp-repl e11-cmcp-st:cmcp-full
+  run e11-behaviour   python3 scripts/behaviour.py e08-st:conv e11-cmcp-st:cmcp-repl e11-cmcp-st:cmcp-full
+  run e11-failures    python3 scripts/failures.py e11-cmcp-st
 fi
 if have e13-pi-st; then
   run e13-compare bb -m bench.compare e13-pi-st:pi e13-pi-st:pi+formwork-next
@@ -189,6 +194,9 @@ EOF
   run e18-failures-md python3 scripts/failures_md.py e18-sf-heldout
   run e18-status      python3 scripts/exp_status.py e18-sf-heldout 48
   run e18-verdict     python3 scripts/verdict_e18.py "$OUT/e17-compare.txt" "$OUT/e18-compare.txt"
+  run e18-phase-compare sh -c 'python3 scripts/phase_compare.py e18-sf-heldout:conv e18-sf-heldout:check; echo; python3 scripts/phase_compare.py e17-sf-dev:conv e17-sf-dev:check; echo; python3 scripts/phase_compare.py e17-sf-dev+e18-sf-heldout:conv e17-sf-dev+e18-sf-heldout:check'
+  run e18-pooled-17   bb -m bench.compare conv=e17-sf-dev:conv,e18-sf-heldout:conv check=e17-sf-dev:check,e18-sf-heldout:check
+  run repair-undo     python3 scripts/repair_undo_replay.py e08-st e08b-st-auto e17-sf-dev e18-sf-heldout
 fi
 # ---- State of the programme, totals, and the token counts of result formats (if measured)
 run status-table python3 scripts/status_table.py

@@ -67,6 +67,10 @@ The experiments stopped early (E04–E07, Appendix C) used the same runner with 
 | What the evaluation tool was used for (Section 7.1) | `python3 scripts/eval_usage.py EXP:CONFIG …` |
 | Exact-text edits without a match, by size of the prompt answered (Section 7.3) | `python3 scripts/context_effect.py EXP …` |
 | Turns and calls before the first change, two arms compared by task (Section 7.7) | `python3 scripts/explore_compare.py EXP:BASE EXP:OTHER` |
+| Turns per phase, two arms compared by task; experiments pooled with `+` (Section 7.8) | `python3 scripts/phase_compare.py EXP[+EXP]:BASE EXP[+EXP]:OTHER` |
+| Two arms over several experiments pooled (Section 7.8, all 17 storefront tasks) | `bb -m bench.compare conv=e17-sf-dev:conv,e18-sf-heldout:conv check=e17-sf-dev:check,e18-sf-heldout:check` |
+| Repairs that reversed the edit before them (Section 7.2) | `python3 scripts/repair_undo_replay.py EXP …` |
+| Tools called, per configuration (Section 7.6) | `python3 scripts/tool_usage.py EXP[:CONFIG] …` |
 | Failed runs with what the hidden tests reported | `python3 scripts/failures.py EXP` |
 | The reading rule of the held-out evaluation, applied (Section 7.8) | `python3 scripts/verdict_e18.py OUT/e17-compare.txt OUT/e18-compare.txt` |
 | Token counts of tool-result formats (Section 7.4) | `bb scripts/format_tokens.clj` (asks the server's tokenizer; no generation) |
