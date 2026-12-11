@@ -107,7 +107,7 @@ Report 03 installed and ran nothing: every mechanism above is taken from documen
 
 ### 6.6 Gaps
 
-The list below is what the desk research found missing. This project's own runs of clojure-mcp 0.7.0 and of the Pi coding agent with the subject model — the measured counterpart to gaps 2 and 3 — are in Section 7; the repair-accuracy measurements answering gap 1 are in Sections 5.3 and 7.
+The list below is what the desk research found missing. This project's own runs of clojure-mcp 0.7.0 and of the Pi coding agent with the subject model — the measured counterpart to gaps 2 and 3 — are in Sections 7.6 and 7.7; the repair-accuracy measurements answering gap 1 are in Section 7.2. The table after the list says what was done here about each gap.
 
 1. **Repair accuracy is unmeasured.** "How often does parinfer-style repair restore the intended structure, and how often does it silently produce valid code with different meaning? Unstudied." (04 §10); the one published count, 35 of 35 repaired, defines success as re-parsing (02 §2.2).
 2. **No comparison with and without Clojure tooling.** No published comparison on the same tasks and model exists for clojure-mcp, clojure-mcp-light or Backseat Driver (02 §8.4.3, quoted in 6.4).
@@ -123,6 +123,25 @@ The list below is what the desk research found missing. This project's own runs 
 12. **Idiom rules are not fed back.** Rules with suggested rewrites exist (Splint, clj-kondo opt-in linters) "but no agent tool feeds them back to the model" (02 §10.2); for measuring idiomaticity, "Nothing exists for Clojure" (04 §8).
 13. **No Clojure edit benchmark and no harness-built edit mode.** "What does not exist is an edit benchmark for Clojure", and "every Clojure edit tool expects the model to construct the full call" (02 §10.2).
 14. **Open design questions without data.** Whether a first-class REPL tool or a CLI is used more readily has "two opposite claims and no data" (02 §9.6); "No study compares a persistent-REPL agent with a file-and-test loop" (04 §5); constrained decoding has not been studied for any Lisp (04 §3).
+
+**What this project did about them.**
+
+| Gap | Here | Where |
+|---|---|---|
+| 1 Repair accuracy | measured: synthetic damage with known ground truth, wrong repairs counted separately from refusals; every repair in the agent runs logged and read | 7.2 |
+| 2 With and without tooling | measured on the same tasks and model: an ablation of the layers, clojure-mcp in two profiles, Pi with and without an extension, held-out tasks | 7.1, 7.6–7.8 |
+| 3 Small local models | every experiment here | — |
+| 4 Silent or optional repair | repair runs on every change and reports each changed line as it now reads | 5.3 |
+| 5 Lint results in edit results | a diagnostics delta on every change; what the model does after a note was measured | 5.2, 7.1 |
+| 6 Composed pipeline | read check, repair, lint delta, test delta in one step; reload before evaluation; scoped formatting deliberately left out | 5.2, 5.5 |
+| 7 Edits tied to reloads | evaluation reloads changed namespaces and their dependents first and refuses to run on a namespace that failed to load; no stale-state failure in the runs | 5.2, 7.1 |
+| 8 Hang handling | a watchdog that stops a stalled test or evaluation and reports what each thread waits for | 5.2, 5.4 |
+| 9 Tests started through the shell | a guard on the classpath of every test JVM of the user | 5.2 |
+| 10 Validation bound to one edit tool | a snapshot of the files, checked after every shell command; 15–20% of the changes in the runs came through the shell | 5.2, 4.2 |
+| 11 Nesting against indentation | a note, never a change | 5.2, 5.4 |
+| 12 Idiom rules fed back | tested in single requests only | 7.5 |
+| 13 Edit benchmark | 40 items × six interfaces; a harness-built edit mode was not built | 7.4 |
+| 14 Open questions | REPL tool against shell: usage measured; persistent REPL against file-and-test loop: compared as arms; constrained decoding: not studied (it collides with thinking on this server) | 7.1, 2 |
 
 ### 6.7 Reuse candidates
 

@@ -1,0 +1,83 @@
+## 11. Recommendation
+
+⟨DRAFT — written before E17, E18, E16, E11 and E13 were complete; every number and every sentence that depends on them is marked.⟩
+
+### 11.1 The fourteen questions
+
+**1. What should be built?** A small, harness-neutral **feedback layer for Clojure**, and the **benchmark** that measures it. The layer is a command-line tool and library (prototype: `formwork`, about 3,000 lines) that answers, deterministically and without being asked, the questions an agent has after it changed Clojure code — does it read, what did the change break, do the tests still pass, why does this not return — and appends the answers to the results of the tools the agent already uses. ⟨Which parts are in the default configuration follows from E17/E18.⟩ It is not an agent, not a harness, not an editor and not a model.
+
+**2. Which problems does it solve?** Those that the baseline measurements show to be costly *and* deterministic (Section 4.5):
+
+- unreadable files after edits and the manual delimiter counting that follows (13% of all baseline turns, three of six failed baseline runs);
+- commands that hang or run for minutes (78% of the baseline's tool time in 20 commands);
+- errors that surface one or several turns after the edit that caused them (wrong arity at a changed call site, unresolved names);
+- test output that is cut off by the model's own `tail` or floods the context.
+
+It does not solve what the remaining failures are made of: semantics of laziness and concurrency, and requirements that the visible tests do not check (Sections 7.1, 8.6).
+
+**3. Which improvements were demonstrated with the model?** [M]
+
+- Turns spent repairing unreadable files: −81% (2.3 → 0.4 per run; 48 baseline runs against 120 runs with checks; p < 0.001), and no run lost to a delimiter spiral in 120 (3 of 48 without). Section 7.1.
+- Compute time per run in the three arms with bounded evaluation: −50%, −61% and −64% (p = 0.04, 0.002, 0.003), all of it from hangs that no longer happen. Section 7.1.
+- Total turns per run: −13% pooled over the tooling arms (17.8 → 15.4, p = 0.051). Section 7.1.
+- Repair accuracy: ⟨synthetic benchmark numbers; n real repairs read, n wrong⟩. Section 7.2.
+- No final code with linter errors in 120 runs with checks (2 of 48 without).
+- ⟨E17: the same on the larger project.⟩ ⟨E18: on held-out tasks.⟩
+- **Not demonstrated:** a higher pass rate. On the standalone tasks all arms lie between 20 and 23 of 24; ⟨E17, E18⟩. Output tokens per run did not change measurably either.
+
+**4. Which improvements remain hypothetical?** [H] In order of expected value:
+
+- a line of idiom at the right moment for the construct whose absence made a task large and fragile (`delay` for once-only computation): 6 of the 20 failed runs on the standalone tasks (Section 8.6);
+- a completion check against the requirements stated in the task: 5 of the 20;
+- explanations attached to the compiler's and the linter's most cryptic messages;
+- the watchdog extended from test runs to any script the agent starts;
+- test selection, so that automatic verification stays fast on large projects;
+- everything about other models, other quantizations, larger code bases and longer sessions.
+
+**5. What existing software should be reused?** Babashka as the runtime; edamame (reader with delimiter diagnostics), rewrite-clj (layout-preserving edits) and Cheshire, all bundled in it; clj-kondo for static analysis; the project's own test runner; the harness's own tools, prompts and extension or hook interface. clojure-mcp where a team already works against a live nREPL session — its evaluation tool does something this layer does not try to do. splint for measuring idiom. MultiPL-E's Clojure problems (after repair of the prompts) for single-request probes.
+
+**6. What new software should be developed?** Only what did not exist (Section 6.6): a delimiter repair that is restricted to what indentation decides and reports every change; the check that follows files instead of one edit tool; the test-run delta; the guard that makes any test run short, bounded and explained; a small evaluation server with safe reload; one thin adapter per harness; and the benchmark with its analysis.
+
+**7. What should explicitly not be developed?**
+
+- **An expression-level structural editor for this class of model.** In isolation it applied in 31 of 80 requests against 80 of 80 for exact-text edits, and more thinking made it worse (Section 7.4); offered next to text editing, form-level tools were used in a third of the runs without measurable benefit (Section 7.1).
+- **Retrieval infrastructure** (embeddings, vector stores, indexes) for projects of this size: a generated one-page map names 79% of the definitions a task changes for 1,500 tokens, and the agent's own `grep` finds the rest (Section 7.9; ⟨E17: the map arm⟩).
+- **Another harness.** The effect does not need one, and a harness is the expensive thing to maintain (Section 9).
+- **Model calls inside tools**, sub-agents and LLM-written summaries: they compete for the same single slot.
+- **Constrained decoding** for syntax: it collides with thinking on this server, and repair leaves little for it to win.
+- **A general idiom engine or automatic style fixes**: the linter finds one nit in every third or fourth solution (Section 7.5).
+- **A fine-tuned model**, now (question 9).
+
+**8. Which model and inference optimizations are worthwhile?** [M] The reasoning-effort setting is the one large lever found: in single requests thinking at low effort solves 129 of 161 problems against 100 without, and the default (high) solves 133 for 61% more output tokens, a difference that cannot be told from noise (Section 7.3). ⟨E16: what low effort does in agent runs, with and without the checks.⟩ Sampling settings moved nothing measurable in four variants. Keep the prompt prefix stable and do not send a seed (it disables the prefix cache on this server); keep the number of conversations per model slot at two to four. ⟨E20: context.⟩ Quantization, context size, parallel slots and speculative decoding could not be varied with the access given.
+
+**9. Is model fine-tuning justified?** No, not on this evidence (Section 10): the syntactic costs are removed deterministically; the failures that remain are few and concentrated in two semantic areas for which a paragraph of context has not been tried; the task pool is two orders of magnitude too small; and the published gains from adapters are efficiency inside one frozen harness. The conditions under which a controlled experiment becomes worthwhile are listed in 10.4; the data pipeline for it exists and is verified up to the training step (`training/`).
+
+**10. What is the smallest coherent initial release?** The command-line tool with the checks, the guard and the two tools exactly as evaluated; the Pi extension and the hook command, each with a settings file tested inside the harness it is for; a README; the unit tests and the repair benchmark in CI. Form-level tools, the MCP server and the project map are left out or marked experimental (proposal, §11).
+
+**11. How should it be distributed?** As one Babashka tool (source repository, installable with `bbin` or a package manager; a single uberjar exists), one file per harness (a Pi package; a settings snippet for hook-based harnesses), and the benchmark as a separate directory or repository with a one-command runner for any OpenAI-compatible endpoint. No service, no account, no model download.
+
+**12. How can its effectiveness be verified independently?** By running the benchmark: tasks with hidden tests, the sandboxed runner, the configurations and every analysis script are in `bench/`; Appendix A gives the command for every table; all raw traces of this study are in `results/`. The repair benchmark needs no model at all. The honest test is a second model and a second code base, which this study could not provide.
+
+**13. Why would the Clojure community adopt it?** Because it asks for nothing: no new workflow, no REPL to keep running, no prompt to maintain, no change of harness — the agent's tools look the same and their results get better. Because it is small, has two dependencies the community already trusts, and never changes a file without saying so. And because the claims come with the means to check them.
+
+**14. How can the project remain simple and maintainable?** By keeping the rule that defined the prototype: the core contains only deterministic answers to questions the agent provably has, each one justified by a measurement; nothing that requires the model to change its habits goes into the core; every note the model can see is pinned by a test, and a change of wording is a release; adapters stay thin enough to rewrite in an afternoon when a harness changes its interface.
+
+### 11.2 Roadmap
+
+Ordered by measured impact first, then by information gained per unit of effort.
+
+| # | Item | Why (evidence) | Effort |
+|---|---|---|---|
+| 1 | Package the release of question 10 | turns measured effects into something installable | days |
+| 2 | Run the benchmark with two more local models and one hosted model; add a second code base | every result here is one model on small projects (Section 12.1); the largest uncertainty of the whole study | days |
+| 3 | Bounded execution for anything the agent runs, not only tests and evaluations | hangs are the largest remaining cost in the arms without a REPL (7.1; one storefront run lost to it, 7.7) | days |
+| 4 | Keep automatic verification on after a slow run, with a selection of tests instead of switching itself off | one run lost to the present rule (7.1) | days |
+| 5 | [H] Context for the two semantic areas: one line on `delay` for once-only computation, and an explanation attached to the compiler's `recur` message inside `lazy-seq` | 6 of 20 failed runs (concurrency), 37 compile errors in 13 runs (`recur`); the cheapest test of the largest remaining failure class | days, plus one experiment |
+| 6 | [H] Completion check against the task's stated requirements | 5 of 20 failed runs | 1–2 weeks with evaluation |
+| 7 | Adapters verified inside Claude Code and Codex CLI; OpenCode plugin; ECA hooks | reach; two of three adapter defects were found only inside the harness (7.6) | days each |
+| 8 | Leiningen, Kaocha, shadow-cljs test commands; Windows | reach | weeks |
+| 9 | [H] Fine-tuning study under the conditions of 10.4 | efficiency, not capability | weeks, GPU |
+
+### 11.3 Open hypotheses
+
+⟨List of every [H] in the report with the experiment that would test it.⟩
