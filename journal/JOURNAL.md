@@ -900,3 +900,40 @@ E18 started at 17:05:12: `conv` against `check`, 8 held-out tasks × 3 = 48 runs
 A failing test run of the baseline traces: 3,021 tokens as the runner prints it, 1,064 as the condensed report (35%).
 
 Compact text costs a fifth to a half fewer tokens than the cheapest structured form of the same content; pretty-printing doubles to triples the cost. Per character, EDN and pretty-printed forms tokenize worse than JSON on this model's tokenizer (2.2–2.7 characters per token against 3.0–3.6 for compact JSON).
+
+## 17:13 — E17 result (storefront development tasks, 108 runs)
+
+Complete: 6 arms × 9 tasks × 2 runs, no harness error, 3,131 turns. Tables: `results/tables/e17-*.txt` (generated 17:07 by the unattended script); written up in report Section 7.7 and 8.11. Analysis as planned at 15:37.
+
+| Arm | Passed | Turns | Output tokens | Compute s (median) | Turns on unreadable files | Ended by a limit |
+|---|---|---|---|---|---|---|
+| `conv` | 18/18 | 33.1 | 16,740 | 131 (116) | 4.61 | 8 |
+| `check` | 17/18 | 28.3 | 12,659 | 145 (80) | 1.22 | 5 |
+| `auto` | 17/18 | 26.6 | 13,054 | 100 (92) | 0.78 | 4 |
+| `auto-repl` | 16/18 | 27.5 | 12,593 | 85 (87) | 0.33 | 3 |
+| `auto-repl+map` | 18/18 | 25.1 | 12,398 | 98 (80) | 0.11 | 1 |
+| `cmcp-repl` | 15/18 | 33.4 | 13,718 | 81 (81) | 2.44 | 11 |
+
+**Primary comparisons (each arm against `conv`, paired by task, permutation p)** [M]:
+- pass rate: no arm differs (p from 0.17 to 1.0); the baseline passed everything;
+- output tokens: `check` −24% (p = 0.019), `auto` −22% (0.071), `auto-repl` −25% (0.014), `auto-repl+map` −26% (0.026), `cmcp-repl` −18% (0.079);
+- turns: −14% (0.088), −19% (0.040), −17% (0.082), −24% (0.008), `cmcp-repl` +1% (0.92);
+- turns repairing an unreadable file: −73% (0.021), −83% (0.014), −93% (0.001), −98% (0.001), `cmcp-repl` −47% (0.26);
+- compute seconds: only `cmcp-repl` (−38%, p = 0.025) clears 0.05; the means are dominated by four runs of the concurrency task with hanging shell commands (822 s and 391 s of tool time in `check`, 569 s in `conv`, 232 s in `auto-repl+map`).
+
+**`auto-repl` against `auto-repl+map`**: nothing in passes, turns, tokens (p = 0.50, 0.40, 0.87). Turns before the first change 6.1 → 4.4 (p = 0.006; `scripts/explore_compare.py`, written after the run with the definition of `behaviour.py` — a descriptive measure, not one of the planned ones).
+
+**`cmcp-repl` against `auto-repl`**: +21% turns (p = 0.022), +2.1 turns on unreadable files (p = 0.023), +37% prompt tokens; passes and output tokens do not differ. `clojure_eval` 7.3 calls per run in 16 of 18 runs; `paren_repair` 3 calls in 3 runs, while 7 runs had a project file that did not load.
+
+**Secondary, declared not blind (four tooling arms pooled against `conv`)**: turns −19% (p = 0.004), output tokens −24% (p = 0.002), turns on unreadable files −87% (p < 0.001), pass 94.4% against 100% (p = 0.56).
+
+**Observations** [M]:
+- The turn limit cuts off 8 of 18 baseline runs (all passed at that point) and 12 of 72 runs with checks: the difference in turns is understated.
+- Repairs: 80 in 46 of the 72 runs with checks; 49 in test files, 16 in source files, 15 in code sent to the REPL. Independent reading under way (Opus sub-agent, same brief as for E08).
+- Automatic verification: 433 test runs, 2.3 s on average, never switched off for slowness.
+- Seven failed runs, all read (table in 7.7): 2 × a stray delimiter in an `ns` form that nothing reported (`cmcp-repl`), 2 × a stated requirement misread and confirmed by the model's own tests, 1 × a semantic change with a self-made check that could not fail, 1 × budget lost to hanging shell commands (`check`), 1 × exploration until turn 35 (`cmcp-repl`).
+- Share of exact-text edits without a match by prompt size: 11.8% under 8k (6 of 51), 5.7%, 4.9%, 3.4%, 3.1% up to 48k: no loss of precision with prompt size in the range reached.
+
+**Reading** [J]: the cost effect of the standalone tasks carries over and is larger (and now includes what the model writes); no pass-rate effect, with the point estimate slightly against the arms with checks; nothing added on top of the checks is separable at 18 runs per arm, although every measure orders the arms the same way. The selection rule therefore picks the simplest arm, and E18 tests that arm.
+
+**What I would not claim**: that `auto-repl+map` is better than `check` (not tested; the ordering is suggestive only); that the checks cost passes (4 of 72 against 0 of 18, p = 0.56; none of the four failures is a consequence of a check or a repair, as far as the traces show — to be confirmed by the repair reading).
