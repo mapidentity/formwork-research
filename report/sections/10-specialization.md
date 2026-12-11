@@ -14,6 +14,19 @@ Specialization can only pay where the model, inside the tooling, still spends ef
 - **What remains** after tooling, from the 14 failed runs of the arms with checks on the standalone tasks (Section 7.1): five concurrency failures, five from lazy sequences and their edge cases, four requirements the code does not implement although the task states them. The first two groups *are* Clojure knowledge, of a deeper kind than syntax or names: how reference types and laziness behave, and which idiom makes a problem small (a `delay` in an atom instead of a hand-built protocol; no `recur` across `lazy-seq`). This is the one place where the measurements point at what the model knows about the language. The third group is general attention, not Clojure skill.
 - **Turns** spent on verification that the harness now does anyway are *harness-specific behaviour* — the one thing fine-tuning inside a fixed harness is reported to improve.
 
+The six training objectives the brief names (§18), against these measurements:
+
+| Objective | What the measurements say | Worth training for? |
+|---|---|---|
+| A. Language competence | syntax is handled deterministically; no invented library function in 48 baseline runs; the remaining failures sit in the semantics of laziness and concurrency (10 of 14 in the arms with checks) | the only objective with a measured need, and a narrow one; context first |
+| B. Idiomatic competence | asked to simplify, every passing run removed all state and loops as the reference does; the style linter finds 0.24 new findings per run (7.5) | no measured need beyond two constructs |
+| C. Structural editing competence | an expression-level interface fails on its arguments (31 of 80 applied), text edits with repair do not (7.4) | no: the need disappears with the tooling |
+| D. Tool-use competence | no malformed call in 3,040; offered tools are used inconsistently, but the main effect needs no tool selection (7.1) | no |
+| E. Efficient trajectories | the model spends turns on verification the harness can do; published adapters gained exactly this, inside one harness | the objective with published evidence; needs a frozen harness |
+| F. Self-correction | 114 of 170 repair episodes in early runs were resolved within two turns; the long ones are delimiter spirals, which repair removes | little left to gain |
+
+The data sources, the hazards the brief lists (licensing, contamination, repository-level separation, overfitting, forgetting, adapter portability, inference overhead) and the infrastructure are treated in `training/README.md`; the essentials are in 10.3.
+
 Published evidence, none of it on Clojure (research notes 04 §7):
 
 - An RL-trained LoRA for a 27B model in the Pi harness cut median turns from 59 to 23 and raised the pass rate on 51 tasks from 39.2% to 64.7% with thinking off; the *same base model with thinking at maximum effort* scored 74.5%. The adapter bought efficiency (about a fifth of the generated tokens), not capability. Self-reported; checkpoint chosen partly on the test tasks. [published]
