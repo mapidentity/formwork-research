@@ -1,4 +1,11 @@
-# Report: open items before the final build (state of 15:40)
+# Report: open items before the final build (state of 15:56)
+
+State of the work, for whoever continues: the experiments run unattended (`bench/scripts/programme.sh`,
+log `results/logs/programme.log`): E17 -> selection -> E18 -> E16 + E11 -> E13 -> E14 -> E20, nothing after
+21:00. Tables are regenerated automatically when E17, E18 and the programme end (`results/tables/`).
+For each experiment that has ended: read its tables, read every failed run (`python3 bench/scripts/failures.py
+EXP`, then the traces), write the journal entry, fill the section named below. The held-out task texts
+(`bench/tasks/storefront/sf-03, 05, 07, 09, 11, 14, 15, 17`) may be read only after E18 has ended.
 
 Waiting for results:
 
@@ -14,21 +21,24 @@ Waiting for results:
 
 Independent of results:
 
-- 00 executive summary and title (last).
+- 00 executive summary: written; replace its ⟨SUMMARY-…⟩ passages and delete the version note at the end.
 - 02: "about N million" output tokens -> `python3 scripts/totals.py --md`; appendix A totals table.
 - 11.3 open-hypotheses table; remove the draft marker in 11.
 - Appendix C: statuses of E11, E13, E14, E16, E17, E18, E20.
 - PROPOSAL: roadmap identical to 11.2; §9 section references (7.6, 7.7); §6 defaults follow the E17 selection;
   item "wrapped but not re-indented" replaced by what the repair audit found (opener errors, removed closers).
-- 04-baseline 4.3 row 5 and 7.1: counts of invented names (`results/tables/e08-lint-findings.txt`) — re-read.
-- 10.2: "rare in the traces" (unknown functions, arities, namespaces) — confirm with `taxonomy` tables.
+- Repairs of E17/E18: `python3 bench/scripts/repair_audit.py --show all e17-sf-dev` and read each against the
+  model's text, as done for the standalone tasks (`results/repair-audit/`); brief for a reader in the journal.
 - 07-1: selection paragraph cites 7.3 (E16) and 7.7 (E17) — check wording when both are final.
 - Section 8/11/12: automatic verification that switched itself off after a slow run — count over all experiments.
 - Journal entries owed: E17, E18, E16, E11, E13, E14, E20, format tokens.
 - Final: `sh report/build.sh --strict`; `bb test` in formwork; results committed after a key check; proxy (8089)
   and Pi stub (8097) stopped; report sent to the user.
 
-Done since the last list: Pi extension naming (5.2); README worker advice; 7.2 and 5.3 from the repair audit;
+Done since the last list: number check of the main tables of 4, 7.1, 7.4 (journal 15:54); invented-name counts
+re-read (4.3 row 5, 10.2); 5.8 prototypes table; 11.3 open hypotheses; proposal roadmap aligned.
+
+Done before that: Pi extension naming (5.2); README worker advice; 7.2 and 5.3 from the repair audit;
 E09b closed as incomplete (7.4, appendix C); §14 tool-interface table (7.4); hard cases of structural editing
 (7.4); task coverage (3.1); stopping rules as applied (3.4); training objectives (10.2); patterns table (8.12);
 appendix A commands.
