@@ -107,7 +107,8 @@ for group in sys.argv[1:]:
                     last_visible = False
             v = (e.get("meta") or {}).get("verify")
             if v:
-                if v.get("status") == "pass": last_pass_i = i; last_pass_turn = e.get("turn"); last_visible = True
+                # the automatic run happens after the change it is attached to: i + 0.5
+                if v.get("status") == "pass": last_pass_i = i + 0.5; last_pass_turn = e.get("turn"); last_visible = True
                 elif v.get("status") in ("fail", "load-error", "timeout", "stopped"): last_visible = False
             if e.get("error?") and (e.get("meta") or {}).get("failure"):
                 why = ("path outside the project (scratch file under /tmp)" if "outside the project directory" in res

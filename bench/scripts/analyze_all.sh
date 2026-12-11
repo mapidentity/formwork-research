@@ -46,6 +46,8 @@ if have e08-st && have e08b-st-auto; then
   run e08-lint-findings python3 scripts/lint_findings.py e08-st e08b-st-auto
   run e08-patterns      python3 scripts/patterns.py "conv=$BASE" check=e08-st:check repl=e08-st:repl full=e08-st:full auto=e08b-st-auto:auto auto-repl=e08b-st-auto:auto-repl
   run e08-repair-audit  python3 scripts/repair_audit.py --show none e08-st e08b-st-auto
+  run e08-notes-effect  python3 scripts/notes_effect.py e08-st:check,e08-st:repl,e08-st:full,e08b-st-auto:auto,e08b-st-auto:auto-repl "$BASE"
+  run e08-reader-where  python3 scripts/reader_where.py "$BASE" $A
 fi
 
 # ---- Section 7.3: effort and sampling
@@ -59,6 +61,19 @@ print(" ".join("e16-effort:" + c for c in sorted(seen)))
 EOF
 )
 have e16-effort && run e16-events python3 scripts/events.py e16-effort --failures
+if have e16-effort; then
+  E="e16-effort:conv@low e16-effort:check@low e16-effort:conv@none_t07 e16-effort:check@none_t07"
+  run e16-combined    python3 scripts/combined.py $E conv@high=e08-st:conv check@high=e08-st:check
+  run e16-combined-md python3 scripts/combined.py --md $E conv@high=e08-st:conv check@high=e08-st:check
+  run e16-phases      bb -m bench.analyze phases --exp e16-effort
+  run e16-behaviour   python3 scripts/behaviour.py $E
+  run e16-taxonomy    sh -c 'for c in "$@"; do echo "== $c"; python3 scripts/taxonomy.py "$c"; echo; done' sh $E
+  run e16-reader-where python3 scripts/reader_where.py $E
+  run e16-compare-low  bb -m bench.compare e16-effort:conv@low e16-effort:check@low
+  run e16-compare-none bb -m bench.compare e16-effort:conv@none_t07 e16-effort:check@none_t07
+  run e16-compare-conv bb -m bench.compare e08-st:conv e16-effort:conv@low e16-effort:conv@none_t07
+  run e16-compare-check bb -m bench.compare e08-st:check e16-effort:check@low e16-effort:check@none_t07
+fi
 
 # single-shot experiments (sampling, idiom interventions): paired statistics on the 161 problems
 oneshot() { exp=$1; shift; [ -d "$R/$exp/humaneval-clj-fixed" ] || return 0

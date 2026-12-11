@@ -65,14 +65,22 @@
      :lint-err (double (- (get-in r [:lint :after :error] 0) (get-in r [:lint :before :error] 0)))
      :lint-warn (double (- (get-in r [:lint :after :warning] 0) (get-in r [:lint :before :warning] 0)))})))
 
-(defn load-spec [spec]
-  (let [[exp config] (str/split spec #":")
-        recs (filter #(= config (:config %)) (report/load-runs exp))
-        runs (vec (keep #(run-metrics exp %) recs))]
-    (when (< (count runs) (count recs))
-      (binding [*out* *err*]
-        (println (format "note: %s: %d of %d runs have no trace and are left out" spec (- (count recs) (count runs)) (count recs)))))
-    {:spec spec :runs runs}))
+(defn load-spec
+  "Runs of one arm. `spec` is EXP:CONFIG, or several of them joined by commas (pooled into one
+   arm), optionally named: NAME=EXP:CONFIG,EXP:CONFIG."
+  [spec]
+  (let [[label parts] (if (str/includes? spec "=") (str/split spec #"=" 2) [spec spec])
+        runs (vec (for [part (str/split parts #",")
+                        :let [[exp config] (str/split part #":")
+                              recs (filter #(= config (:config %)) (report/load-runs exp))
+                              runs (keep #(run-metrics exp %) recs)]
+                        :let [_ (when (< (count runs) (count recs))
+                                  (binding [*out* *err*]
+                                    (println (format "note: %s: %d of %d runs have no trace and are left out"
+                                                     part (- (count recs) (count runs)) (count recs)))))]
+                        r runs]
+                    r))]
+    {:spec label :runs runs}))
 
 (def metrics [:pass :turns :out-tok :think-tok :compute-s :gen-s :tool-s :prompt-s :measured-s :in-tok :max-ctx
               :tool-calls :failed-calls :reader-fix-turns :compile-fix-turns :lint-err :lint-warn])
