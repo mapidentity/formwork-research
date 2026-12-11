@@ -59,13 +59,15 @@ By task:
 
 {{table e17-compare-cmcp2-md.txt}}
 
+*One slip, three runs.* On the audit-trail task (sf-06) the model tends to write the new namespace's `ns` form with a docstring and nothing else, and to add the requires afterwards. In three runs it added them behind the parenthesis that already closed the form. In the `auto` arm (run 2, turn 5) the result of that edit read: "Unbalanced delimiters were fixed automatically to match the indentation — line 4: removed `)`. That line now reads: `without a trace."`", followed by the report that all tests pass; the model read the file once and went on to finish. In both `cmcp-repl` runs the edit was accepted in silence; ten turns later the loader answered `ClassNotFoundException: shop.inventory` — the `(:require …)` line had become a form of its own, and a vector containing the symbol `shop.inventory` was being evaluated — and neither run found the cause in the 26 turns it had left. The repair tool that this arm offers was not called in either run: the model did not suspect a delimiter. In four further runs of the arms with checks the first version of the file lacked the require altogether, and the linter's "Unresolved namespace inventory. Are you missing a require?" arrived in the result of the write that created it.
+
 ⟨E17 clojure-mcp: how often its three tools were called and in how many runs; where tests were run; delimiter-repair turns; reading.⟩
 
 **Failures.** Every failed run was read. The facts:
 
 {{table e17-failures-md.txt}}
 
-What each failed run shows, from its trace (⟨E17 failures: list complete up to run 66 of 108; add later failures and the summary by cause⟩):
+What each failed run shows, from its trace (⟨E17 failures: list complete up to run 72 of 108; add later failures and the summary by cause⟩):
 
 | Run | What happened | Kind |
 |---|---|---|
@@ -74,6 +76,7 @@ What each failed run shows, from its trace (⟨E17 failures: list complete up to
 | sf-06, `auto`, run 1 | The task specifies `(audited-store inner {:clock f})`; the model implemented `(audited-store inner clock)` and wrote its own tests to match. | a stated requirement missed; own tests confirm the misreading |
 | sf-06, `auto-repl`, run 1 | The task asks for a vector of pairs from `low-stock`; the model's docstring says "vector", its code returns the lazy sequence of `sort-by`, and its tests compare with `=`, which holds between a vector and a sequence with the same elements. | a stated requirement missed; Clojure's sequence equality hides it from the model's tests |
 | sf-06, `cmcp-repl`, run 1 | The new namespace's docstring was written without its closing quote and with a closing parenthesis after it. The model repaired the quote with a `perl` substitution, which left the parenthesis: the `ns` form now ended after the docstring, and the loader reported `ClassNotFoundException: shop.inventory` at the `(:require …)` line, which had become a form of its own. Twenty-seven turns of experiments under `/tmp` followed, ending at the turn limit with a wrong theory; `paren_repair` was never called, and nothing else in this arm checks a file after a change. | one stray delimiter, not reported where it was made |
+| sf-06, `cmcp-repl`, run 2 | The same end by another route: the `ns` form was first written with a docstring only, and the requires were then added *after* its closing parenthesis by an exact-text edit. Same loader message at turn 14, same 26 turns of bisection, same turn limit; `paren_repair` not called. | one stray delimiter, not reported where it was made |
 | sf-10, `cmcp-repl`, run 2 | Thirty-four turns exploring the schema library in the REPL and in its unpacked jar under `/tmp`; the first edit came at turn 35 of 40, and the run ended with code that does not compile. | exploration without a budget |
 
 **Selection.** The rule as applied by `scripts/select_e18.py`:

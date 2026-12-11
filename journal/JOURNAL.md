@@ -830,7 +830,7 @@ Also fixed: `analyze_all.sh` called `idiom_oneshot.clj` with a flag the script n
 
 Also seen in a trace (E17 `cmcp-repl`, sf-06): `ps aux` shows a sandbox user the harness's command line, with the experiment's name and the names of its arms. Nothing about tasks, tests or solutions is in any command line, and the key is not (it is read from a root-only file); process listings of other users should still be hidden in a proper sandbox (`hidepid`). Recorded as a limitation.
 
-## 16:20 — result of the independent number check (Sections 8, 7.5, agent-run part of 7.2, 4.3)
+## 16:15 — result of the independent number check (Sections 8, 7.5, agent-run part of 7.2, 4.3)
 
 A sub-agent on another model checked about 340 numeric claims against tables, raw runs and traces: 7.5 (105 claims) and 7.2 (42) without a discrepancy; Section 8: 6 mismatches and 2 claims without a source; 4.3: 2 mismatches and 1 without a source. I re-derived each one before changing the text; all eleven were right or partly right:
 
