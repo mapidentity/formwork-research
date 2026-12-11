@@ -1207,7 +1207,38 @@ So the idiom problem that the measurements show is not "Java in parentheses" —
 
 #### Which intervention changes the code? (E14)
 
-⟨E14: the first 81 problems × default / skill text in the system prompt / four worked examples / a second request with splint's findings (only when there are any) / a second request asking for a review. Table: passing, findings per solution, loops, lines, output tokens; paired comparisons. Reading.⟩
+**Design.** The first 81 problems of the repaired HumanEval-Clojure set (Section 3.3), one request each at low reasoning effort, in five variants:
+
+| Variant | What is added |
+|---|---|
+| `low` | nothing (the comparison) |
+| `low+skill` | seven lines on idiomatic Clojure in the system prompt, of the kind a skill or a project's agent instructions carry (1.1k characters) |
+| `low+examples` | five before/after pairs in the system prompt (1.0k characters) |
+| `low+lint` | a second request that hands back splint's findings on the first answer, with the suggested form — only when there are findings |
+| `low+review` | a second request asking the model to review its answer for simplicity and idiom, for every problem |
+
+Measured per variant: hidden tests passed; for the passing solutions splint findings, explicit loops, lines and nesting; output tokens including the second request. The comparison that matters is paired by problem (McNemar's exact test on pass; the share of passing solutions with at least one finding).
+
+*The tables below are generated from whatever had been recorded when this report was built; the status table of Appendix C says how many of the 405 requests of the design that is. A variant with fewer than 81 problems is incomplete, and no reading is given for it.*
+
+```text
+variant                    n  pass%         95% CI   out-tok     think  tok/item  stages
+low                       56   82.1   70.2–90.0       29937     20932       535  {"compile" 2, "pass" 46, "read" 1, "test-error" 2, "test-fail" 4, "timeout" 1}
+
+paired comparisons (McNemar exact):
+```
+
+```text
+variant                                          n   pass   reads | means over PASSING solutions: splint / kondo warn / state / loops / loc / depth / defs / out-tok   [share of passing solutions with ≥1 splint finding | loop | state op]
+e14-idiom/humaneval-clj-fixed/low               56  82.1%   98.2% |  0.41 /  0.04 /  0.00 /  0.70 /  13.7 /  5.9 / 1.07 /    582   [34.8% | 32.6% |  0.0%]
+
+most frequent splint rules in passing solutions:
+  e14-idiom/humaneval-clj-fixed/low            style/apply-str 5, style/apply-str-reverse 3, style/filter-vec-filterv 3, style/prefer-clj-math 2, style/prefer-clj-string 1, lint/identical-branches 1, style/neg-checks 1, lint/into-literal 1
+
+written /workspace/results/e14-idiom/idiom-oneshot.edn
+```
+
+⟨E14: reading — what each intervention changes in findings, loops and lines, what it costs in tokens and in passes.⟩
 
 #### What follows [J]
 
@@ -1529,7 +1560,7 @@ The rule selects `check`: `auto-repl+map` has one pass more and 2% fewer tokens,
 
 **Why.** Everything up to here was measured on tasks that were also used to build and tune the tools. Eight storefront tasks (four labelled validation, four test) were set aside when the tasks were written; until this experiment no model run used them and the supervisor did not read them. They were validated mechanically by the same script as all tasks (hidden tests fail on the starting state and pass on the reference solution). Because no design decision was taken between validation and test tasks, the two groups are evaluated together.
 
-**Design, fixed in advance** (journal 12:50, 13:21, 13:27, 14:22): two arms — the baseline `conv` and the configuration selected by E17 — × 8 tasks × 3 runs = 48 runs, interleaved, four workers, default reasoning effort, the budgets of Section 3.4. Run once; not repeated, not extended, no arm added, whatever the result. Analysis as for E08: paired by task, t-intervals over tasks and a permutation test within tasks; every failed run read.
+**Design, fixed in advance** (journal 12:50, 13:21, 13:27, 14:22): two arms — the baseline `conv` and the configuration selected by E17, which turned out to be `check` (the checks on every change and nothing else: no automatic test run, no added tool, no map) — × 8 tasks × 3 runs = 48 runs, interleaved, four workers, default reasoning effort, the budgets of Section 3.4. Run once; not repeated, not extended, no arm added, whatever the result. Analysis as for E08: paired by task, t-intervals over tasks and a permutation test within tasks; every failed run read.
 
 **How it is read**, written down before the first run (journal 16:18). Four measures, each for the selected configuration against the baseline, paired by task: turns spent repairing an unreadable file, turns per run, output tokens per run, pass rate. A measure is *confirmed* if its direction is the one seen on the development tasks and the permutation p is below 0.05; *same direction, not established* if the direction agrees and p is 0.05 or more; *not confirmed* if the direction is the opposite. No improvement of the pass rate is claimed in advance. Compute seconds are reported but not used for the verdict, because single hanging commands dominate them. Runs that end at the 40-turn limit count as 40 turns, which understates the turns of whichever arm hits the limit more often.
 
@@ -1790,7 +1821,16 @@ The brief names nine places where a responsibility can live (§19). The allocati
 
 ### 9.3 Conclusion
 
-⟨to be written from the results: which architecture; why not the others; what of A and C is kept as an optional layer.⟩
+**B, the feedback layer on the harness's own tools, is the architecture the measurements support.** [M for the numbers cited, J for the choice]
+
+- *It is where the measured effect is.* The whole of the demonstrated saving — unreadable files, a fifth of the turns and a quarter of the output on the larger project — is produced by the part that needs no decision from the model (the arm `check`), and nothing that was added to it could be separated from it at the sample sizes used here (7.1, 7.7). ⟨E18: whether the held-out tasks confirm it.⟩
+- *A, tools on offer, delivers what the model reaches for and no more.* The model used an evaluation tool readily under both servers (16 of 18 runs) and a repair tool rarely (3 runs, with 7 runs in need of it), so clojure-mcp's REPL profile made runs cheaper in compute time and left their length at the baseline's (7.7). ⟨E11: the standalone tasks and the full tool set.⟩ What A adds to B is real and optional: evaluation in the running process is the one tool this model adopts by itself, and it removes the hanging shell experiments that cost the baseline most of its tool time (7.1). It belongs in the product as an optional tool, not as the mechanism.
+- *C, a harness of its own, is not supported by anything measured.* Its two distinctive ingredients were tested in isolation. Form-addressed editing is less reliable for this model than the exact-text edit it already knows (80% against 90% of single edits at default effort; expression replacement 23%; 7.4), and was used in 10 of 24 runs when offered (7.1). A structural context engine, in its cheapest form of a generated map, shortened the search by 1.7 turns and did not change a run measurably (7.7). Against that stands the cost of maintaining an agent loop, providers, sessions and a user interface. What is kept of C is small: the outline that generates the map, and form-level tools behind a switch for models that can use them.
+- *D, a specialized model on top of B, could not be tried and is not justified yet* (Section 10): B removes the syntactic costs that training would target, and the failures that remain are few, semantic and spread over tasks.
+
+[J] The order of the four is therefore not a ranking of ideas but of who has to act. Help that rides on results the model reads anyway is used every time; help that must be chosen is used when the model thinks of it; help that replaces a habit the model was trained on has to beat that habit first. For a model of this size the first kind is the one to build, and it is also the cheapest of the four to build and to keep working: about 3,000 lines and one small adapter per harness.
+
+[H] The boundary can move. A model that selects tools more reliably shifts value from B to A; a model trained on form-addressed edits would change the verdict on C's editing interface. The benchmark is published with the layer so that both can be re-measured rather than argued.
 
 
 ## 10. Model specialization
@@ -2187,7 +2227,7 @@ Runners skip what a results file already contains, so every command can be inter
 | E19 | `bb -m bench.oneshot --exp e19-sampling --dataset humaneval-clj-fixed --variants none,none+t07,none+nt,low+t06` |
 | E14 | `bb -m bench.oneshot --exp e14-idiom --dataset humaneval-clj-fixed --variants low,low+skill,low+examples,low+lint,low+review` |
 | E17 | `bb -m bench.run run --exp e17-sf-dev --configs conv,check,auto,auto-repl,auto-repl+map,cmcp-repl --tasks 'sf-*' --split dev --reps 2 --workers 4` |
-| E18 | `python3 scripts/select_e18.py` prints the arm selected on the development tasks (Section 7.7 gives its output); then, with that arm in place of `ARM`, `bb -m bench.run run --exp e18-sf-heldout --configs conv,ARM --tasks 'sf-03*,sf-05*,sf-09*,sf-14*,sf-07*,sf-11*,sf-15*,sf-17*' --reps 3 --workers 4` |
+| E18 | `python3 scripts/select_e18.py` prints the arm selected on the development tasks (Section 7.7 gives its output); then, with that arm in place of `ARM` (here `check`), `bb -m bench.run run --exp e18-sf-heldout --configs conv,ARM --tasks 'sf-03*,sf-05*,sf-09*,sf-14*,sf-07*,sf-11*,sf-15*,sf-17*' --reps 3 --workers 4` |
 | E16 | `bb -m bench.run run --exp e16-effort --configs 'conv@low,check@low,conv@none_t07,check@none_t07' --tasks 'st-*' --reps 2 --workers 2` |
 | E11 | `bb -m bench.run run --exp e11-cmcp-st --configs cmcp-repl,cmcp-full --tasks 'st-*' --reps 2 --workers 2` (needs the clojure-mcp server jar; `bench/README.md`) |
 | E13 | `bb -m bench.pi run --exp e13-pi-st --tasks 'st-*' --reps 1 --workers 2` and the same with `--extension /workspace/formwork/adapters/pi/formwork-next.ts --jvm-guard true` (needs Pi and the key-injecting proxy, `scripts/model_proxy.sh start`) |

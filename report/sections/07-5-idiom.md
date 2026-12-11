@@ -54,7 +54,25 @@ So the idiom problem that the measurements show is not "Java in parentheses" —
 
 #### Which intervention changes the code? (E14)
 
-⟨E14: the first 81 problems × default / skill text in the system prompt / four worked examples / a second request with splint's findings (only when there are any) / a second request asking for a review. Table: passing, findings per solution, loops, lines, output tokens; paired comparisons. Reading.⟩
+**Design.** The first 81 problems of the repaired HumanEval-Clojure set (Section 3.3), one request each at low reasoning effort, in five variants:
+
+| Variant | What is added |
+|---|---|
+| `low` | nothing (the comparison) |
+| `low+skill` | seven lines on idiomatic Clojure in the system prompt, of the kind a skill or a project's agent instructions carry (1.1k characters) |
+| `low+examples` | five before/after pairs in the system prompt (1.0k characters) |
+| `low+lint` | a second request that hands back splint's findings on the first answer, with the suggested form — only when there are findings |
+| `low+review` | a second request asking the model to review its answer for simplicity and idiom, for every problem |
+
+Measured per variant: hidden tests passed; for the passing solutions splint findings, explicit loops, lines and nesting; output tokens including the second request. The comparison that matters is paired by problem (McNemar's exact test on pass; the share of passing solutions with at least one finding).
+
+*The tables below are generated from whatever had been recorded when this report was built; the status table of Appendix C says how many of the 405 requests of the design that is. A variant with fewer than 81 problems is incomplete, and no reading is given for it.*
+
+{{pre e14-idiom-stats.txt}}
+
+{{pre e14-idiom-metrics.txt}}
+
+⟨E14: reading — what each intervention changes in findings, loops and lines, what it costs in tokens and in passes.⟩
 
 #### What follows [J]
 
