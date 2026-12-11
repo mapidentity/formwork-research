@@ -766,3 +766,26 @@ Delegated at 14:53 to a sub-agent (no model calls, read-only on `/workspace`, sc
 - Not done: the same reading for the repairs of E16, E17 and E18. `repair_audit.py` lists them; they are counted, and read only where a run failed.
 
 [J] What this says about the design: the rule "indentation decides, and the change is always shown" held. The four cases are not closer errors, and the note is what kept them cheap. A candidate change for later — when a closer is *removed*, say that a missing opener would look the same — is not made now (no tool change while evaluation experiments run).
+
+## E09b — closed incomplete (15:40)
+
+Question: is E09 biased against interfaces that need several calls, because a trial is one response and the model was not told? Design: the E09 trials for `edit`, `lines`, `form`, `sexp` × thinking off / default, with one added sentence saying that this single response is all it gets. 146 of 320 trials were recorded before the queue was stopped at 14:40; it is not resumed (decision of 15:05). The recorded trials are the first in queue order, not a random half.
+
+[M] Paired with the same items and settings of E09 (`results/tables/e09b-edit-oneresponse-summary.txt`, ad-hoc pairing):
+
+| interface | thinking | items | E09 passed | E09b passed |
+|---|---|---|---|---|
+| `edit` | off | 21 | 13 | 16 |
+| `edit` | default | 21 | 20 | 21 |
+| `lines` | off | 19 | 15 | 16 |
+| `lines` | default | 16 | 14 | 16 |
+| `form` | off | 18 | 14 | 15 |
+| `form` | default | 16 | 13 | 15 |
+| `sexp` | off | 18 | 8 | 4 |
+| `sexp` | default | 17 | 4 | 3 |
+
+- `edit`, `lines`, `form` together: 89 → 99 of 111; 12 items gained, 2 lost; exact McNemar p = 0.013. This comparison was chosen after looking at the table, on an incomplete design; each trial is a single sample at temperature 1.0. Reported as an indication, not a result.
+- The number of calls did not change: `edit` without thinking made one call in all 21 trials of both experiments. The three items it gained (two changed-argument items, one `let` binding) were solved with a single, more complete call.
+- `sexp` is not rescued: 12 → 7 of 35; 28 of its 35 trials still fail to apply, 27 of them because `old` is not a complete expression.
+
+[J] Reading for the report: the ranking of E09 stands; E09's protocol understates the text-based interfaces by a few points; the expression interface fails for a reason the instruction cannot touch.

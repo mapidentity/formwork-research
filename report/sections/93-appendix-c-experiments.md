@@ -15,7 +15,7 @@ Every experiment that produced data, including those stopped early and those sup
 | E08 | the ablation, final tools | `conv`, `check`, `repl`, `full` × 8 × 3, interleaved | done (96 runs; paused and resumed once: the first 50 runs and the last 46 ran on two code versions) | 7.1 |
 | E08b | does automatic verification add to it | `auto`, `auto-repl` × 8 × 3 | done (48 runs) | 7.1 |
 | E09 | edit interfaces in isolation | 40 edit items × 6 interfaces × none / high; one request each | done (480 trials) | 7.4 |
-| E09b | is E09 biased against interfaces that need several calls | 40 items × `edit`, `sexp`, `lines`, `form` × none / high, the model told that it has one response | ⟨status⟩ | 7.4 |
+| E09b | is E09 biased against interfaces that need several calls | 40 items × `edit`, `sexp`, `lines`, `form` × none / high, the model told that it has one response | **incomplete: 146 of 320 trials**; stopped when the slot was given to E17 and E18, not resumed; reported as partial | 7.4 |
 | E09c | do the non-thinking sampling settings hurt exact-text edits | 40 items × `edit`, `write` × two sampling variants, thinking off | done (160 trials; one further trial, on a smoke item that a first start without item filter included, is in the file and not used) | 7.3 |
 | E10 | does the Pi arm work | 2 smoke runs, stub scenarios | done (not evidence) | 7.6 |
 | E11 | does clojure-mcp already solve it | `cmcp-repl`, `cmcp-full` × 8 × ⟨reps⟩ | ⟨status⟩ (paused once for server load) | 7.6 |
