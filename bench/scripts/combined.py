@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Combined cost metrics per configuration, failed runs included in the cost (RESEARCH.md §22).
 
-  python3 scripts/combined.py NAME=EXP:CONFIG[,EXP:CONFIG…] …      (NAME= is optional)
+  python3 scripts/combined.py NAME=EXP:CONFIG[#GIT][,EXP:CONFIG…] …      (NAME= is optional;
+                                             #GIT keeps only the runs made by that commit)
 
 Pooled over runs (not task means; use bench.compare for paired statistics):
   pass rate with Wilson interval; turns, output tokens, evaluated prompt tokens and compute
@@ -30,10 +31,12 @@ for arg in sys.argv[1:]:
              regress=0, diff=0, first_ctx=0, max_ctx=0, limit=0)
     for spec in specs.split(","):
         exp, cfg = spec.split(":")
+        cfg, _, git = cfg.partition("#")          # EXP:CONFIG#GIT = only runs made by that commit
         root = f"/workspace/results/{exp}"
         recs = {}
         for line in open(f"{root}/runs.jsonl"):
             r = json.loads(line)
+            if git and (r.get("code") or {}).get("git") != git: continue
             if r["config"] == cfg: recs[(r["task"], r["rep"])] = r
         for (task, rep), r in recs.items():
             t = r["totals"]

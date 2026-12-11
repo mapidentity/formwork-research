@@ -1,10 +1,12 @@
 ;; Paired statistics for single-shot experiments.
 ;; Usage: bb scripts/oneshot_stats.clj <exp> <dataset> <variant> <variant> ...
+;; A variant may name another experiment: OTHER-EXP/variant (pairs by problem name).
 (require '[cheshire.core :as json] '[clojure.java.io :as io] '[clojure.string :as str])
 
 (defn load-items [exp dataset v]
-  (with-open [r (io/reader (str "/workspace/results/" exp "/" dataset "/" v "/items.jsonl"))]
-    (into {} (map (fn [l] (let [m (json/parse-string l true)] [(:name m) m]))) (line-seq r))))
+  (let [[exp v] (if-let [[_ e v'] (re-matches #"([^/]+)/(.+)" v)] [e v'] [exp v])]
+   (with-open [r (io/reader (str "/workspace/results/" exp "/" dataset "/" v "/items.jsonl"))]
+    (into {} (map (fn [l] (let [m (json/parse-string l true)] [(:name m) m]))) (line-seq r)))))
 
 (defn wilson [k n]
   (if (zero? n) [0.0 0.0]
@@ -23,21 +25,21 @@
 
 (let [[exp dataset & variants] *command-line-args*
       data (into {} (map (fn [v] [v (load-items exp dataset v)])) variants)]
-  (println (format "%-10s %5s %6s %14s %9s %9s %9s  %s" "variant" "n" "pass%" "95% CI" "out-tok" "think" "tok/item" "stages"))
+  (println (format "%-22s %5s %6s %14s %9s %9s %9s  %s" "variant" "n" "pass%" "95% CI" "out-tok" "think" "tok/item" "stages"))
   (doseq [v variants
           :let [items (vals (get data v))
                 n (count items) k (count (filter :pass items))
                 [lo hi] (wilson k n)
                 out (reduce + (keep #(get-in % [:usage :completion]) items))
                 think (reduce + (keep #(get-in % [:usage :reasoning]) items))]]
-    (println (format "%-10s %5d %6.1f %6.1f–%-6.1f %9d %9d %9.0f  %s" v n (* 100.0 (/ k (max n 1))) lo hi out think (/ (double out) (max n 1))
+    (println (format "%-22s %5d %6.1f %6.1f–%-6.1f %9d %9d %9.0f  %s" v n (* 100.0 (/ k (max n 1))) lo hi out think (/ (double out) (max n 1))
                      (pr-str (into (sorted-map) (frequencies (map :stage items)))))))
   (println "\npaired comparisons (McNemar exact):")
   (doseq [[a b] (for [i (range (count variants)) j (range (inc i) (count variants))] [(nth variants i) (nth variants j)])
           :let [names (filter (get data b) (keys (get data a)))
                 only-a (count (filter #(and (:pass (get-in data [a %])) (not (:pass (get-in data [b %])))) names))
                 only-b (count (filter #(and (:pass (get-in data [b %])) (not (:pass (get-in data [a %])))) names))]]
-    (println (format "  %-8s vs %-8s  only-%s=%d only-%s=%d  p=%.4f" a b a only-a b only-b (binom-two-sided only-a only-b))))
+    (println (format "  %-22s vs %-22s  n=%d  only-first=%d only-second=%d  p=%.4f" a b (count names) only-a only-b (binom-two-sided only-a only-b))))
   (when (:category (first (vals (get data (first variants)))))
     (println "\nby category (pass/n):")
     (let [cats (sort (distinct (map :category (vals (get data (first variants))))))]

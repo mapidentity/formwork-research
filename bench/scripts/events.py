@@ -47,6 +47,7 @@ for cfg in sorted(by_cfg):
     checks = collections.Counter(); verify = collections.Counter(); verify_ms = []
     verify_chars = 0; own_after_verify = 0
     repairs = []; examples = {}
+    repl = collections.Counter(); green_in_repl_red_fresh = 0
     for r in rs:
         seen = set()
         for e in trace(r):
@@ -60,6 +61,13 @@ for cfg in sorted(by_cfg):
             elif name == "bash" and re.search(r"(?:^|[\s;&|(])(?:clojure|clj|bb|java)\s", cmd): evals["bash (clojure/bb …)"] += 1
             if name == "clj_test": tests["clj_test"] += 1
             if name in ("clj_eval", "clojure_eval"): evals[name] += 1
+            if meta.get("repl"):
+                repl["calls"] += 1
+                if meta.get("reloaded"): repl["calls that first reloaded changed namespaces"] += 1; repl["namespaces reloaded"] += meta.get("reloaded") or 0
+                if meta.get("reload-errors"): repl["reloads that failed (reported to the model)"] += 1
+                if meta.get("stopped"): repl[f"stopped: {meta.get('stopped')}"] += 1
+                if "REPL was restarted" in res: repl["REPL restarted (state lost, said so)"] += 1
+                if meta.get("code-repaired"): repl["code repaired before evaluation"] += 1
             st = meta.get("check-status")
             for s in (st if isinstance(st, list) else [st]):
                 if s: checks[f"{name}:{s}"] += 1
@@ -72,12 +80,24 @@ for cfg in sorted(by_cfg):
                 verify[v.get("status")] += 1; verify_ms.append(v.get("ms") or 0); verify_chars += v.get("note-chars") or 0
                 examples.setdefault(v.get("status"), res[res.find("Tests were run automatically"):][:500])
         for t in seen: runs_with[t] += 1
+        # false confidence: the agent's last clj_test run was green, the hidden tests are not
+        last_repl_test = None
+        for e in trace(r):
+            if e.get("type") == "tool" and e.get("name") == "clj_test":
+                last_repl_test = e
+        if last_repl_test is not None and not r.get("pass"):
+            m = re.search(r"(\d+) failures?, (\d+) errors?", str(last_repl_test.get("result")))
+            if (m and m.group(1) == "0" and m.group(2) == "0") or re.search(r"[Aa]ll \d+ (?:tests )?pass", str(last_repl_test.get("result"))):
+                green_in_repl_red_fresh += 1
     print(f"\n== {cfg}: {n} runs, {sum(1 for r in rs if r.get('pass'))} passed")
     print("  tools per run: " + ", ".join(f"{t} {c / n:.1f} ({runs_with[t]}/{n} runs)" for t, c in tools.most_common()))
     print("  tests started through: " + (", ".join(f"{k} {v / n:.2f}/run" for k, v in tests.most_common()) or "-"))
     print("  code run through: " + (", ".join(f"{k} {v / n:.2f}/run" for k, v in evals.most_common()) or "-"))
     if checks:
         print("  checks: " + ", ".join(f"{k} {v}" for k, v in sorted(checks.items())))
+    if repl:
+        print("  REPL: " + ", ".join(f"{k} {v}" for k, v in repl.most_common()) +
+              f"; runs whose last clj_test run was green but whose hidden tests failed: {green_in_repl_red_fresh}")
     if verify:
         print(f"  verify: {sum(verify.values()) / n:.1f} automatic test runs per run ({dict(verify)}), mean {sum(verify_ms) / max(1, len(verify_ms)) / 1000:.1f} s, {verify_chars / n:.0f} note characters per run")
     if "--verify-notes" in flags:

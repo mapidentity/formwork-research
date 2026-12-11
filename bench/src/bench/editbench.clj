@@ -164,7 +164,11 @@
 (def variants
   {"none" {:reasoning_effort "none"}
    "low" {:reasoning_effort "low"}
-   "high" {}})
+   "high" {}
+   ;; thinking off with the model card's non-thinking sampling, without and with its presence
+   ;; penalty (the server keeps thinking-mode sampling when thinking is off; journal, E19)
+   "none+t07" {:reasoning_effort "none" :temperature 0.7 :top_p 0.8 :top_k 20}
+   "none+nt" {:reasoning_effort "none" :temperature 0.7 :top_p 0.8 :top_k 20 :presence_penalty 1.5}})
 
 (def system-prompt
   "You are an expert Clojure developer making one precise change to one file. Make the change with the provided tool; do not reply with code in your message. Change only what the task requires and keep everything else exactly as it is.")
