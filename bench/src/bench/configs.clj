@@ -195,12 +195,22 @@
         (str (subs prompt 0 i) section (subs prompt i))
         (str prompt section)))))
 
-(def efforts #{"none" "low" "high" "xhigh"})
+(def efforts
+  "Reasoning effort (and, for thinking off, optionally the sampling settings) by modifier id.
+   The server keeps its thinking-mode sampling (temperature 1.0, top_p 0.95) when thinking is
+   off; `none_t07` and `none_nt` set what the model card recommends for non-thinking mode,
+   without and with its presence penalty (journal, E19)."
+  {"none" {:reasoning_effort "none"}
+   "low" {:reasoning_effort "low"}
+   "high" {:reasoning_effort "high"}
+   "xhigh" {:reasoning_effort "xhigh"}
+   "none_t07" {:reasoning_effort "none" :temperature 0.7 :top_p 0.8 :top_k 20}
+   "none_nt" {:reasoning_effort "none" :temperature 0.7 :top_p 0.8 :top_k 20 :presence_penalty 1.5}})
 
 (defn get-config
   "A configuration by id: `base`, optionally followed by modifiers -
      +map       project map in the system prompt
-     @effort    reasoning effort (none, low, high, xhigh) instead of the server default
+     @effort    reasoning effort (none, low, high, xhigh; none_t07, none_nt) instead of the server default
    e.g. `repl+map`, `conv@low`, `auto-repl+map@none`."
   [id]
   (let [[_ base map? effort] (re-matches #"([^+@]+)(\+map)?(?:@(\w+))?" id)
@@ -211,4 +221,4 @@
       (throw (ex-info (str "Unknown reasoning effort: " effort) {})))
     (cond-> (assoc config :id id)
       map? (update :system with-map)
-      effort (assoc-in [:params :reasoning_effort] effort))))
+      effort (update :params merge (efforts effort)))))

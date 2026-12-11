@@ -1,0 +1,79 @@
+# AI-assisted Clojure development with a local model — research workspace
+
+This repository is the outcome of the research mission in `RESEARCH.md`: what does a locally
+hosted open-weight model need in order to develop correct, simple, idiomatic Clojure with the
+least intelligence, context, computation and correction — measured, not assumed.
+
+| deliverable | where |
+|---|---|
+| A. Research report | `report/REPORT.md` |
+| B. Experimental results | `results/` (raw runs: every request, response, tool result, diff, hidden-test output), `journal/JOURNAL.md` (chronological record with all numbers and decisions) |
+| C. Experimental software | `bench/` (benchmark, sandboxed runner, instrumentation, analysis), `formwork/` (the tool prototype: library, CLI, harness adapters, MCP server), `training/` (data pipeline for model specialization; no model was trained) |
+| D. Open-source product proposal | `report/PROPOSAL.md` |
+| E. Model specialization artifacts | `training/` — pipeline and assessment only; the report explains why no adapter was produced |
+| Desk research | `research/prior-art/` (four source-level reports), condensed in the report's prior-art section |
+
+## Layout
+
+```
+bench/        tasks (8 standalone projects, 17 storefront tasks with dev/val/test split, 40 edit items),
+              datasets (HumanEval-Clojure repaired, evaluation-prediction probe), harness (agent loop,
+              sandbox, configurations), runners (bench.run, bench.oneshot, bench.editbench, bench.pi),
+              analysis (bench.compare, bench.analyze, scripts/)
+formwork/     src/ (≈2,300 lines of Clojure for Babashka), resources/ (code that runs inside project
+              JVMs), adapters/ (Pi extension, hook settings for Claude-Code-style harnesses, Qwen Code),
+              test/
+training/     build_dataset.clj, mutants.clj, train_unsloth.py (not executed), README.md
+report/       REPORT.md, PROPOSAL.md, sections/
+journal/      JOURNAL.md
+research/     prior-art/01…04
+results/      one directory per experiment (eNN-name): runs.jsonl + per-run trace, messages, diff, metrics
+```
+
+`vendor/` (clones of third-party projects that were read, not modified) and `models.json`
+(endpoint and key of the model server) are not part of the repository.
+
+## Reproducing the measurements
+
+Requirements: Linux, root (the runner creates one unprivileged user per worker), a JDK
+(developed with Temurin 25), Clojure CLI 1.12, Babashka 1.13, clj-kondo, Python 3; an OpenAI-compatible endpoint with tool
+calling, described in a Pi-style `models.json` (path in `BENCH_MODELS_JSON`, default
+`/workspace/models.json`).
+
+```sh
+cd bench
+bb -m bench.run validate                       # every task: hidden tests fail before, pass with the reference
+bb -m bench.run list                           # tasks with tier, category, split
+bb -m bench.oneshot --exp my-e01 --dataset humaneval-clj-fixed --variants none,low,high --workers 2
+bb -m bench.run run --exp my-e08 --configs conv,check,repl,full,auto,auto-repl \
+     --tier agentic --tasks 'st-*' --reps 3 --workers 6
+bb -m bench.compare my-e08:conv my-e08:check my-e08:auto-repl     # paired by task, bootstrap intervals
+bb -m bench.analyze phases --exp my-e08                           # where the turns went
+python3 scripts/combined.py conv=my-e08:conv auto-repl=my-e08:auto-repl
+python3 scripts/taxonomy.py my-e08:conv
+bb scripts/repair_bench.clj 400                                   # repair accuracy, no model needed
+bb -m bench.editbench run --exp my-e09 --ifaces write,edit,form,sexp,patch,lines --variants none,high
+```
+
+Each experiment's exact command line is in its journal entry. Runs are resumable: a runner
+skips what `results/<exp>/runs.jsonl` already contains.
+
+Cost on the machine used here (one model slot, ≈200 tokens/s): about 20 model requests per
+minute whatever the number of workers; a standalone-task run takes 15 turns on average.
+Keep the number of simultaneous agent conversations at or below about eight — beyond that the
+server's prefix cache starts to miss and throughput falls (journal, method notes).
+
+## Using the tool prototype
+
+See `formwork/README.md`. In short: `formwork guard on` once per user; the Pi extension or
+the hook settings for your harness; nothing to configure per project.
+
+## Honesty notes
+
+- Everything labelled [M] in the report and journal was measured here; [J] is judgment,
+  [H] an untested hypothesis. Components that were not run are marked as such where they
+  are described (e.g. the Claude Code hook settings, the training script).
+- The experimental subject is one model in one quantization on one server. The benchmark is
+  small. The report's limitations section says what that does and does not support.
+- The validation and test tasks of the storefront were not run or inspected before the final
+  evaluation.

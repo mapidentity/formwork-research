@@ -124,6 +124,8 @@
         total (count jobs)
         n-done (atom 0)]
     (fs/create-dirs (fs/path results-root exp))
+    ;; taken now, not when the first run finishes: sources edited in between are not what this process runs
+    (force code-version)
     (println (format "[%s] %d jobs (%d tasks × %d configs × %d reps), %d workers" exp total (count tasks) (count configs) reps workers))
     (doseq [w (range (+ 1 worker-offset) (+ 1 worker-offset workers))] (sb/ensure-user! w))
     (let [futs (doall

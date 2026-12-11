@@ -592,6 +592,7 @@
         total (count jobs)
         n-done (atom 0)]
     (fs/create-dirs (fs/path run/results-root exp))
+    (force run/code-version)
     (println (format "[%s] %d jobs (%d tasks × %s × %d reps), %d workers, Pi %s on Node %s, limit %d s"
                      exp total (count tasks) config reps workers (:version static) (:node static) limit-s))
     (let [futs (doall

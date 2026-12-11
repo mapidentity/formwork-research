@@ -278,7 +278,10 @@
               :usage (:usage resp) :wall-ms (Math/round (double (or (:wall-ms resp) 0)))
               :finish (:finish resp) :calls (count calls)
               :arg-chars (reduce + (map #(count (get-in % [:function :arguments] "")) (get-in resp [:message :tool_calls])))
-              :file-chars (count text)}]
+              :file-chars (count text)
+              ;; the calls as the model made them, for reading failures afterwards
+              :tool-calls (mapv (fn [c] {:name (get-in c [:function :name]) :arguments (get-in c [:function :arguments])})
+                                (get-in resp [:message :tool_calls]))}]
     (cond
       (:error resp) (assoc base :outcome :llm-error :pass-raw false :pass-repaired false :error (:error resp))
       (empty? calls) (assoc base :outcome :no-call :pass-raw false :pass-repaired false)
