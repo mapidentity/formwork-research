@@ -602,3 +602,31 @@ Limits: 8 symptom-style tasks from one small project; the reference solution is 
 Side effect to remember when reading run times [M]: the embedding run occupied most of the 24 cores from about 14:11 to 14:14 (load average 16) while E08, E08b, E09c and E19 were running; tool times of agent runs in that window may be inflated. Another reason to read cost through medians and through generation time, which does not depend on the sandbox CPU.
 
 **14:22 — Plan amendment before E08 is complete: the arm E08 selects goes into E17.** The storefront experiment (E17) was planned with five arms (`conv`, `auto`, `auto-repl`, `auto-repl+map`, `cmcp-repl`) on the assumption that one of the automatic-verification arms would come out of E08/E08b as the best. The partial counts no longer make that certain (`check` 21 of 22 so far, with fewer output tokens per run than `auto-repl`). Rule, fixed now: if the selection rule of 12:50 ("`auto-repl` unless another arm has both a higher pass count and fewer output tokens per run"; among several such arms the one with the highest pass count, then the fewest output tokens) picks an arm that is not in E17, that arm is added to E17 as a sixth arm (+18 runs) and becomes a candidate for the held-out evaluation under the rule already fixed for it (highest pass count on the storefront development tasks; within one pass the fewer output tokens per run; within 5% the simpler). E16's tooling arm is the selected arm, as registered. Mechanical check done: `check` initialises and works on a storefront development task (`test/scenarios/test_storefront_configs.clj sf-01-money-allocation check`).
+
+### 14:24 — E19 (thinking-off sampling, final) and E09c (sampling × exact-text edits, final); the E16 sampling rule applied [M]
+
+**E19**, 161 HumanEval-Clojure problems, one sample each, thinking off (the `low+t06` variant is still running):
+
+| Variant | Pass | 95% CI | unreadable | compile error | runtime error | wrong value | timeout |
+|---|---|---|---|---|---|---|---|
+| server default (E01's run) | 100 = 62.1% | 54.4–69.2 | 11 | 4 | 15 | 28 | 3 |
+| server default (repeated) | 107 = 66.5% | 58.9–73.3 | 4 | 8 | 10 | 32 | 0 |
+| temperature 0.7, top-p 0.8, top-k 20 | 114 = 70.8% | 63.4–77.3 | 4 | 3 | 11 | 27 | 2 |
+| the same + presence penalty 1.5 | 112 = 69.6% | 62.1–76.1 | 8 | 4 | 6 | 31 | 0 |
+
+Exact McNemar: the two default runs against each other 26 / 19 (p = 0.37) — 45 of 161 problems change sides between two runs with identical settings; default (repeated) vs T 0.7: 19 / 26 (p = 0.37); vs T 0.7 + penalty: 19 / 24 (p = 0.54); T 0.7 vs T 0.7 + penalty: 16 / 14 (p = 0.86); E01's default run vs T 0.7: 14 / 28 (p = 0.044), which shrinks to nothing against the repeated default run. Pooled: default 207 / 322 = 64.3%, lower temperature 226 / 322 = 70.2%. Every thinking-off variant is below `low` with default sampling (129; p between < 0.0001 and 0.024).
+
+Reading [J]: the vendor's non-thinking sampling may be worth about 6 points on this benchmark, which one sample per problem cannot establish (the noise between identical runs is 7 problems); it costs nothing, and it is a third of what turning thinking on at `low` brings.
+
+**E09c**, the 40 edit items, thinking off, one request per trial, against E09's thinking-off arms with default sampling (pass with repair):
+
+| Interface | default sampling (E09) | T 0.7 | T 0.7 + presence penalty | apply failures |
+|---|---|---|---|---|
+| `edit` (exact text) | 28 | 28 (1 / 1 discordant, p = 1.0) | 26 (4 / 2, p = 0.69) | 0 / 0 / 1 |
+| `write` (whole file) | 38 | 38 (0 / 0) | 37 (1 / 0, p = 1.0) | 0 |
+
+Output tokens are unchanged (`edit` 150 / 155 / 146; `write` 1,756 / 1,802 / 1,760). The presence penalty was the suspect — an exact-text edit has to repeat text — and it produced the only old-text mismatch in 120 thinking-off `edit` trials; nothing more. In all 120 trials the model made exactly one call; ten items fail under all three settings, nine of them of the kinds that need more than one place changed (4 several-sites, 3 new-form, 2 arguments, 1 binding). That is the one-call pattern E09b is testing.
+
+**Whole-file rewrites keep untouched text intact** (`collateral.py`, final): 80 rewrites of files of 159 lines on average; of 9,824 non-blank lines outside the top-level forms the reference change touches (86 comment lines, 1,964 docstring lines) **none** was changed or dropped, and none was re-indented.
+
+**Rule of 12:50 applied**: among the thinking-off variants the highest HumanEval count is T 0.7 without penalty (114); its exact-text edit success (28 / 40) is not below the default's (28 / 40). **E16 runs its thinking-off arms as `@none_t07`.**
