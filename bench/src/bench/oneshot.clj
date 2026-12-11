@@ -39,9 +39,112 @@
   (or (:user item)
       (str completion-instruction "\n\n```clojure\n" (str/trimr (:prompt item)) "\n```")))
 
+;; ------------------------------------------------------------ idiom interventions (E14)
+
+(def idiom-skill
+  "A short statement of what idiomatic Clojure looks like, of the kind a skill or a project's
+   agent instructions would carry."
+  "Write idiomatic Clojure:
+- Express iteration with sequence functions (`map`, `filter`, `keep`, `reduce`, `into`, `some`, `every?`, `partition`, `frequencies`, `group-by`, `iterate`, `take-while`) or transducers. Use `loop`/`recur` only when the computation really is not a map, filter or fold. No index arithmetic over collections.
+- No atoms, volatiles or other mutable state for a local computation.
+- Use what the core library and `clojure.string` already provide (`str/join`, `str/reverse`, `zero?`, `pos?`, `seq`, `not-empty`, `update`, `merge-with`, `mapv`, `filterv`, `max-key`, `sort-by`) instead of rebuilding it.
+- `when` for a conditional without else; `cond`, `case` or `condp` instead of nested `if`.
+- Destructure arguments; name intermediate values with `let`; thread a pipeline of three or more steps with `->` or `->>`.
+- Small pure functions that transform data. No helper that is used once and adds nothing.
+- The simplest code that is correct is the best code.")
+
+(def idiom-examples
+  "Curated before/after pairs."
+  "Prefer the idiomatic form in each of these pairs.
+
+Instead of
+```clojure
+(loop [xs xs, acc 0]
+  (if (empty? xs) acc
+      (recur (rest xs) (if (even? (first xs)) (+ acc (* (first xs) (first xs))) acc))))
+```
+write
+```clojure
+(transduce (comp (filter even?) (map #(* % %))) + 0 xs)
+```
+
+Instead of
+```clojure
+(let [counts (atom {})]
+  (doseq [w words] (swap! counts update w (fnil inc 0)))
+  @counts)
+```
+write
+```clojure
+(frequencies words)
+```
+
+Instead of
+```clojure
+(apply str (interpose \", \" (into [] (map name ks))))
+```
+write
+```clojure
+(str/join \", \" (map name ks))
+```
+
+Instead of
+```clojure
+(if (< n 0) :negative (if (= n 0) :zero (if (< n 10) :small :large)))
+```
+write
+```clojure
+(cond (neg? n) :negative (zero? n) :zero (< n 10) :small :else :large)
+```
+
+Instead of
+```clojure
+(loop [i 0, out []]
+  (if (>= i (dec (count v))) out
+      (recur (inc i) (conj out (- (nth v (inc i)) (nth v i))))))
+```
+write
+```clojure
+(mapv - (rest v) v)
+```")
+
+(def review-request
+  "Review your solution the way an experienced Clojure developer would: can it be simpler or more idiomatic (sequence functions instead of explicit loops, no needless state, functions that the core library or clojure.string already provide)? Reply with the complete final code in a single ```clojure code block. If it is already good, repeat it unchanged. Do not change its behaviour.")
+
+(def splint-deps "{:deps {io.github.noahtheduke/splint {:mvn/version \"1.26.0\"}}}")
+(def splint-ignored #{"lint/prefer-method-values" "naming/lisp-case"})
+
+(defn splint-findings
+  "Idiom findings of splint for one candidate: [{:line :message :form :alt :rule}]."
+  [worker code]
+  (let [dir (str (sb/home worker) "/oneshot-lint")]
+    (sb/fresh-dir! worker dir)
+    (spit (str dir "/cand.clj") code)
+    (sb/chown! worker dir)
+    (let [r (sb/exec! {:worker worker :dir dir :timeout-s 120
+                       :cmd (str "clojure -Sdeps '" splint-deps "' -M -m noahtheduke.splint --output json --no-summary -- cand.clj 2>&1")})]
+      (->> (str/split-lines (str (:out r)))
+           (keep #(when (str/starts-with? % "{") (try (json/parse-string % true) (catch Exception _ nil))))
+           (remove #(splint-ignored (:rule-name %)))
+           (mapv (fn [d] {:line (:line d) :message (:message d) :form (:form d) :alt (:alt d) :rule (:rule-name d)}))))))
+
+(defn lint-request [findings]
+  (str "A linter suggests more idiomatic forms for this code:\n"
+       (str/join "\n" (for [{:keys [line message form alt]} findings]
+                        (str "- line " line ": " message
+                             (when (and form alt (< (+ (count form) (count alt)) 400))
+                               (str "\n    " form "\n    → " alt)))))
+       "\n\nApply the suggestions that are right and reply with the complete final code in a single ```clojure code block. Do not change its behaviour."))
+
 (def variants
-  "name -> {:params request-params, :system optional system prompt}"
-  {"none"  {:params {:reasoning_effort "none"}}
+  "name -> {:params request-params, :system optional system prompt,
+            :revise nil | :lint (a second request with splint's findings, when there are any)
+                        | :review (a second request asking the model to review its solution)}"
+  {"low+skill"    {:params {:reasoning_effort "low"} :system idiom-skill}
+   "low+examples" {:params {:reasoning_effort "low"} :system idiom-examples}
+   "low+lint"     {:params {:reasoning_effort "low"} :revise :lint}
+   "low+review"   {:params {:reasoning_effort "low"} :revise :review}
+   "none"  {:params {:reasoning_effort "none"}}
    "low"   {:params {:reasoning_effort "low"}}
    "high"  {:params {}}
    "xhigh" {:params {:reasoning_effort "xhigh"}}
@@ -121,6 +224,28 @@
              {:pass false :stage (if (:error resp) :llm-error :empty)}
              (grade-semantics item reply)))))
 
+(defn- revise
+  "The second request of a two-pass variant. Returns nil when there is nothing to ask, else
+   {:code final-code :usage usage-of-the-second-request :findings n :changed? bool}."
+  [{:keys [params revise]} worker messages reply code]
+  (let [findings (when (= :lint revise) (splint-findings worker code))
+        request (case revise
+                  :lint (when (seq findings) (lint-request findings))
+                  :review review-request)]
+    (when request
+      (let [resp (llm/chat (merge {:messages (conj messages
+                                                   {:role "assistant" :content reply}
+                                                   {:role "user" :content request})
+                                   :max_tokens 16384}
+                                  params))
+            reply2 (get-in resp [:message :content])
+            code2 (when (and (not (:error resp)) (re-find #"```" (str reply2))) (llm/extract-code reply2))]
+        {:code (if (str/blank? code2) code code2)
+         :usage (:usage resp)
+         :findings (count findings)
+         :request request
+         :changed? (and (not (str/blank? code2)) (not= (str/trim code2) (str/trim code)))}))))
+
 (defn solve-one [{:keys [item variant worker]}]
   (let [{:keys [params system]} variant
         messages (cond-> [] system (conj {:role "system" :content system})
@@ -129,15 +254,29 @@
         reply (get-in resp [:message :content])
         code (llm/extract-code reply)
         fenced? (boolean (re-find #"```" (or reply "")))
-        exec (if (or (:error resp) (str/blank? code))
-               {:pass false :stage (if (:error resp) :llm-error :empty)}
-               (execute! worker code (:tests item)))]
+        usable? (not (or (:error resp) (str/blank? code)))
+        second-pass (when (and usable? (:revise variant)) (revise variant worker messages reply code))
+        final (or (:code second-pass) code)
+        ;; for two-pass variants: was the first answer correct? (tells whether revising broke or fixed it)
+        first-exec (when (and second-pass (:changed? second-pass)) (execute! worker code (:tests item)))
+        exec (if usable?
+               (execute! worker final (:tests item))
+               {:pass false :stage (if (:error resp) :llm-error :empty)})]
     (merge {:name (:name item)
-            :usage (:usage resp) :wall-ms (Math/round (double (:wall-ms resp)))
+            :usage (if second-pass (merge-with (fn [a b] (if (and (number? a) (number? b)) (+ a b) (or a b)))
+                                               (:usage resp) (:usage second-pass))
+                       (:usage resp))
+            :wall-ms (Math/round (double (:wall-ms resp)))
             :finish (:finish resp) :fenced fenced?
-            :code code
+            :code final
             :reasoning-chars (count (str (get-in resp [:message :reasoning_content])))
             :llm-error (:error resp)}
+           (when (:revise variant)
+             {:code1 code :usage1 (:usage resp)
+              :revised (boolean second-pass) :changed (boolean (:changed? second-pass))
+              :lint-findings (:findings second-pass)
+              :pass1 (cond first-exec (boolean (:pass first-exec))
+                           :else nil)})
            exec)))
 
 (defn done-names [file]
