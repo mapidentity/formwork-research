@@ -874,3 +874,28 @@ Without a source for the checker but fine: the character counts of result format
 Both checks together: about 800 numeric claims, 17 corrected, one of them a wrong conclusion (8.9). Not checked by an independent reader: Sections 5, 6, 7.6, 7.9, 9–12 and the appendices (few measured numbers, most of them repeated from the checked sections), and everything that depends on the experiments still running.
 
 *16:26 — Section 7.9 re-derived by me.* `python3 scripts/retrieval_eval.py --set both` re-run (deterministic, no model): every row of the section's table without embeddings is identical to the output (the two embedding rows were not re-run); map 19 of 24 and 33 of 45 names, 1,486 and 27,293 tokens. One wording made exact: of the 40 edit instructions 39 concern Clojure sources (one edits an EDN file) and 36 of those change an existing definition.
+
+## 17:05 — E17 complete; the selection rule picks `check`; E18 started
+
+E17 ended at 17:05:12 with all 108 runs recorded, 7 failed (all read, none a harness defect; no run with a harness error). The unattended script applied the rule of 13:27/14:22 (`scripts/select_e18.py`, output kept in `results/logs/e17-selection.txt`):
+
+| Candidate | Runs | Passed | Output tokens per run |
+|---|---|---|---|
+| `check` | 18 | 17 | 12,659 |
+| `auto` | 18 | 17 | 13,054 |
+| `auto-repl` | 18 | 16 | 12,593 |
+| `auto-repl+map` | 18 | 18 | 12,398 |
+
+Highest pass count 18; within one pass of it: `check`, `auto`, `auto-repl+map`. Fewest output tokens among those: 12,398; within 5%: `check` (+2.1%) and `auto-repl+map` (`auto` is 5.3% above and drops out). The simpler of the two is selected: **`check`**. The rule was written to prefer the simplest configuration that is not measurably worse, and that is what it did: the arm with the most passes and the fewest tokens (`auto-repl+map`) is not selected, because one pass and 2% of tokens are inside the noise the rule allows for. This is the same arm the rule picked on the standalone tasks.
+
+E18 started at 17:05:12: `conv` against `check`, 8 held-out tasks × 3 = 48 runs, four workers, nothing else on the slot. It is run once.
+
+**Token counts of result formats** (taken in the idle moment, `results/logs/format-tokens.txt`; the server's counter, no generation) [M]:
+
+| Payload | Compact text | JSON, compact | JSON, pretty | EDN, one line | EDN, pretty |
+|---|---|---|---|---|---|
+| Outline of a 33-form source file | 968 tokens | 1,170 (+21%) | 2,063 (+113%) | 1,301 (+34%) | 1,588 (+64%) |
+| Six linter findings | 97 | 176 (+81%) | 343 (+254%) | 205 (+111%) | 259 (+167%) |
+| A failing test run | 3,021 as the runner prints it | | | | 1,064 condensed (35%) |
+
+Compact text costs a fifth to a half fewer tokens than the cheapest structured form of the same content; pretty-printing doubles to triples the cost. Per character, EDN and pretty-printed forms tokenize worse than JSON on this model's tokenizer (2.2–2.7 characters per token against 3.0–3.6 for compact JSON).
