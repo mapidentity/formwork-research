@@ -358,14 +358,16 @@ Consequences for interpretation:
 
 | # | experiment | size | est. slot time | question it answers |
 |---|---|---|---|---|
-| 1 | E08, E08b (running) | 96 + 48 runs | ≈60 min left | do the effects of E04–E07 hold on a second task family; does automatic verification add to them |
+| 1 | E08, E08b (running) | 96 + 48 runs | ≈60 min left | the comparison of E04–E07 again, balanced and interleaved, with the v3 tools, on the same eight standalone tasks; does automatic verification add to it |
 | 2 | E09 (running) | 480 trials | ≈20 min left | edit interfaces in isolation |
 | 3 | E16 effort × tooling | conv and best arm at effort `none` and `low`, 8 st tasks × 2 reps = 64 runs | ≈25 min | can tooling substitute for reasoning (the central question) |
 | 4 | E14 idiom interventions | 161 problems × 5 variants, single shot | ≈60 min | which idiom intervention changes the code, and at what cost |
 | 5 | E13 Pi (resume) | 23 runs left | ≈30 min | does the effect carry over to an existing harness |
-| 6 | E11 clojure-mcp (resume) | 45 runs left; cut to one repetition (13 runs) if E08 reproduces the pattern of E04–E07 | 10–30 min | does clojure-mcp already solve the problem on the second task family |
-| 7 | E17 storefront, development split | 9 tasks × 2 reps × 3 arms (conv, best, best+map) | ≈70 min | larger project; choose the final configuration; does a project map help |
+| 6 | E11 clojure-mcp (resume) | 45 runs left; at least two repetitions (29 more runs) | 20–30 min | does clojure-mcp already solve the problem (the only agentic data on it: 3 runs so far) |
+| 7 | E17 storefront, development split | 9 tasks × 2 reps × 3 arms (conv, best, best+map) | ≈70 min | the second task family (larger project, never run so far); choose the final configuration; does a project map help |
 | 8 | E18 final evaluation, held-out val + test | 8 tasks × 3 reps × 2 arms (conv, final configuration) | ≈65 min | confirmatory comparison on tasks never used for design |
+
+*Correction 12:56, same day.* The first version of this table called E08 "a second task family" and allowed E11 to be cut to one repetition. Both were errors of mine about my own programme: E02–E08 all use the same eight standalone tasks, and E11 is the only agentic data on clojure-mcp. Rows 1, 6 and 7 were corrected. When I made the correction I had seen partial pass counts of E08 and E08b (44 and 12 runs), no result of E11, E13 or E15.
 
 **Stopping criteria.** No experiment beyond this list. No further design iteration after E17: whatever configuration E17 selects is evaluated once in E18, and E18 is not repeated or extended whatever it shows. If the slot budget runs out, items are dropped from the bottom of 3–6 (not 7–8). An arm is stopped early only for a harness defect, never for its results.
 
@@ -411,3 +413,13 @@ Most frequent splint rules: `style/apply-str` (`(apply str …)` where `clojure.
 - `formwork-next.ts` (Pi): verification after the last tool result of an assistant message; [M] exercised against a scripted stub model (eight scenarios), not yet with the real model.
 - `formwork.forms` now tokenizes with `formwork.infer/lex`; the parinferish dependency is gone from the product (it remains in `bench/` for the repair comparison). [M] 20 tests, 187 assertions pass.
 - [M] Limit found while testing the JVM guard: a project that has its own `user.clj` on the classpath shadows the guard's `user.clj`; the guard is then not loaded (hanging test → the outer 60 s timeout). Documented in the README; a fix would have to load the guard another way (e.g. a `-e` in the alias or a Java agent).
+
+## E15 — Storefront pilot (2026-12-11, 12:41–12:56; stopped on purpose, not analysed for conclusions)
+
+Purpose: check that the storefront tasks run through the harness in the baseline and in the automatic-verification configuration before the storefront experiment proper. 3 development tasks × `conv`, `auto-repl` × 1 repetition, 2 workers. [M] One run finished (`auto-repl`, sf-08: passed, 19 turns, 9,838 output tokens, largest prompt 26,986 tokens; the automatic verification ran the 76 visible tests in 2.2–2.8 s per change); the `conv` run in progress showed normal operation over 9 turns. With the two additional conversations the cached share of prompt tokens fell from 75% to 63% and prompt evaluation rose to a quarter of slot time, so the pilot was stopped at 12:56 after it had answered its question; the two runs in flight were discarded. [J] Storefront conversations are about twice as large as standalone ones (27k against 13k tokens at their largest), so the storefront experiment has to run with fewer simultaneous conversations (≤6) and on its own.
+
+## Method note — experiments now run one after another instead of side by side (2026-12-11, 12:57)
+
+[M] With 13 conversations the cached share was 63% and prompt evaluation a quarter of slot time (10 minutes to 12:55: 154 turns, slot 456 s = 113 s prompt + 343 s generation). Since throughput is bounded by the slot (previous note), running experiments side by side gains nothing and loses the cache. E08 (50 of 96 runs recorded) was therefore stopped at 12:57 and will be resumed when E08b has finished; the six runs in flight were discarded without a record and will be run again from the start. Which experiment waits was decided by which result is needed first (E08b determines the configuration of the following experiments), not by any outcome.
+
+Consequence for interpretation: the arms of E08 and E08b are no longer interleaved in time. Outcomes, turns and tokens do not depend on load; compute seconds do (through cache misses) and are compared only within an experiment.

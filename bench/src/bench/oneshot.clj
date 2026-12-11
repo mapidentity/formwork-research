@@ -148,6 +148,11 @@ write
    "low"   {:params {:reasoning_effort "low"}}
    "high"  {:params {}}
    "xhigh" {:params {:reasoning_effort "xhigh"}}
+   ;; sampling (E19). The server keeps its thinking-mode defaults (T 1.0, top_p 0.95) when
+   ;; thinking is off; the model card recommends T 0.7, top_p 0.8, presence_penalty 1.5 there.
+   "none+nt"  {:params {:reasoning_effort "none" :temperature 0.7 :top_p 0.8 :top_k 20 :presence_penalty 1.5}}
+   "none+t07" {:params {:reasoning_effort "none" :temperature 0.7 :top_p 0.8 :top_k 20}}
+   "low+t06"  {:params {:reasoning_effort "low" :temperature 0.6}}
    "none-t0" {:params {:reasoning_effort "none" :temperature 0}}
    "low-t0"  {:params {:reasoning_effort "low" :temperature 0}}
    "high-t0" {:params {:temperature 0}}})

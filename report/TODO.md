@@ -8,3 +8,6 @@
 - 05-design 5.4 examples: taken from real runs/scripts? stall example text is from scripted scenario (names from st-02 run) -> label as illustrative or replace by a real trace excerpt.
 - Section 4 (baseline) to be written with pooled conv data (E02 + E08 conv).
 - Section numbering: 7.2 repair accuracy, 7.4 edit interfaces, 7.6 Pi, 7.7 context/map, 8.2 wrong repair -> keep consistent.
+- 10-specialization 10.2: "rare in the traces (Section 8)" (unknown functions, arities, namespaces) -> confirm with taxonomy.py numbers; "What remains after tooling is (a) requirement misses, (b) exploration/verification turns" -> confirm from E08/E17/E18 failures and phase shares; 10.4 "reasoning-effort setting is a larger lever than any adapter reported" -> only if E16 supports it, else delete; section refs 4.3 (semantics probe), 7.2, 7.3, 8.
+- PROPOSAL: §8 table Qwen Code row -> fill from sub-agent report; §9 "Measured comparison" section name; §12 roadmap items marked [H] must match the report's hypotheses.
+- 06-prior-art: cross-references "Section 7", "Sections 5.3 and 7" -> make precise once numbering is final.
