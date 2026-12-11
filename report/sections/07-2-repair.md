@@ -55,7 +55,7 @@ A repair that produces readable code with a different structure is worse than no
 | several changes, or one closer exchanged for another | 14 | 11 | 3 |
 | **all** | **80** | **72** | **8** |
 
-- **72 of 80 restore what the model meant** — again miscounted closers at the end of a line, most of them at the end of a `deftest` with nested `testing` and `is` forms, where six to nine closers are due.
+- **72 of 80 restore what the model meant** — again miscounted closers at the end of a line. Test files are where it happens most (49 of the 80 repairs): a line there often ends five to eight nested `deftest`, `let`, `testing` and `is` forms at once.
 - **The eight others are, again, not miscounts:**
   - four follow an edit whose old text included a line that opens a form — a `testing` header, `(is (= {…`, a `defn-` header, a `let` line — and whose new text did not write it back; the repair removed the closer that had lost its opener;
   - one opening parenthesis missing in code sent to the REPL (`[= a b)]`, evaluated as a vector that starts with the function `=`);
