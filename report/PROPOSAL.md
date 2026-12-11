@@ -145,7 +145,7 @@ else is a switch in the adapter (an environment variable), off until it is set:
 | Switch | What the measurements say |
 |---|---|
 | `clj_eval`, `clj_test` | the model adopts them unprompted (16 of 18 runs); compute time per run fell by half or more where its shell experiments used to hang; no measured effect on passes, turns or tokens beyond the checks. Recommended for projects with concurrency or slow start-up |
-| automatic verification | 1–2.3 s per run on the suites used; no measured gain over the checks alone. Switches itself off when the suite is slow |
+| automatic verification | an automatic test run took 1.1 s at the median on the small projects and 2.3 s on average on the larger one; no measured gain over the checks alone. Switches itself off when the suite is slow |
 | project map | the agent starts changing code 1.7 turns earlier on a 15-namespace project; no measured effect on a whole run. Costs 1,500 tokens of prompt |
 | form tools | used in 10 of 24 runs; no measured gain |
 

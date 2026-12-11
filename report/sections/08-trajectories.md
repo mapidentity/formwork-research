@@ -34,7 +34,7 @@ Length predicts failure: of the 168 runs, 95% of those with at most 10 turns pas
 
 ### 8.4 Irrelevant context
 
-[M] On the standalone tasks context is never scarce: the largest prompt of a run is 12,100 tokens on average over all 168 runs (12,800 in the baseline) and 43,200 at most, of 109,000. Tool results add 13,600 characters per baseline run — 35% test output, 31% file reads, 30% other shell output. With `clj_test` the test output falls to 17–21% of a smaller total (8,600–9,300 characters). Automatic test reports add 1,300–1,400 characters per run.
+[M] On the standalone tasks context is never scarce: the largest prompt of a run is 12,100 tokens on average over all 168 runs (12,800 in the baseline) and 43,200 at most, of 109,824. Tool results add 13,600 characters per baseline run — 35% test output, 31% file reads, 30% other shell output. In the arms `repl` and `full`, which have `clj_test`, the test output falls to 21% and 17% of a smaller total (9,300 and 8,600 characters); in `auto-repl` to 8% of 11,500. Automatic test reports add 1,300–1,400 characters per run.
 
 [M] On the storefront the prompts are two and a half times as large and still far from the limit: the largest prompt of a baseline run is 31,900 tokens on average and 49,000 at most; with checks 25,000–26,000 on average (56,500 at most, in one run). Tool results add 44,000 characters per baseline run, and what they consist of changes: 44% file reads, 27% other shell output, 18% looking around through the shell (`ls`, `grep`, `cat`), 10% test output. With the project map and the REPL the total is 33,900 characters, 65% of it file reads and 4% looking around. The precision of the model's exact-text edits does not fall with the size of the prompt in the range reached (Section 7.3).
 

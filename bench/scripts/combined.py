@@ -83,7 +83,7 @@ for arg in [a for a in sys.argv[1:] if a != "--md"]:
 def per(x, d): return x / d if d else float("nan")
 def med(xs): return statistics.median(xs) if xs else float("nan")
 if MD:                                    # the columns the report uses, as a Markdown table
-    print("| Configuration | Runs | Passed | 95% interval | Turns per run | Output tokens per run: mean (median) | per passed run | Compute s per run: mean (median) | of which tools | Passes per million output tokens | Passes per compute hour | Runs ended by a limit |")
+    print("| Configuration | Runs | Passed | 95% interval | Turns per run | Output tokens per run: mean (median) | Output tokens per pass (all runs ÷ passes) | Compute s per run: mean (median) | of which tools | Passes per million output tokens | Passes per compute hour | Runs ended by a limit |")
     print("|---|---|---|---|---|---|---|---|---|---|---|---|")
     for name, A in rows:
         n, k = A["n"], A["k"]; lo, hi = wilson(k, n)
