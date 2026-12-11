@@ -1995,7 +1995,7 @@ What this study believes without having shown it, each with the experiment that 
 | 12 | On projects of 100k lines a map no longer fits and keyword ranking over definitions, then fusion with embeddings, is the order in which to add retrieval | offline ranking on one small project (7.9) | a benchmark on a large code base with symptom-style tasks |
 | 13 | Fine-tuning inside the frozen harness buys efficiency (fewer turns), not capability | published results in other languages (Section 10) | the conditions of 10.4: several hundred verified tasks, a GPU, held-out evaluation |
 | 14 | Checking against schemas (malli, spec) at the edit would catch data-shape errors early | two storefront tasks turn on data shapes behind an HTTP layer | not designed |
-| 15 | The optional layers (watched REPL, automatic test runs, project map) each add to the checks on a larger project | on the storefront the four arms are ordered the same way by every measure, and no step is established (7.7) | the storefront development tasks with `check` and `auto-repl+map` only, ten runs per task: that is the sample at which a difference of the size seen (turns −11%, runs at a limit 5 against 1 of 18) would show |
+| 15 | The optional layers (watched REPL, automatic test runs, project map) each add to the checks on a larger project | on the storefront the four arms are ordered the same way by every measure, and no step is established (7.7) | the storefront development tasks with `check` and `auto-repl+map` only, with several times the runs used here: the differences seen (turns −11%, runs ended by a limit 1 against 5 of 18) are too small for 18 runs per arm |
 | 16 | A larger turn budget changes the comparison on the larger project | 8 of 18 baseline runs were cut off at 40 turns, all in a passing state (12.1) | the same arms with 80 turns |
 
 
@@ -2257,6 +2257,15 @@ The experiments stopped early (E04–E07, Appendix C) used the same runner with 
 | Idiom and size metrics of the final code (Section 7.5) | `bb scripts/idiom.clj EXP …`, `bb scripts/idiom_oneshot.clj …` |
 | Single-shot benchmarks with exact McNemar tests (Sections 2, 7.3, 7.5) | `bb scripts/oneshot_stats.clj EXP DATASET VARIANT …` |
 | Edit benchmark (Sections 7.3, 7.4) | `bb -m bench.editbench summary --exp EXP` |
+| Where unreadable code turned up: project file, scratch file, shell argument, evaluation (Sections 4, 7.7) | `python3 scripts/reader_where.py EXP:CONFIG …` |
+| What the evaluation tool was used for (Section 7.1) | `python3 scripts/eval_usage.py EXP:CONFIG …` |
+| Exact-text edits without a match, by size of the prompt answered (Section 7.3) | `python3 scripts/context_effect.py EXP …` |
+| Turns and calls before the first change, two arms compared by task (Section 7.7) | `python3 scripts/explore_compare.py EXP:BASE EXP:OTHER` |
+| Failed runs with what the hidden tests reported | `python3 scripts/failures.py EXP` |
+| The reading rule of the held-out evaluation, applied (Section 7.8) | `python3 scripts/verdict_e18.py OUT/e17-compare.txt OUT/e18-compare.txt` |
+| Token counts of tool-result formats (Section 7.4) | `bb scripts/format_tokens.clj` (asks the server's tokenizer; no generation) |
+| Runs that met another run's file in the shared `/tmp` (Section 12.1) | `python3 scripts/tmp_collisions.py EXP …` |
+| The Markdown tables of Sections 7.3 and 7.6–7.8: comparison, tasks by arm, failed runs, completeness sentence, runs recorded | `python3 scripts/compare_md.py FILE`, `task_matrix.py EXP`, `failures_md.py EXP`, `exp_status.py EXP N`, `status_table.py` |
 | One run, turn by turn | `bb -m bench.trace EXP CONFIG TASK REP [chars]` |
 | Cost of the whole programme (below) | `python3 scripts/totals.py [--md]` |
 

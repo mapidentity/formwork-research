@@ -63,6 +63,15 @@ The experiments stopped early (E04–E07, Appendix C) used the same runner with 
 | Idiom and size metrics of the final code (Section 7.5) | `bb scripts/idiom.clj EXP …`, `bb scripts/idiom_oneshot.clj …` |
 | Single-shot benchmarks with exact McNemar tests (Sections 2, 7.3, 7.5) | `bb scripts/oneshot_stats.clj EXP DATASET VARIANT …` |
 | Edit benchmark (Sections 7.3, 7.4) | `bb -m bench.editbench summary --exp EXP` |
+| Where unreadable code turned up: project file, scratch file, shell argument, evaluation (Sections 4, 7.7) | `python3 scripts/reader_where.py EXP:CONFIG …` |
+| What the evaluation tool was used for (Section 7.1) | `python3 scripts/eval_usage.py EXP:CONFIG …` |
+| Exact-text edits without a match, by size of the prompt answered (Section 7.3) | `python3 scripts/context_effect.py EXP …` |
+| Turns and calls before the first change, two arms compared by task (Section 7.7) | `python3 scripts/explore_compare.py EXP:BASE EXP:OTHER` |
+| Failed runs with what the hidden tests reported | `python3 scripts/failures.py EXP` |
+| The reading rule of the held-out evaluation, applied (Section 7.8) | `python3 scripts/verdict_e18.py OUT/e17-compare.txt OUT/e18-compare.txt` |
+| Token counts of tool-result formats (Section 7.4) | `bb scripts/format_tokens.clj` (asks the server's tokenizer; no generation) |
+| Runs that met another run's file in the shared `/tmp` (Section 12.1) | `python3 scripts/tmp_collisions.py EXP …` |
+| The Markdown tables of Sections 7.3 and 7.6–7.8: comparison, tasks by arm, failed runs, completeness sentence, runs recorded | `python3 scripts/compare_md.py FILE`, `task_matrix.py EXP`, `failures_md.py EXP`, `exp_status.py EXP N`, `status_table.py` |
 | One run, turn by turn | `bb -m bench.trace EXP CONFIG TASK REP [chars]` |
 | Cost of the whole programme (below) | `python3 scripts/totals.py [--md]` |
 
