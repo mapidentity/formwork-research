@@ -180,6 +180,35 @@
     :done mcp/done
     :params {}}})
 
-(defn get-config [id]
-  (or (some-> (get configs id) (assoc :id id))
-      (throw (ex-info (str "Unknown config: " id " (known: " (str/join ", " (keys configs)) ")") {}))))
+(defn with-map
+  "Adds a generated project map (one line per Clojure file: namespace, size, public names) to
+   the system prompt, after the project context."
+  [system]
+  (fn [{:keys [ws] :as m}]
+    (let [prompt (system m)
+          section (str "\n\n# Project map\n\nGenerated overview of the Clojure files in this project "
+                       "(file, namespace, size, names defined):\n\n"
+                       (structural/dir-outline {:ws ws} ws))
+          cwd "\n\nCurrent working directory: "
+          i (str/last-index-of prompt cwd)]
+      (if i
+        (str (subs prompt 0 i) section (subs prompt i))
+        (str prompt section)))))
+
+(def efforts #{"none" "low" "high" "xhigh"})
+
+(defn get-config
+  "A configuration by id: `base`, optionally followed by modifiers -
+     +map       project map in the system prompt
+     @effort    reasoning effort (none, low, high, xhigh) instead of the server default
+   e.g. `repl+map`, `conv@low`, `auto-repl+map@none`."
+  [id]
+  (let [[_ base map? effort] (re-matches #"([^+@]+)(\+map)?(?:@(\w+))?" id)
+        config (get configs base)]
+    (when-not config
+      (throw (ex-info (str "Unknown config: " id " (known: " (str/join ", " (sort (keys configs))) "; modifiers +map, @effort)") {})))
+    (when (and effort (not (efforts effort)))
+      (throw (ex-info (str "Unknown reasoning effort: " effort) {})))
+    (cond-> (assoc config :id id)
+      map? (update :system with-map)
+      effort (assoc-in [:params :reasoning_effort] effort))))

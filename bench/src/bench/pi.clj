@@ -10,6 +10,7 @@
      bb -m bench.pi run     --exp NAME [--tasks GLOB,..] [--tier T] [--split S] [--reps N]
                             [--workers N] [--worker-offset K] [--extension PATH ...]
                             [--thinking LEVEL] [--timeout-min M] [--config-id ID] [--base-url URL]
+                            [--jvm-guard true]
      bb -m bench.pi convert --exp NAME [--config ID]   ; rebuild trace and metrics from stored events
      bb -m bench.pi info                               ; installed versions
 
@@ -505,6 +506,9 @@
         _ (reset-home! worker)
         ws (task/materialize! task worker)
         ext-paths (provision! worker job)
+        ;; what `formwork guard on` does for a user: the JVM guard on the user-level classpath
+        _ (when (:jvm-guard job)
+            (sb/user-deps! worker {:deps {'formwork/guard {:local/root "/opt/clj-cache/formwork/guard"}}}))
         lint-before (task/lint ws ["src"])
         argv (pi-argv (assoc job :ext-paths ext-paths))
         proc (try (run-pi! {:worker worker :ws ws :argv argv :prompt (:prompt task) :limit-s limit-s :out-dir out-dir})
@@ -567,7 +571,7 @@
                            "); start the proxy with scripts/model_proxy.sh start") {})))))
 
 (defn run-experiment!
-  [{:keys [exp tasks reps workers worker-offset extensions thinking timeout-min base-url config]}]
+  [{:keys [exp tasks reps workers worker-offset extensions thinking timeout-min base-url config jvm-guard]}]
   (check-setup! base-url)
   (let [config (or config (config-id extensions))
         {:keys [provider model]} (pi-models base-url)
@@ -581,7 +585,7 @@
                             :when (not (done? exp config (:id t) rep))]
                         {:exp exp :config config :task t :rep rep :limit-s limit-s :static static
                          :provider provider :model model :thinking thinking :extensions extensions
-                         :base-url base-url}))
+                         :base-url base-url :jvm-guard jvm-guard}))
         queue (java.util.concurrent.LinkedBlockingQueue. ^java.util.Collection (vec jobs))
         runs-file (str (fs/path run/results-root exp "runs.jsonl"))
         lock (Object.)
@@ -664,6 +668,7 @@
                                 :thinking thinking
                                 :timeout-min (parse-double (or (:timeout-min opts) (str default-timeout-min)))
                                 :base-url (or (:base-url opts) default-base-url)
+                                :jvm-guard (= "true" (:jvm-guard opts))
                                 :config (:config-id opts)}))
       "convert" (reconvert! (or exp (throw (ex-info "--exp required" {}))) (:config opts))
       "info" (println (format "pi %s (%s)\nnode %s" (pi-version) pi-cli node-bin))

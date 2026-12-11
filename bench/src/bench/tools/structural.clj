@@ -16,7 +16,9 @@
 
 (def ^:private skip-dirs #{".git" ".cpcache" ".clj-kondo" "target" "node_modules" ".lsp"})
 
-(defn- dir-outline [ctx dir]
+(defn dir-outline
+  "One line per Clojure file under `dir`: path, namespace, size and the public names it defines."
+  [ctx dir]
   (let [files (->> (fs/glob dir "**" {:hidden false})
                    (filter #(and (fs/regular-file? %) (check/clojure-file? %)
                                  (not (some skip-dirs (map str (fs/components (fs/relativize dir %)))))))
