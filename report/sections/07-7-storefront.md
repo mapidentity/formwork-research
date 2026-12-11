@@ -65,7 +65,7 @@ By task:
 
 {{table e17-failures-md.txt}}
 
-What each failed run shows, from its trace (⟨E17 failures: list complete up to run 61 of 108; add later failures and the summary by cause⟩):
+What each failed run shows, from its trace (⟨E17 failures: list complete up to run 66 of 108; add later failures and the summary by cause⟩):
 
 | Run | What happened | Kind |
 |---|---|---|
@@ -73,6 +73,7 @@ What each failed run shows, from its trace (⟨E17 failures: list complete up to
 | sf-04, `check`, run 2 | Twenty-six turns, 822 s of tool time: race-reproduction scripts written under `/tmp` hang (shell commands of 300 s and 240 s). When the compute budget ended, the first half of the fix was in place and the reservation over several items was untouched. | budget lost to hanging commands; the stall watchdog covers test runs only |
 | sf-06, `auto`, run 1 | The task specifies `(audited-store inner {:clock f})`; the model implemented `(audited-store inner clock)` and wrote its own tests to match. | a stated requirement missed; own tests confirm the misreading |
 | sf-06, `auto-repl`, run 1 | The task asks for a vector of pairs from `low-stock`; the model's docstring says "vector", its code returns the lazy sequence of `sort-by`, and its tests compare with `=`, which holds between a vector and a sequence with the same elements. | a stated requirement missed; Clojure's sequence equality hides it from the model's tests |
+| sf-06, `cmcp-repl`, run 1 | The new namespace's docstring was written without its closing quote and with a closing parenthesis after it. The model repaired the quote with a `perl` substitution, which left the parenthesis: the `ns` form now ended after the docstring, and the loader reported `ClassNotFoundException: shop.inventory` at the `(:require …)` line, which had become a form of its own. Twenty-seven turns of experiments under `/tmp` followed, ending at the turn limit with a wrong theory; `paren_repair` was never called, and nothing else in this arm checks a file after a change. | one stray delimiter, not reported where it was made |
 | sf-10, `cmcp-repl`, run 2 | Thirty-four turns exploring the schema library in the REPL and in its unpacked jar under `/tmp`; the first edit came at turn 35 of 40, and the run ended with code that does not compile. | exploration without a budget |
 
 **Selection.** The rule as applied by `scripts/select_e18.py`:
