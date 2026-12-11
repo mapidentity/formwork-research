@@ -206,3 +206,88 @@ McNemar: none→low 44 gained / 9 lost (p < 0.0001); low→high 18 / 9 (p = 0.12
 ## Method note — sandbox audit (2026-12-11, during E04–E06)
 
 While preparing to run third-party tools inside the sandbox I checked what the experimental agent's Linux users can read. Agent homes were private (mode 700) and the task directory (hidden tests, reference solutions) was private, but `/workspace/results` (other runs' traces, diffs and hidden-test output), `/workspace/bench`, the journal and `/workspace/models.json` (API key) were world-readable. [M] A search of all traces produced so far (E01–E04) finds no tool call that mentions `/workspace`: no run read any of it. The directories and the key file are now unreadable for agent users (`chmod o-rwx`, `640`). Residual shared surface: `/tmp` (no mount namespaces available in this container). One collision occurred in ≈80 runs (an agent could not write `/tmp/dbg.clj` because another worker owned a file of that name); leftovers in `/tmp` are now removed at the start and end of every run.
+
+## E04–E07 — Automatic checks after every change: two development versions, both stopped early (2026-12-11)
+
+**Hypothesis.** The largest removable cost in E02 (reader and compile errors: 21% of turns, both failures) can be removed without new tools and without prompt changes, by appending deterministic feedback to the results of the conventional tools: (1) repair unbalanced closing delimiters from indentation when that is safe, (2) report the clj-kondo findings the change introduced, (3) do the same for files changed through `bash`.
+
+**Configurations** (`bench/src/bench/configs.clj`): `check` = same four tools, same schemas, same system prompt as `conv`; only tool *results* differ. `repl` = `check` + `clj_eval` (persistent JVM, safe reload) + `clj_test` (fresh JVM, condensed report). `full` = `repl` + `clj_outline`, `clj_replace_form`, `clj_insert_form`.
+
+**v1 (E04, stopped after 13 of 24 runs)** [M]. Against E02 on the 7 tasks both had finished: turns −25%, output tokens −27%, reader-repair turns −58%, compile-repair turns −87%; all confidence intervals include 0 (partial data). Events: 5 repaired edits/writes, 3 files left unreadable by shell edits, 1 unreadable edit not repaired, 10 lint notes, 2 nesting notes. Two observations from traces ended this version:
+- The repair note said only *that* closers had been re-inferred "in lines 1–20". In `st-07 r1` the model distrusted three correct repairs in a row, re-read the file each time and blamed the tool for its own later mistakes. [J] A repair the model cannot verify at a glance costs more than it saves.
+- 39% of all edit calls in E02 come in turns with several edits to the same file. Checking after each of them judges states the model never intended (and one lint note in a v1 run was stale by the time the model read it).
+
+**v2 (E05 `repl`, E06 `full`, E07 `check`; stopped at 20, 20 and 16 of 24 runs)** — changes: the note names every changed line and shows it as it is now on disk; one check per file per turn, after the last edit; shell-edited files are repaired too; refusal rules (foreign character literals such as `'['`, more than two changed lines per top-level form); compute-time budget.
+
+Results on the 7 tasks all four experiments completed (task means; paired difference vs. `conv` with 95% bootstrap CI over tasks; `*` = CI excludes 0) [M]:
+
+| metric | conv (E02) | check (E07) | repl (E05) | full (E06) |
+|---|---|---|---|---|
+| runs / passed (all tasks) | 24 / 22 | 16 / 13 | 20 / 18 | 20 / 18 |
+| turns | 18.6 | 13.4 (−28% *) | 17.0 (−9%) | 15.0 (−19%) |
+| output tokens | 8,413 | 8,373 (0%) | 7,495 (−11%) | 7,452 (−11%) |
+| reader-repair turns | 2.81 | 0.07 (−97% *) | 0.24 (−92% *) | 0.00 (−100% *) |
+| compile-repair turns | 1.24 | 0.93 | 2.48 | 1.76 |
+| failed tool calls | 1.10 | 0.74 | 2.62 | 2.38 |
+
+- [M] **The delimiter problem disappears** (reader-repair turns −92…−100%, the only effect whose interval excludes 0 in all three). No run failed for syntactic reasons; in E02 both failures were delimiter spirals.
+- [M] **Pass rate did not improve** (49/56 = 88% pooled vs. 22/24 = 92%; not distinguishable). Every one of the seven failures was read in full: five are *specification* errors — the code is clean and passes the visible tests but implements an edge case differently from what the task states (`st-01` duplicate ids within one file ×2, `st-04` `dedupe-by` semantics ×2, `st-07` tie-breaking in a "behaviour-preserving" rewrite); one is a compute timeout caused by a test the model wrote that deadlocks (three `clojure -M:test | tail` calls of 260–300 s without any output); one followed a wrong automatic repair (below).
+- [J] On these tasks correctness is limited by *what the model chooses to verify*, not by syntax. With tools that remove syntax work the next bottleneck is visible: hidden edge cases, hanging tests, unverified "equivalent" rewrites.
+
+**Three defects found in v2, all from reading traces** [M]:
+1. *A wrong repair* (`e06 st-08 r3`, turn 6). The model wrapped a function body in a new arity clause; one `)` was missing at the end of the body. The repair added it — and also rewrote `(let [[path lo hi] args` / `actual (lookup path)]` into `(let [[path lo hi args` / `actual (lookup path)]]`, moving a closing bracket out of the *middle* of a line. Cause: parinferish's indent mode re-parents on any deeper-indented line (here the model's continuation line was one column deeper than convention); parinfer proper only ever rewrites the closers at the end of a line. The model noticed at once (the note showed the lines), but needed four turns to undo it. The same parinferish behaviour produced false "check the nesting" notes on three later edits.
+2. *Version mixing.* E05/E06 were started three minutes before the two-line refusal rule was added to `formwork.repair`, E07 seven minutes after. The wrong repair above (three changed lines) would have been refused in E07. Runs now record a hash of all harness and formwork sources plus the git commit (`:code` in `metrics.edn`), and compared configurations run in *one* experiment with shuffled jobs.
+3. *Nesting notes identified by line range.* The note for a pre-existing disagreement reappeared whenever the lines shifted, and it named a 100-line range without saying what was wrong.
+
+**Decision.** Stop v2, fix the repair engine and the notes (next entry), add hang diagnostics, re-run all four configurations in one interleaved experiment (E08).
+
+**Limitations.** Unbalanced, partial samples; E02 ran earlier under lower server load (prompt evaluation is 7% of compute time alone and 10–16% when nine runs interleave on the single slot, so compute seconds are biased against the later experiments by up to ≈10%; turns and output tokens are not affected).
+
+## Repair accuracy — synthetic benchmark and real errors (2026-12-11)
+
+**Question.** How often is an indentation-based repair exactly right, how often silently wrong, and what does each safeguard buy?
+
+**Synthetic benchmark** (`bench/scripts/repair_bench.clj`; no model). 400 source files (30–600 lines) sampled from 20 vendored Clojure projects; eight kinds of delimiter damage injected into a random form of each (3,152 damaged files, 3,047 of which no longer read); the repaired text is compared with the original token by token. Policies: `trail` = formwork v3 (own inference, only closers at line ends, ≤2 changed lines per top-level form); `legacy` = formwork v2 (parinferish per unreadable form); `whole` = parinferish over the whole file; `trailing` = append/remove closers at the end of the file only (the policy several recent tools retreated to). Log: `results/logs/repair-bench-v3.log`.
+
+| injected error | n unreadable | trail: exact / wrong / refused | legacy | whole file | trailing only |
+|---|---|---|---|---|---|
+| last closer dropped | 400 | 400 / 0 / 0 | 400 / 0 / 0 | 394 / 6 / 0 | 66 / 0 / 334 |
+| two last closers dropped | 390 | 390 / 0 / 0 | 389 / 0 / 1 | 384 / 6 / 0 | 68 / 0 / 322 |
+| inner closer dropped | 387 | 386 / 0 / 1 | 386 / 0 / 1 | 381 / 6 / 0 | 0 / 17 / 370 |
+| extra closer at the end | 400 | 400 / 0 / 0 | 399 / 0 / 1 | 394 / 6 / 0 | 76 / 0 / 324 |
+| extra inner closer | 386 | 386 / 0 / 0 | 356 / 0 / 30 | 380 / 6 / 0 | 0 / 21 / 365 |
+| wrong closer type | 400 | 400 / 0 / 0 | 400 / 0 / 0 | 394 / 6 / 0 | 0 / 0 / 400 |
+| closer moved to another line | 286 | 286 / 0 / 0 | 285 / 0 / 1 | 283 / 3 / 0 | 0 / 0 / 286 |
+| **opener dropped** | 398 | 0 / 359 / 39 | 0 / 338 / 60 | 0 / 372 / 26 | 0 / 26 / 372 |
+| all | 3,047 | 86.9% / 11.8% / 1.3% | 85.8% / 11.1% / 3.1% | 85.7% / 13.5% / 0.9% | 6.9% / 2.1% / 91.0% |
+
+- [M] For every kind of *closer* error the v3 engine is exact in 2,648 of 2,649 cases and never wrong. The 105 "moved closer" cases that still read (balanced but mis-nested) are all found by the indentation check.
+- [M] A dropped *opening* delimiter cannot be restored by a policy that only touches closers: 90% of those cases come back readable but different. They are indistinguishable from "extra closer" by structure alone. [J] This is the residual risk of any closers-only repair, and the reason a repair must be shown to the model rather than applied silently. How often a model drops an opener is an empirical question about the model (below: none among the 10 real cases that could be classified so far).
+- [M] Whole-file inference is wrong on every damaged copy of the files whose healthy text it would also change (6 of 400 files under parinferish, 3 of 400 under formwork's inference); scoping the repair to forms that do not read removes that failure class.
+- [M] Without the two-line limit the v3 engine gives 86.9 / 11.9 / 1.1: exact repairs change 1 line (2,362) or 2 lines (286), never more; the limit costs no exact repair and stops 5 wrong ones. It exists for real-world input, where stale indentation elsewhere in the form would otherwise be "repaired" too.
+- Cost: median 5.3 ms, p95 17.6 ms per file.
+
+**Real errors** [M].
+- E01, effort `none`: 8 generations that did not read were repaired — 3 then pass their tests, 4 are structurally right but fail for unrelated reasons (wrong `cond` clauses, wrong return type, index error), and 1 was *balanced but wrong*: the model had written `'['` for a character, so the reader error was far from the cause and the 4-line "repair" hid it. → foreign-literal detection (repair refused, hint "characters are written `\[`") and the line limit.
+- E02 traces replayed: 5 break events whose file state could be reconstructed; a repair was offered for all 5; where the model's own next fix is comparable (2), 1 is identical and 1 differs because the model rewrote the content.
+- v2 runs: every repair note was read in the traces of failing runs; the one wrong repair is defect 1 above.
+- [J] Evidence that indentation is the better witness of intent than the delimiter count for this model: in the one case where they were *deliberately* different (the wrapped body in `e06 st-08 r3`) the model had shifted the new lines by exactly one column so that the untouched body stayed correctly nested — it tracks indentation while miscounting closers.
+
+**Limitations.** The synthetic distribution is uniform over injected kinds, the real one is not; real-error counts are small (13, of which 3 could not be classified). Every automatic repair, refusal and nesting note is now logged with the text the model produced (`:check-detail` in the trace), so that the real distribution accumulates with every run and can be replayed against other policies.
+
+## Design iteration v3 — what changed and why (2026-12-11)
+
+1. **Own inference engine** (`formwork/src/formwork/infer.clj`, 250 lines, no dependencies): the rule "a line starting at column x ends every form opened at or right of x" applied to line *trails* only (closers at the end of a line, including dangling closer-only lines). A closer in the middle of a line is never moved; if one does not match, or the top-level form ends mid-line with code after it, or an indented line is outside every form, or the form contains tabs or an unterminated string, the repair is refused and the reader's message is passed on. Trail rewrites are minimal (longest common subsequence), so the note reads "line 206: added `)`" instead of "removed `]`, added `)]`".
+2. **Nesting notes say what and where**: "line 6 `:else 2)` is indented as part of `(cond` (line 4), but the delimiters end that form on line 5"; identity is the text of the line, not its number.
+3. **Hang diagnostics** (`resources/formwork/hang.clj`). A deadlocked test costs a whole tool timeout and returns nothing; the model then retries with longer timeouts (E07 `st-02 r3`: 860 s of a 900 s budget). Now: (a) `clj_eval` runs on a watched thread — timeout or *stall* (no CPU use in the JVM while the thread waits, without timeout, on a promise/future/lock/latch/queue) interrupts it, reports what every thread inside project code is waiting for and where, and keeps the REPL and its state alive unless the code ignores the interrupt; (b) a watchdog in the test JVM does the same for a running test ("TEST STALLED in kv.cache-test/x … thread main — deref of a promise that nobody has delivered — kv.cache/fetch! (cache.clj:27)") after 20 s instead of 180–300 s.
+4. **JVM guard on the user-level classpath** (`resources/formwork/guard/user.clj`, one `:local/root` entry in `~/.clojure/deps.edn`): the watchdog and the abbreviated failure reports apply to test runs started in *any* way, including `clojure -M:test` through the shell tool — "help the model must choose to call is not called". It arms itself only when `clojure.test` is loaded and only ever stops a running test.
+5. `check` therefore now means: everything that needs no new tool (repair, lint delta, nesting notes, guard). `repl` and `full` add tools.
+
+Scripted verification without model calls: `formwork` test suite (17 tests, 159 assertions), harness scenarios for batched edits, shell edits, stalled/spinning/sleeping evaluations and tests (`scratchpad/test_*.clj`).
+
+## Method note — three hygiene defects found and closed (2026-12-11)
+
+All three were found by reading code or by the sub-agents' reports, none by a symptom; for each, every trace produced so far was searched and no run was affected.
+- **Inherited environment.** The REPL JVM of `clj_eval` was started with `:env nil` (a map was called as a function), i.e. with the harness's own environment, as the sandbox user. Model-written code could have read it. Search of all traces for `getenv`, `printenv`, `/proc/*/environ`: no occurrence. Fixed (`sandbox/env-for`); the affected runs (E05/E06) were stopped.
+- **Hidden tests left behind.** The evaluation copy of a workspace (with hidden tests) stayed in `~/eval` of the worker and was readable by the next run on that worker. Search for `/home/agentN/eval` and hidden test file names in all traces: no occurrence (the model does *speculate* about hidden tests in its reasoning, in 4 runs, but never looked for them). Now deleted after scoring; worker homes are emptied before every run.
+- **World-readable scratch directories** of two task-authoring sub-agents in `/tmp` held storefront hidden tests for about an hour. No storefront task had been run yet; no trace mentions the directories. Now mode 700.

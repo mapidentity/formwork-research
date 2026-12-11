@@ -7,6 +7,7 @@
             [bench.tools.mcp :as mcp]
             [bench.tools.repl :as repl]
             [bench.tools.structural :as structural]
+            [bench.tools.verify :as verify]
             [clojure.string :as str]))
 
 (defn project-context
@@ -61,11 +62,13 @@
    parts in the same order, without the guideline lines about tools that are not in the tool
    set, followed by the server's `instructions` (from its initialize result) verbatim, which is
    how an MCP host passes them to the model. A server's tool descriptions run over many lines,
-   so the tool list shows the first sentence of each on one line."
+   so the tool list shows the first sentence of each on one line; the harness's own tools are
+   listed as in every other configuration."
   [profile]
   (fn [{:keys [tools] :as m}]
     (let [names (set (map :name tools))
-          generic (generic-system (assoc m :tools (map #(update % :description mcp/summary) tools)))]
+          one-line #(cond-> % (= :clojure-mcp (:source %)) (update :description mcp/summary))
+          generic (generic-system (assoc m :tools (map one-line tools)))]
       (str (reduce (fn [prompt [tool line]]
                      (if (names tool) prompt (str/replace-first prompt line "")))
                    generic
@@ -136,6 +139,29 @@
     :system generic-system
     :tools checked/tools
     :init (checked/init {:classpath? true :repair? false})
+    :params {}}
+
+   "auto"
+   {:doc "E: check + automatic verification: after the last tool call of a turn that changed Clojure files, the project's tests are run in a fresh JVM and the condensed result is appended to the tool result. No new tools; prompt and tool schemas identical to conv."
+    :system generic-system
+    :tools (mapv verify/wrap checked/tools)
+    :init (verify/init (checked/init {:classpath? true}))
+    :params {}}
+
+   "auto-repl"
+   {:doc "E1: repl + automatic verification (see auto)."
+    :system clojure-system
+    :tools (mapv verify/wrap (into checked/tools [repl/eval-tool repl/test-tool]))
+    :init (verify/init (with-repl (checked/init {:classpath? true})))
+    :done repl/stop!
+    :params {}}
+
+   "auto-full"
+   {:doc "E2: full + automatic verification (see auto)."
+    :system clojure-system
+    :tools (mapv verify/wrap (-> checked/tools (into [repl/eval-tool repl/test-tool]) (into structural/tools)))
+    :init (verify/init (with-repl (checked/init {:classpath? true})))
+    :done repl/stop!
     :params {}}
 
    "cmcp-repl"

@@ -154,14 +154,16 @@
 
                 :else
                 (let [pending (pending-edit-flags by-name ctx tool-calls)
-                      results (mapv (fn [tc more-edits?]
-                                      (let [r (call-tool by-name (assoc ctx :turn turn :more-edits-to-path? more-edits?) tc)]
+                      last? (concat (repeat (dec (count tool-calls)) false) [true])
+                      results (mapv (fn [tc more-edits? last-in-turn?]
+                                      (let [r (call-tool by-name (assoc ctx :turn turn :more-edits-to-path? more-edits?
+                                                                        :last-in-turn? last-in-turn?) tc)]
                                         (emit! {:type :tool :turn turn :name (:name r) :args (:args r)
                                                 :error? (boolean (:error? r)) :meta (:meta r) :ms (:ms r)
                                                 :result-chars (count (str (:text r)))
                                                 :result (:text r)})
                                         {:role "tool" :tool_call_id (:id tc) :content (str (:text r))}))
-                                    tool-calls pending)]
+                                    tool-calls pending last?)]
                   (recur (into messages results) (inc turn)))))))))))
 
 (defn totals

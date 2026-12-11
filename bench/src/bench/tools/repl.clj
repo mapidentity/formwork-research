@@ -127,7 +127,7 @@
 
 (def test-guard-file "/opt/clj-cache/formwork/test_guard.clj")
 
-(defn- test-command
+(defn test-command
   "The project's own test command (`clojure -M:test`), with formwork's report guard loaded
    first when the :test alias starts a main namespace: an extra alias repeats the alias's
    :main-opts behind `-i guard`, everything else (paths, deps, JVM options) is the project's."

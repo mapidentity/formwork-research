@@ -197,7 +197,7 @@
    starts can be killed with it."
   [worker dir cmd {:keys [env] :as opts}]
   (let [u (sb/user worker)
-        env (merge sb/base-env {"HOME" (sb/home worker) "USER" u "LOGNAME" u} env)
+        env (merge (sb/env-for worker) env)
         proc (apply p/process (merge {:dir (str dir) :shutdown p/destroy-tree}
                                      (dissoc opts :env)
                                      {:env env})
@@ -523,11 +523,12 @@
    process of the two groups is left."
   [ctx-or-conn]
   (when-let [conn (conn-of ctx-or-conn)]
-    (locking (:lock @conn)
-      (swap! conn assoc :stopped? true)
-      (let [clean? (stop-processes! conn)]
-        (remove-server-files! @conn)
-        clean?))))
+    (let [lock (:lock @conn)]       ; one lock object per connection, created in start!
+      (locking lock
+        (swap! conn assoc :stopped? true)
+        (let [clean? (stop-processes! conn)]
+          (remove-server-files! @conn)
+          clean?)))))
 
 ;; ---------------------------------------------------------------- snapshots of the tool list
 
@@ -646,7 +647,8 @@
       #"String to replace not found|Could not find form|Failed to (replace|before|after) form" :no-match
       #"Found \d+ matches" :ambiguous
       #"No changes to make" :no-op
-      #"Delimiter errors detected|Invalid Clojure code in|Could not repair" :new-code-unreadable
+      #"Delimiter errors detected|Invalid Clojure code in" :new-code-unreadable
+      #"Could not repair" :repair-failed
       #"Error parsing source" :file-unreadable
       #"Missing required parameter|is required|Empty old_string|must have a Clojure extension|Not a Clojure file|Invalid operation|is not supported|can not be a blank|must contain at least one" :bad-args
       #"^MCP error" :protocol-error
@@ -745,10 +747,11 @@
    through unchanged; `isError` makes it a failed result. A dead or silent server never blocks
    the harness: the call fails with a description of what happened."
   [ctx tool-name args]
-  (let [conn (conn-of ctx)]
+  (let [conn (conn-of ctx)
+        lock (some-> conn deref :lock)]   ; calls of one session never overlap; stop! waits for a running call
     (if (nil? conn)
       (core/fail "The clojure-mcp server was not started for this session." {:mcp true :mcp-failure :not-started})
-      (locking (:lock @conn)
+      (locking lock
         (let [{:keys [stopped? gave-up? nrepl server opts]} @conn
               {:keys [nrepl? server?]} (up? @conn)
               failed (fn [text failure] (core/fail text (result-meta ctx tool-name args text true failure)))]

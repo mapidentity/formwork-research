@@ -49,12 +49,24 @@
   "When there is no summary the run died before or while loading: keep the error message."
   [lines]
   (let [useful (->> lines
-                    (remove #(re-find #"^Full report at:|^/tmp/clojure-.*\.edn$|^\s*$" %))
+                    (remove #(re-find #"^Full report at:|^/tmp/clojure-.*\.edn$|^\s*$|^Running tests in |^Testing \S+$" %))
                     (remove #(and (re-find stack-frame %) (re-find noise-frame %))))]
     (str/join "\n" (take-last 25 useful))))
 
+(defn block-name
+  "Test name of a FAIL/ERROR block, e.g. \"add-item-test\"."
+  [block-text]
+  (second (re-find #"^(?:FAIL|ERROR) in \(([^)]+)\)" block-text)))
+
+(defn failing-blocks
+  "The condensed FAIL/ERROR blocks found in `text` (raw runner output or a condensed report)."
+  [text & [opts]]
+  (->> (blocks (str/split-lines (str text)))
+       (mapv #(condense-block (vec (take-while (fn [l] (not (re-find #"^… and \d+ more failing" l))) %)) opts))))
+
 (defn compact
-  "Returns {:text condensed-report :summary {...}|nil :pass? bool}."
+  "Returns {:text condensed-report :summary {...}|nil :pass? bool :blocks [condensed block ...]}
+   (:blocks holds every failing assertion, :text at most :max-blocks of them)."
   [out & [{:keys [max-blocks] :or {max-blocks 8} :as opts}]]
   (let [out (str out)
         lines (str/split-lines out)
@@ -67,6 +79,8 @@
       (let [[before report] (split-with #(not (re-find stopped-re %)) lines)]
         {:text (str/join "\n\n" (concat (map #(condense-block % opts) (take 4 (blocks before)))
                                         [(str/join "\n" (take 40 report))]))
+         :blocks (mapv #(condense-block % opts) (blocks before))
+         :stop-report (str/join "\n" (take 40 report))
          :summary nil :pass? false :stopped? true})
 
       (nil? s)
@@ -83,4 +97,5 @@
                   (when (> (count bs) max-blocks)
                     (str "\n\n… and " (- (count bs) max-blocks)
                          " more failing assertions (run one namespace or test to see them).")))
+       :blocks (mapv #(condense-block % opts) bs)
        :summary s :pass? false})))

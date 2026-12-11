@@ -17,7 +17,7 @@
 
 (def ^:private skip-dirs #{".git" ".cpcache" ".clj-kondo" "target" "node_modules" ".lsp" ".shadow-cljs"})
 
-(defn- clojure-files [ws]
+(defn clojure-files [ws]
   (let [root (fs/canonicalize ws)]
     (->> (fs/glob root "**" {:hidden true})
          (filter #(and (fs/regular-file? %) (check/clojure-file? %)))

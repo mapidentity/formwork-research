@@ -67,19 +67,46 @@
         (println (shorten text show))
         r))))
 
+(def started (atom nil))   ; the context of the configuration that was started last
+
 (defn start-config!
   "What bench.run/run-one! does before the agent starts."
   [config-id & [init]]
   (let [config (configs/get-config config-id)
         t (first (task/select-tasks {:ids task-id}))
+        _ (sb/kill-all! worker)
+        _ (sb/clean-home! worker)
         ws (task/materialize! t worker)
+        _ (sb/user-deps! worker nil)
         base {:home (home-entries) :tmp (tmp-entries)}
         ctx (merge {:ws ws :worker worker :task t :state (atom {})} (:ctx config))
         t0 (System/nanoTime)
         ctx ((or init (:init config)) ctx)
+        _ (reset! started ctx)
         init-ms (/ (- (System/nanoTime) t0) 1e6)
         system ((:system config) {:ws ws :tools (:tools config) :task t})]
-    {:config config :ctx ctx :ws ws :base base :init-ms init-ms :system system}))
+    {:config config :ctx ctx :ws ws :task t :base base :init-ms init-ms :system system}))
+
+(defn prompt-checks
+  "The system prompt has the parts of the existing prompts and ends with the server's instructions."
+  [{:keys [config system ws task]} profile]
+  (let [instr (mcp/instructions profile)
+        tools (:tools config)
+        names (set (map :name tools))
+        mcp? #(= :clojure-mcp (:source %))
+        mcp-lines (set (for [x tools :when (mcp? x)] (str "- " (:name x) ": " (mcp/summary (:description x)))))
+        guidelines (second (re-find #"(?s)\nGuidelines:\n(.*?)\n\n" system))]
+    (check "the system prompt ends with the server's instructions, verbatim"
+           (and (seq instr) (str/ends-with? system (str "\n\n" instr))))
+    (check "every guideline line about a tool is about a tool of this configuration"
+           (and guidelines (every? names (map second (re-seq #"(?m)^- Use (\S+) " guidelines))))
+           (str guidelines))
+    (check "every clojure-mcp tool is in the tool list of the prompt"
+           (every? (set (str/split-lines system)) mcp-lines))
+    (when-let [own (seq (remove mcp? tools))]
+      (check "without the clojure-mcp tool lines and the instructions it is the prompt of configuration conv"
+             (= (str/trimr (str ((:system (configs/get-config "conv")) {:ws ws :tools own :task task}) "\n\n" instr))
+                (str/trimr (str/join "\n" (remove mcp-lines (str/split-lines system)))))))))
 
 (defn finish!
   "The configuration's :done, then the checks for leftovers."
@@ -141,6 +168,8 @@
   (call "clojure_eval" {:code "(require '[rules.engine :as engine] :reload)\n(engine/evaluate {:user {:age 21}} [:and [:>= [:user :age] 18] [:exists [:user :name]]])"})
   (let [r (call "clojure_eval" {:code "(println \"printed\")\n(engine/explain {:user {:age 21}} [:>= [:user :age] 18])"})]
     (check "non-ASCII text arrives intact" (str/includes? (:text r) "✓ user.age >= 18 (actual: 21)")))
+  (let [r (call "clojure_eval" {:code "(require 'rules.engine-test 'clojure.test)\n(clojure.test/run-tests 'rules.engine-test)"})]
+    (check "the project's :test alias is on the REPL's classpath" (str/includes? (:text r) ":fail 0")))
 
   (section "clojure_eval: errors")
   (call "clojure_eval" {:code "(/ 1 0)"})
@@ -177,6 +206,8 @@
     (sizes config system :repl)
     (section "system prompt")
     (println system)
+    (println)
+    (prompt-checks run :repl)
 
     (eval-calls call)
 
@@ -218,6 +249,8 @@
     (sizes config system :full)
     (section "system prompt")
     (println system)
+    (println)
+    (prompt-checks run :full)
 
     (eval-calls call)
 
@@ -281,6 +314,10 @@
     (section "bash; a file broken from outside; paren_repair")
     (call "bash" {:command "clojure -M:test 2>&1 | tail -4"})
     (call "bash" {:command "cat /etc/hostname"})
+    (call "bash" {:command "ls src > /dev/null && echo listed"})
+    (call "bash" {:command "ls src 2>/dev/null | wc -l; exit 3"})
+    (let [r (call "bash" {:command "seq 1 5000"} :show 160)]
+      (println "  (the command printed 23893 characters; the result has" (count (:text r)) ")"))
     (call "bash" {:command "printf '(ns rules.tangle)\\n\\n(defn a [x]\\n  (let [y (inc x)]\\n    (* y 2))\\n\\n(defn b [x]\\n  (if (pos? x)\\n    :pos\\n    :neg))\\n\\n(defn c [] [1 2 3)\\n' > src/rules/tangle.clj"})
     (call "clojure_eval" {:code "(require 'rules.tangle :reload)"})
     (call "read_file" {:path "src/rules/tangle.clj"})
@@ -360,11 +397,18 @@
         (try
           (println (name profile) "->" (mcp/write-snapshot! conn) (str "(" (count (:tools @conn)) " tools)"))
           (finally (mcp/stop! conn))))))
-  (let [only (:only cli)]
+  (let [only (:only cli)
+        part (fn [id f]
+               (when (contains? #{nil id} only)
+                 (try (f)
+                      (catch Exception e
+                        (check (str id " ran to its end") false (str (class e) ": " (ex-message e))))
+                      ;; whatever happened, nothing of the configuration keeps running
+                      (finally (some-> @started mcp/stop!)))))]
     (println "worker" worker "(" (sb/user worker) "), task" task-id ", clojure-mcp" (pr-str mcp/coord))
-    (when (contains? #{nil "cmcp-repl"} only) (smoke-repl))
-    (when (contains? #{nil "cmcp-full"} only) (smoke-full))
-    (when (contains? #{nil "faults"} only) (smoke-faults))
+    (part "cmcp-repl" smoke-repl)
+    (part "cmcp-full" smoke-full)
+    (part "faults" smoke-faults)
     (banner (if (empty? @failures)
               "smoke test passed"
               (str "smoke test FAILED: " (str/join "; " @failures))))
