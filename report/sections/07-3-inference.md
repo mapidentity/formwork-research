@@ -47,7 +47,20 @@ Two runs with identical settings differ by 7 problems, with 45 of 161 problems c
 
 ### Do the non-thinking sampling settings hurt exact-text edits? (E09c)
 
-⟨E09c: edit and write × the two sampling variants on the 40 edit items, against E09's thinking-off arms with default sampling; the presence penalty is the suspect, since an exact-text edit has to repeat text⟩
+A presence penalty discourages repeating tokens, and an exact-text edit consists of repeating text. The 40 edit items of Section 7.4, thinking off, one request per trial:
+
+| Interface | Default sampling | Temperature 0.7 | Temperature 0.7 + presence penalty 1.5 |
+|---|---|---|---|
+| `edit` (exact text): pass of 40 | 28 | 28 | 26 |
+| `edit`: old text not found | 0 | 0 | 1 |
+| `write` (whole file): pass of 40 | 38 | 38 | 37 |
+| Output tokens per trial, `edit` / `write` | 150 / 1,756 | 155 / 1,802 | 146 / 1,760 |
+
+No difference is distinguishable (discordant pairs 1 / 1, 4 / 2 and 1 / 0). The presence penalty produced the only mismatch of old text in 120 thinking-off `edit` trials — the suspected mechanism exists and is rare.
+
+The same data answers a question of the brief's taxonomy, "lost comments or metadata": the 80 whole-file rewrites were compared with the original files outside the top-level forms the change concerns. Of 9,824 non-blank lines there (86 comment lines, 1,964 docstring lines) **none was changed, dropped or re-indented**. Whole-file rewriting is expensive (twelve times the output tokens of an exact-text edit) but, on files up to 287 lines, not lossy.
+
+By the rule fixed beforehand (highest single-shot pass count among the thinking-off variants, provided exact-text edits do not suffer), the thinking-off arms of the next experiment use temperature 0.7 and top-p 0.8 without the presence penalty.
 
 ### Can tooling substitute for thinking? (E16)
 

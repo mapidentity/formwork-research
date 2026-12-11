@@ -16,7 +16,7 @@ Every experiment that produced data, including those stopped early and those sup
 | E08b | does automatic verification add to it | `auto`, `auto-repl` × 8 × 3 | ⟨status⟩ | 7.1 |
 | E09 | edit interfaces in isolation | 40 edit items × 6 interfaces × none / high; one request each | done (480 trials) | 7.4 |
 | E09b | is E09 biased against interfaces that need several calls | 40 items × `edit`, `sexp`, `lines`, `form` × none / high, the model told that it has one response | ⟨status⟩ | 7.4 |
-| E09c | do the non-thinking sampling settings hurt exact-text edits | 40 items × `edit`, `write` × two sampling variants, thinking off | ⟨status⟩ | 7.3 |
+| E09c | do the non-thinking sampling settings hurt exact-text edits | 40 items × `edit`, `write` × two sampling variants, thinking off | done (160 trials; 8 trials of a first start that included two smoke items are in the file and not used) | 7.3 |
 | E10 | does the Pi arm work | 2 smoke runs, stub scenarios | done (not evidence) | 7.6 |
 | E11 | does clojure-mcp already solve it | `cmcp-repl`, `cmcp-full` × 8 × ⟨reps⟩ | ⟨status⟩ (paused once for server load) | 7.6 |
 | E13 | does the effect carry over to an existing harness | Pi without / with the extension, 8 × 2 | ⟨status⟩ (the extension arm was restarted with the version that also runs the tests; 5 runs of the earlier version are kept but not compared) | 7.6 |
@@ -26,6 +26,9 @@ Every experiment that produced data, including those stopped early and those sup
 | E17 | larger project; project map; clojure-mcp again | 9 storefront development tasks × 2 × 5 arms (`conv`, `auto`, `auto-repl`, `auto-repl+map`, `cmcp-repl`) | ⟨status⟩ | 7.7 |
 | E18 | confirmation on tasks never used for design | 8 held-out storefront tasks × 3 × 2 arms | ⟨status⟩ | 7.8 |
 | E19 | do sampling settings matter with thinking off | 161 problems × 4 sampling variants | ⟨status⟩ | 7.3 |
+| E20 | how much added context before a simple edit suffers | 40 items × exact-text `edit` with the other sources or the whole project added, before or after the file; 4 conditions | ⟨status⟩ | 7.3 |
+| retrieval (offline) | which retrieval method ranks the code to change first | 9 development-task prompts and 40 edit instructions × 8 methods; no model calls (one arm uses a local embedding model) | done | 7.9 |
+| script review | are the analysis scripts right | independent recomputation on a snapshot; 14 findings, all fixed | done | 3.6 |
 | Qwen Code | does the hook adapter work in a real harness | stub scenarios + 1 real-model session | done (verification, not a comparison) | 7.6 |
 
-Not run, and why: fine-tuning (no training access, Section 10); grammar-constrained decoding in the agentic loop (collides with thinking on this server, Section 2); embedding retrieval (the embeddings endpoint does not answer; the largest project fits a one-page map, Section 7.7); OpenCode, ECA, Aider and Psi as harness arms (time; studied from source, Section 6).
+Not run, and why: fine-tuning (no training access, Section 10); grammar-constrained decoding in the agentic loop (collides with thinking on this server, Section 2); embedding retrieval *inside the agent* (the server's embeddings endpoint does not answer; offline, with a local embedding model, it is compared in Section 7.9, and the largest project fits a one-page map); OpenCode, ECA, Aider and Psi as harness arms (time; studied from source, Section 6).
