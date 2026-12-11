@@ -23,7 +23,14 @@ import { Type } from "typebox";
 import { spawn } from "node:child_process";
 import { resolve } from "node:path";
 
-const BIN = process.env.FORMWORK_BIN || "formwork";
+import { fileURLToPath } from "node:url";
+
+const BIN =
+  process.env.FORMWORK_BIN ||
+  fileURLToPath(
+    new URL("../../bin/formwork", import.meta.url)
+  );
+
 const TOOLS = new Set(
 	(process.env.FORMWORK_TOOLS ?? "eval,test")
 		.split(",")
