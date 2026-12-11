@@ -80,6 +80,8 @@ A lint note replaces the run-to-find-out turn by a fix. A repair note is followe
 
 **Automatic verification** [M]. In `auto` the tests ran by themselves 5.0 times per run (73 pass, 22 fail, 19 "does not load", 5 stopped) and added 1,300 characters of reports per run. The model's own test runs fall from 3.3 per run (`check`) to 1.4, and the edit-then-verify round trips from 2.7 to 1.3 per run. Turns, tokens and passes do not improve, and `auto` without a REPL has the worst tail: four runs ended by a limit (two of them passed). In one of them, on the concurrency task, the automatic run hit its one-minute deadline, reported the blocked threads correctly, and then — by its rule for slow test suites — switched itself off; the model went on with shell runs that hung without output and used up its compute budget (Section 8).
 
+**What the layer costs in tool time** [M]. A check adds about 50 ms to an edit (median 61 ms per `edit` or `write` call in `check` against 10 ms in `conv`). An edit that also triggers the automatic test run takes 1.1 s at the median on these projects, and 2.3 s on the larger project of Section 7.7 with its 76 tests.
+
 **Failures, all read** [M] — 18 of 144 runs:
 
 | Kind | Runs |
