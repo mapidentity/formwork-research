@@ -148,7 +148,7 @@ The operations the brief lists, classified by its five classes (1 fully determin
 
 | Operation | Class here | In the prototype | Evidence |
 |---|---|---|---|
-| Repairing delimiters | 3, with deterministic refusal rules | automatic, after every change, reported | 7.2; reader-repair turns −81% (7.1) |
+| Repairing delimiters | 3, with deterministic refusal rules | automatic, after every change, reported | 7.2; reader-repair turns −81% on the standalone tasks (7.1), −87% and −66% on the development and held-out tasks of the larger project (7.7, 7.8); a repair is followed by a look at the file in 57% of cases |
 | Detecting unresolved symbols, invalid arities, namespace mismatches | 1 | automatic: diagnostics delta | 124 wrong-arity and 66 unresolved-name findings in 120 runs; after such a note the next turn is a correction in 60% of cases (7.1) |
 | Detecting unused bindings | 1 | automatic, as a warning | 87 findings; mostly not acted on (8.8) |
 | Running tests | 1 | automatic after the last change of a turn (`auto`), or one call | the round trip to verify halves; total turns unchanged on small tasks (7.1) |
@@ -167,7 +167,7 @@ The operations the brief lists, classified by its five classes (1 fully determin
 | Checking schemas | 1–2 | not built | [H] |
 | Managing revisions and rollbacks | 1 | a snapshot for deltas only; an unreadable edit is kept and reported, not reverted | SWE-agent's revert gate was considered and not adopted: with repair, 11 changes in 120 runs were left unreadable and reported [J] |
 
-Two answers to the brief's direct questions. *Can deterministic components eliminate whole inference cycles?* Yes where the cycle exists only to fetch a deterministic answer: the turns spent on unreadable files, and the turn that only runs the tests. The first is a net saving; the second was not, on small tasks, because the model spent the saved turns elsewhere (7.1). *Do combined operations beat separate low-level calls?* Not as tools the model must choose: the combined form edit was reliable and changed nothing measurable. Combination pays when it needs no choice — the check, the lint and the test run that ride on an ordinary edit.
+Two answers to the brief's direct questions. *Can deterministic components eliminate whole inference cycles?* Yes where the cycle exists only to fetch a deterministic answer: the turns spent on unreadable files, and the turn that only runs the tests. The first kind is removed in every experiment (two thirds to four fifths of those turns), though the run as a whole became shorter only on the development tasks: on the held-out tasks it did not, and a look at the repaired file took back part of the gain (7.2, 7.8). The second was no saving on small tasks, because the model spent the saved turns elsewhere (7.1). *Do combined operations beat separate low-level calls?* Not as tools the model must choose: the combined form edit was reliable and changed nothing measurable. Combination pays when it needs no choice — the check, the lint and the test run that ride on an ordinary edit.
 
 ### 5.8 Prototypes built, and what became of them
 
