@@ -11,7 +11,8 @@
             [clojure.string :as str]
             [formwork.check :as check]
             [formwork.lint :as lint]
-            [formwork.repl :as repl]))
+            [formwork.repl :as repl]
+            [formwork.runtime :as runtime]))
 
 (defn root
   "The project root for `dir`: the nearest ancestor holding a project file, else `dir`."
@@ -69,9 +70,9 @@
 ;; ------------------------------------------------------------------ verification state
 
 (defn test-stamps
-  "Stamps of everything a test result depends on: the Clojure files and deps.edn."
+  "Stamps of everything a test result depends on: the Clojure files, deps.edn and bb.edn."
   [project-root]
-  (into {} (for [rel (cons "deps.edn" (clojure-files project-root))
+  (into {} (for [rel (concat ["deps.edn" "bb.edn"] (clojure-files project-root))
                  :when (fs/exists? (fs/path project-root rel))]
              [rel (stamp project-root rel)])))
 
@@ -148,56 +149,43 @@
     (remember! project-root rel)
     r))
 
-;; ------------------------------------------------------------------ classpath / tests
+;; ------------------------------------------------------------------ runtime / tests
 
-(defn deps-edn [project-root]
-  (let [f (fs/path project-root "deps.edn")]
-    (when (fs/exists? f) (try (edn/read-string (slurp (str f))) (catch Exception _ nil)))))
+(defn deps-edn [project-root] (runtime/deps-edn project-root))
+
+(defn runtime
+  "The runtime backend for the project (see formwork.runtime); `choice` is --runtime."
+  [project-root & [choice]]
+  (runtime/select project-root choice))
 
 (defn classpath
-  "The project's classpath (with the :test alias when the project has one), or
-   {:error message}."
+  "The project's classpath, {:classpath s} or {:error message}."
+  [project-root & [rt]]
+  (runtime/classpath project-root (or rt (runtime project-root))))
+
+(def project-side-resources
+  "Code that runs inside the project's own process, not in formwork's."
+  ["formwork/hang.clj" "formwork/test_guard.clj" "formwork/repl_server.clj"      ; JVM
+   "formwork/bb_test_runner.clj" "formwork/bb_repl_server.clj"])                 ; Babashka
+
+(defn- materialize-resources!
+  "Copies the project-side files into the state dir (the project's process needs them as
+   files, next to each other) and returns {resource path}."
   [project-root]
-  (let [deps (deps-edn project-root)]
-    (if-not deps
-      {:error "No deps.edn found: formwork's eval and test commands currently need a deps.edn project."}
-      (let [alias? (contains? (:aliases deps) :test)
-            r @(apply p/process {:dir project-root :out :string :err :string}
-                      (cond-> ["clojure" "-Spath"] alias? (conj "-A:test")))]
-        (if (zero? (:exit r))
-          {:classpath (last (str/split-lines (str/trim (:out r))))}
-          {:error (str "Could not compute the project classpath:\n" (str/trim (str (:out r) (:err r))))})))))
-
-(def guard-resource "formwork/test_guard.clj")
-(def server-resource "formwork/repl_server.clj")
-(def jvm-resources ["formwork/hang.clj" guard-resource server-resource])
-
-(defn- materialize-resource!
-  "Copies the bundled JVM-side files into the state dir (the project JVM needs them as
-   files, next to each other) and returns the path of `resource`."
-  [project-root resource]
-  (doseq [r jvm-resources]
-    (let [target (str (fs/path (state-dir project-root) (fs/file-name r)))
-          content (slurp (io/resource r))]
-      (when-not (and (fs/exists? target) (= content (slurp target)))
-        (spit target content))))
-  (str (fs/path (state-dir project-root) (fs/file-name resource))))
+  (into {}
+        (for [r project-side-resources]
+          (let [target (str (fs/path (state-dir project-root) (fs/file-name r)))
+                content (slurp (io/resource r))]
+            (when-not (and (fs/exists? target) (= content (slurp target)))
+              (spit target content))
+            [r target]))))
 
 (defn test-command
-  "The project's own test command with formwork's report guard loaded first (see
-   resources/formwork/test_guard.clj). `target` is all | a namespace | ns/var."
-  [project-root target]
-  (let [main-opts (get-in (deps-edn project-root) [:aliases :test :main-opts])
-        guard (materialize-resource! project-root guard-resource)
-        target (str/trim (str target))
-        selector (cond (or (str/blank? target) (= "all" (str/lower-case target))) []
-                       (str/includes? target "/") ["-v" target]
-                       :else ["-n" target])]
-    (if (and (= "-m" (first main-opts)) (every? string? main-opts))
-      (into ["clojure" "-Sdeps" (pr-str {:aliases {:formwork/test {:main-opts (into ["-i" guard] main-opts)}}})
-             "-M:test:formwork/test"]
-            selector)
-      (into ["clojure" "-M:test"] selector))))
+  "How to run the project's tests (`target`: all | a namespace | ns/var): {:command [...]}
+   or {:error message}, :no-tests true when the project has no tests to run."
+  [project-root target & [rt]]
+  (runtime/test-command project-root (or rt (runtime project-root)) target
+                        (materialize-resources! project-root)))
 
 ;; ------------------------------------------------------------------ REPL daemon
 
@@ -208,9 +196,15 @@
 (defn- pid-alive? [pid]
   (boolean (some-> (java.lang.ProcessHandle/of (long pid)) (.orElse nil) (.isAlive))))
 
-(defn- deps-stamp [project-root]
-  (let [f (fs/path project-root "deps.edn")]
-    (when (fs/exists? f) (fs/file-time->millis (fs/last-modified-time f)))))
+(defn- deps-stamp
+  "When the project configuration last changed (a running REPL then has a stale classpath)."
+  [project-root]
+  (some->> ["deps.edn" "bb.edn"]
+           (map #(fs/path project-root %))
+           (filter fs/exists?)
+           seq
+           (map #(fs/file-time->millis (fs/last-modified-time %)))
+           (apply max)))
 
 (defn stop-daemon! [project-root]
   (when-let [{:keys [pid]} (daemon-info project-root)]
@@ -219,24 +213,24 @@
     (fs/delete-if-exists (fs/path (state-dir project-root) "repl.edn"))
     true))
 
-(defn- start-daemon! [project-root]
-  (let [cp (classpath project-root)]
-    (if (:error cp)
-      cp
-      (let [dir (state-dir project-root)
-            server (materialize-resource! project-root server-resource)
-            token (str (java.util.UUID/randomUUID))
+(defn- start-daemon! [project-root rt]
+  (let [dir (state-dir project-root)
+        files (materialize-resources! project-root)
+        cmd (runtime/repl-command project-root rt files
+                                  [repl/marker "--socket" dir (or (System/getenv "FORMWORK_REPL_IDLE_MINUTES") "30")])]
+    (if (:error cmd)
+      cmd
+      (let [token (str (java.util.UUID/randomUUID))
             token-file (fs/path dir "token")]
         (fs/delete-if-exists (fs/path dir "repl.edn"))
         (spit (str token-file) token)
         (try (fs/set-posix-file-permissions token-file "rw-------") (catch Exception _ nil))
+        ;; a session of its own, so that the daemon outlives the hook or command that started it
         (apply p/process {:dir project-root
                           :out :write :out-file (io/file dir "repl.log")
                           :err :out
                           :in :pipe}
-               (concat ["setsid" "java"] repl/default-java-opts
-                       ["-cp" (:classpath cp) "clojure.main" server repl/marker "--socket" dir
-                        (or (System/getenv "FORMWORK_REPL_IDLE_MINUTES") "30")]))
+               (concat (when (fs/which "setsid") ["setsid"]) (:command cmd)))
         (loop [n 0]
           (let [info (daemon-info project-root)]
             (cond
@@ -251,8 +245,8 @@
 
 (defn ensure-daemon!
   "Returns {:port :pid :token} of the project's REPL daemon, starting it when needed (also
-   after deps.edn changed), or {:error message}."
-  [project-root]
+   after deps.edn or bb.edn changed), or {:error message}."
+  [project-root & [rt]]
   (let [info (daemon-info project-root)
         dir (state-dir project-root)]
     (cond
@@ -261,8 +255,8 @@
       :else
       (let [restart? (boolean (and info (pid-alive? (:pid info))))]
         (when info (stop-daemon! project-root))
-        (cond-> (start-daemon! project-root)
-          restart? (assoc :note ";; deps.edn changed: the REPL was restarted with the new classpath")
+        (cond-> (start-daemon! project-root (or rt (runtime project-root)))
+          restart? (assoc :note ";; the project configuration changed: the REPL was restarted with the new classpath")
           (and info (not restart?)) (assoc :note ";; the REPL process had exited and was restarted; earlier REPL definitions are gone"))))))
 
 (defn request!

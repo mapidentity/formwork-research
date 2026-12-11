@@ -34,11 +34,16 @@
   #"(?:^|\s)(?:-n|-v|-i|-e|-r|--namespace|--var|--include|--exclude|--namespace-regex)(?:\s|$)")
 
 (defn full-suite-command?
-  "Is this shell command a run of the whole test suite (`clojure -M:test` with nothing that
-   selects a part of it)?"
+  "Is this shell command a run of the whole test suite (`clojure -M:test` or `bb test` with
+   nothing that selects a part of it)?"
   [command]
-  (when-let [[_ rest-of-command] (re-find #"clojure\s+-[MX]:\S*test\S*([^|;&\n]*)" (str command))]
-    (not (re-find subset-flag rest-of-command))))
+  (let [command (str command)]
+    (boolean
+     (or (when-let [[_ rest-of-command] (re-find #"clojure\s+-[MX]:\S*test\S*([^|;&\n]*)" command)]
+           (not (re-find subset-flag rest-of-command)))
+         (when-let [[_ rest-of-command] (re-find #"(?:^|[\s;&|(])bb\s+(?:run\s+)?test\b([^|;&\n]*)" command)]
+           (and (not (re-find subset-flag rest-of-command))
+                (not (re-find #"\S" (str/replace rest-of-command #"\s*\d?>&?\s*\S+" "")))))))))
 
 (defn seen-run
   "What a test report the agent has seen (raw runner output or a condensed report, possibly

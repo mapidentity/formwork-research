@@ -8,7 +8,7 @@
 //   * after the last tool call of an assistant turn: `formwork verify` — when Clojure files
 //     changed since the tests last ran, the tests are run and what is new (newly failing,
 //     now passing, does not load, hangs) is appended to that tool result;
-//   * tools `clj_eval` (persistent project REPL with safe reload) and `clj_test` (fresh-JVM
+//   * tools `clj_eval` (persistent project REPL with safe reload) and `clj_test` (fresh-process
 //     test run, condensed report); optionally the form-level tools.
 //
 // Configuration (environment):
@@ -184,7 +184,7 @@ export default function (pi: ExtensionAPI) {
 			name: "clj_test",
 			label: "clj test",
 			description:
-				"Run the project's tests in a fresh JVM and return a condensed report: the totals plus, for each failing assertion, its location, expected/actual and the relevant stack frames.",
+				"Run the project's tests in a fresh process and return a condensed report: the totals plus, for each failing assertion, its location, expected/actual and the relevant stack frames.",
 			promptSnippet: "Run the project's tests and get a condensed report",
 			promptGuidelines: ["Use clj_test to run tests (not bash)"],
 			parameters: Type.Object({

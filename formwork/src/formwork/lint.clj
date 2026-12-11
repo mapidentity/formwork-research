@@ -9,7 +9,8 @@
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
             [cheshire.core :as json]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [formwork.kondo :as kondo]))
 
 (def broken-types
   #{:syntax :unresolved-symbol :unresolved-namespace :unresolved-var :unresolved-protocol-method
@@ -36,13 +37,21 @@
     :linters {:unused-value {:level :warning}
               :unresolved-var {:level :error}}}")
 
+(defn available?
+  "Is there a clj-kondo to run (see formwork.kondo)? Without one, every lint call returns no
+   findings and the other checks go on."
+  []
+  (boolean (kondo/executable)))
+
 (defn- run-kondo [args stdin]
-  (let [{:keys [out exit err]} @(apply p/process {:out :string :err :string :in (or stdin "")}
-                                       "clj-kondo" args)]
-    (if (#{0 2 3} exit)
-      (try (:findings (json/parse-string out true))
-           (catch Exception _ []))
-      (throw (ex-info "clj-kondo failed" {:exit exit :err err})))))
+  (if-let [exe (kondo/executable)]
+    (let [{:keys [out exit err]} @(apply p/process {:out :string :err :string :in (or stdin "")}
+                                         exe args)]
+      (if (#{0 2 3} exit)
+        (try (:findings (json/parse-string out true))
+             (catch Exception _ []))
+        (throw (ex-info "clj-kondo failed" {:exit exit :err err}))))
+    []))
 
 (defn- cache-args
   "`project` is a project root path, or a map {:root r :cache-dir d} when the analysis cache
@@ -83,9 +92,9 @@
   (let [root (if (map? project) (:root project) project)
         cache (second (cache-args project))]
     (fs/create-dirs cache)
-    (when (seq classpath)
+    (when-let [exe (and (seq classpath) (kondo/executable))]
       (p/shell {:dir (str root) :out :string :err :string :continue true}
-               "clj-kondo" "--lint" classpath "--dependencies" "--parallel" "--cache-dir" cache))
+               exe "--lint" classpath "--dependencies" "--parallel" "--cache-dir" cache))
     (let [paths (filter fs/exists? (map #(fs/path root %) source-paths))]
       (if (seq paths) (lint-paths paths project) []))))
 

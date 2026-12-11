@@ -8,13 +8,16 @@
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
             [cheshire.core :as json]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [formwork.check :as check]
             [formwork.forms :as forms]
             [formwork.guard :as guard]
+            [formwork.kondo :as kondo]
             [formwork.project :as project]
             [formwork.repair :as repair]
             [formwork.repl :as repl]
+            [formwork.runtime :as runtime]
             [formwork.testout :as testout]
             [formwork.verify :as verify]))
 
@@ -50,21 +53,28 @@ Reading and editing by form
   formwork insert-form FILE [--before NAME | --after NAME]    new top-level code on stdin
   formwork replace-sexp FILE --old-file F --new-file F [--all]
 
-Running code
+Running code (with the project's runtime: see `formwork doctor`)
   formwork eval [CODE] [--ns NS] [--timeout SEC]   evaluate in the project's persistent REPL (code as
                                                     argument or on stdin); changed files are reloaded first
-  formwork test [all | NAMESPACE | NS/VAR]         run tests in a fresh JVM, condensed report
+  formwork test [all | NAMESPACE | NS/VAR]         run tests in a fresh process, condensed report
   formwork repl-stop                               stop the project's REPL
-  formwork guard on | off | status                 the JVM guard for every test run of this user, however it
-                                                    is started (`clojure -M:test` in a shell, an editor, CI):
-                                                    short failure reports, and hanging tests are stopped with
-                                                    a report of what each thread waits for
+  formwork guard on | off | status                 JVM projects: the guard for every test run of this user,
+                                                    however it is started (`clojure -M:test` in a shell, an
+                                                    editor, CI): short failure reports, and hanging tests are
+                                                    stopped with a report of what each thread waits for
+
+Setup
+  formwork doctor                                  what formwork found: Babashka, clj-kondo, the project's
+                                                    runtime and whether its tools are installed
+  formwork setup                                   fetch clj-kondo through Babashka's pod registry when
+                                                    there is none (otherwise done on first use)
 
 Integration
   formwork mcp [--tools eval,test,outline,replace-form,insert-form,check]
                                                     MCP server on stdin/stdout
 
-Common options: --project DIR (default: nearest project root above the current directory), --json")
+Common options: --project DIR (default: nearest project root above the current directory),
+                --runtime jvm|bb|none|auto (default: from the project files; also FORMWORK_RUNTIME), --json")
 
 (defn- parse-args
   "Splits args into positionals and options. `flags` are options without a value."
@@ -253,7 +263,7 @@ Common options: --project DIR (default: nearest project root above the current d
       (= :failed (:status fix))
       {:status :failed :text (str "The code was not evaluated: " (repair/describe (:error fix)) ".")}
       :else
-      (let [daemon (project/ensure-daemon! root)]
+      (let [daemon (project/ensure-daemon! root (project/runtime root (:runtime opts)))]
         (if (:error daemon)
           {:status :error :text (:error daemon)}
           (let [timeout-s (min (or (some-> (:timeout opts) parse-long) 30) 600)
@@ -284,16 +294,16 @@ Common options: --project DIR (default: nearest project root above the current d
 (defn run-tests [[target] opts]
   (let [root (project-root opts)
         timeout-s (min (or (some-> (:timeout opts) parse-long) 300) 1800)
-        runnable? (contains? (:aliases (project/deps-edn root)) :test)
+        plan (project/test-command root (or target "all") (project/runtime root (:runtime opts)))
         ;; stdin is closed: a command that falls back to an interactive REPL must not hang
-        proc (when runnable?
+        proc (when-let [cmd (:command plan)]
                (apply p/process {:dir root :out :string :err :out :in ""
                                  :extra-env {"FORMWORK_TEST_DEADLINE_S" (str timeout-s)}}
-                      (project/test-command root (or target "all"))))
+                      cmd))
         result (when proc (deref proc (* 1000 (+ timeout-s 20)) ::timeout))]
     (cond
-      (not runnable?)
-      {:status :error :text "No :test alias in deps.edn: formwork test runs `clojure -M:test` and needs that alias."}
+      (:error plan)
+      {:status :error :text (:error plan)}
       (= ::timeout result)
       (do (p/destroy-tree proc)
           {:status :failed :text (str "The test run timed out after " timeout-s " seconds.")})
@@ -330,6 +340,7 @@ Common options: --project DIR (default: nearest project root above the current d
         ;; that needs longer is abandoned WITHOUT being recorded, and budgeted runs are not
         ;; tried again; an unbudgeted call (end of the turn) still runs the tests.
         budget-s (some-> (:budget opts) parse-long)
+        plan (delay (project/test-command root "all" (project/runtime root (:runtime opts))))
         changed (for [[rel st] now :when (and (not= st (get (:tested state) rel)) (not= rel "deps.edn"))] rel)
         unreadable (delay (vec (for [rel changed
                                      :let [f (fs/path root rel)
@@ -344,7 +355,8 @@ Common options: --project DIR (default: nearest project root above the current d
       (do (remember-seen-run! root (slurp *in*) (:command opts))
           {:status :ok})
 
-      (not (contains? (:aliases (project/deps-edn root)) :test)) {:status :skipped}
+      ;; no tests, or no runtime for them: nothing to verify (`formwork doctor` says why)
+      (:error @plan) {:status :skipped :reason (:error @plan)}
       (and (:disabled state) (not (:force opts))) {:status :skipped}
       (and budget-s (:budget-exceeded state)) {:status :skipped}
       (and (= now (:tested state)) (not (:force opts))) {:status :skipped}
@@ -356,7 +368,7 @@ Common options: --project DIR (default: nearest project root above the current d
       (let [t0 (System/nanoTime)
             proc (apply p/process {:dir root :out :string :err :out :in ""
                                    :extra-env {"FORMWORK_TEST_DEADLINE_S" (str deadline-s)}}
-                        (project/test-command root "all"))
+                        (:command @plan))
             result (deref proc (* 1000 (or budget-s (+ deadline-s 20))) ::timeout)
             timed-out? (= ::timeout result)
             _ (when timed-out? (p/destroy-tree proc))
@@ -388,6 +400,38 @@ Common options: --project DIR (default: nearest project root above the current d
     "status" (let [{:keys [installed? deps-file dir]} (guard/status)]
                {:status :ok :text (if installed? (str "on: " deps-file " -> " dir) (str "off (" deps-file ")"))})
     {:text "usage: formwork guard on | off | status" :exit 2}))
+
+(defn doctor
+  "What formwork found on this machine and for this project."
+  [_ opts]
+  (let [root (project-root opts)
+        rt (project/runtime root (:runtime opts))
+        kondo (kondo/locate)
+        lines [(str "formwork " (str/trim (slurp (io/resource "formwork/VERSION")))
+                    " on Babashka " (System/getProperty "babashka.version"))
+               (cond (:disabled kondo) (str "clj-kondo: off (" (:source kondo) ")")
+                     kondo (str "clj-kondo: " (or (kondo/version (:path kondo)) "?") " — " (:path kondo)
+                                " (" (:source kondo) ")")
+                     :else (str "clj-kondo: not installed; fetched through Babashka's pod registry on first use"
+                                " (or now with `formwork setup`); without it there are no diagnostics"))
+               (str "project: " root)
+               (runtime/describe root rt)]]
+    {:status :ok
+     :runtime (name (:id rt))
+     :text (str/join "\n" lines)}))
+
+(defn setup
+  "Makes sure clj-kondo is there, fetching it through Babashka's pod registry if needed."
+  [_ _opts]
+  (let [found (kondo/locate)]
+    (cond
+      (:disabled found) {:status :ok :text "clj-kondo is switched off (FORMWORK_CLJ_KONDO=none)."}
+      found {:status :ok :text (str "clj-kondo: " (:path found) " (" (:source found) ")")}
+      :else (if-let [path (kondo/executable)]
+              {:status :ok :text (str "clj-kondo " kondo/pinned-version " fetched: " path)}
+              {:status :error
+               :text (str "clj-kondo could not be fetched through Babashka's pod registry. Install it from "
+                          "https://github.com/clj-kondo/clj-kondo, or set FORMWORK_CLJ_KONDO to its path.")}))))
 
 (defn repl-stop [_ opts]
   (let [root (project-root opts)]
@@ -477,7 +521,9 @@ Common options: --project DIR (default: nearest project root above the current d
    "test" [run-tests #{}]
    "verify" [verify-cmd #{"--force" "--seen"}]
    "repl-stop" [repl-stop #{}]
-   "guard" [guard-cmd #{}]})
+   "guard" [guard-cmd #{}]
+   "doctor" [doctor #{}]
+   "setup" [setup #{}]})
 
 (defn -main [& args]
   (let [[cmd & more] args]

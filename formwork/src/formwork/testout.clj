@@ -7,8 +7,11 @@
 (def ^:private block-start #"^(FAIL|ERROR) in \(")
 (def ^:private stopped-re #"^TEST (STALLED|TIMED OUT) in ")
 (def ^:private summary-re #"Ran (\d+) tests containing (\d+) assertions\.\s*(\d+) failures, (\d+) errors\.")
-(def ^:private noise-frame #"^\s*(?:at )?(?:clojure\.|java\.|jdk\.|sun\.|cognitect\.|kaocha\.|nrepl\.|user\$eval)")
-(def ^:private stack-frame #"^\s+(?:at )?[\w.$-]+(?:/[\w.$<>-]+)?\.?\w* \(.+:\d+\)\s*$|^\s+\.\.\.\s*$")
+(def ^:private noise-frame #"^\s*(?:at )?(?:clojure\.|java\.|jdk\.|sun\.|cognitect\.|kaocha\.|nrepl\.|user\$eval|sci\.|babashka\.)")
+;; JVM frames (`at ns$fn.invoke (file.clj:12)`, `ns$fn.invoke (file.clj:12)`) and Babashka's
+;; (`  demo.core/boom    - src/demo/core.clj:7:3`)
+(def ^:private stack-frame
+  #"^\s+(?:at )?[\w.$-]+(?:/[\w.$<>-]+)?\.?\w* \(.+:\d+\)\s*$|^\s+\.\.\.\s*$|^\s+\S+\s+- \S.*:\d+(?::\d+)?\s*$")
 
 (defn summary [out]
   (when-let [[_ t a f e] (re-find summary-re out)]

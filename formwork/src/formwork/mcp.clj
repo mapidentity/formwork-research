@@ -40,7 +40,7 @@
 
    "test"
    {:name "clj_test"
-    :description "Run the project's tests in a fresh JVM and return a condensed report: the totals plus, for each failing assertion, its location, expected/actual and the relevant stack frames."
+    :description "Run the project's tests in a fresh process and return a condensed report: the totals plus, for each failing assertion, its location, expected/actual and the relevant stack frames."
     :inputSchema {:type "object"
                   :properties {:target {:type "string" :description "What to run: `all` for every test, a test namespace (e.g. shop.cart-test), or one test var (e.g. shop.cart-test/add-item-test)"}
                                :timeout {:type "integer" :description "Timeout in seconds (optional, default 180)"}}
