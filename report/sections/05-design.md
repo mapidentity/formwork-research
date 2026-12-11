@@ -36,7 +36,7 @@ Size: about 2,250 lines of Clojure for the library and CLI, 640 lines that run i
 
 ### 5.3 The repair engine
 
-The engine applies one rule — *a line that starts at column x closes every form opened at or to the right of x on earlier lines* — but only to **trails**: the run of closing delimiters at the end of a line (including lines that hold nothing else). A closer in the middle of a line is never moved. This is the restriction parinfer itself makes and that a widely used Clojure port does not; the difference produced the one wrong repair observed in this work (Section 8.2).
+The engine applies one rule — *a line that starts at column x closes every form opened at or to the right of x on earlier lines* — but only to **trails**: the run of closing delimiters at the end of a line (including lines that hold nothing else). A closer in the middle of a line is never moved. This is the restriction parinfer itself makes and that a widely used Clojure port does not; the difference produced a wrong repair in a development run with the first version of the tool (Section 7.2).
 
 The repair is refused, and the reader's message passed on unchanged, when: a mid-line closer does not match its opener; a top-level form ends in the middle of a line with code after it; an indented line lies outside every form; the form contains tabs or an unterminated string; a character-literal-like token from another language is present (`'['`, the cause of a balanced-but-wrong repair in an early experiment); more than two lines of one top-level form would change; or the result still does not read. Scope is the top-level forms that fail to read, never the whole file: healthy code whose formatting is unconventional is not touched.
 
@@ -49,46 +49,68 @@ Unbalanced delimiters were fixed automatically to match the indentation — line
 206|             (lookup facts path))))
 ```
 
-Accuracy is measured in Section 7.2 (synthetic damage with known ground truth) and Section 8 (every repair made in a run is logged with the text the model produced).
+Accuracy is measured in Section 7.2, on synthetic damage with known ground truth and on the model's own errors: every repair made in a run is logged with the text the model produced, and all of them were read.
 
 One known ambiguity remains: when the model wraps existing lines in a new form and does not re-indent them, the indentation says the new form ends at once. The repair then closes the new form on its first line. The note shows that line, and clj-kondo usually adds "missing body" or an unresolved symbol; nothing stronger was built because the case did not cost runs in the experiments.
 
-### 5.4 What the model sees: three more examples
+And one blind spot: a missing *opening* delimiter cannot be told from an extra closing one. The repair removes the closer, and the code then reads with a structure the model did not mean. ⟨This happened once in the N repairs of the evaluation runs (Section 7.2): the diagnostics appended to the same tool result named the real defect, and the repair cost two turns.⟩
 
-A diagnostics delta (only what the edit introduced; `check` and above):
+### 5.4 What the model sees: examples from the runs
 
-```
-clj-kondo found 1 new problem in src/sales/aggregate.clj:
-  6:35 error: Unresolved symbol: remove-nils
-```
+All excerpts are verbatim from traces of E08 and E08b (run and turn in brackets); each was appended to the result of the tool call that caused it.
 
-Automatic verification after a change (`auto` and above): first run, a later run where nothing changed, and a finished fix:
+A diagnostics delta — only what the edit introduced [`check` st-02 r2, turn 3]:
 
 ```
-Tests were run automatically after your changes: 2 failures, 0 errors in 2 of 9 tests (newly failing: opts-are-evaluated-only-once, delay-ms-waits-before-each-retry).
-
-FAIL in (opts-are-evaluated-only-once) (core_test.clj:48)
-expected: (= 1 @calls)
-  actual: (not (= 1 3))
-…
-```
-```
-Tests were run automatically after your changes: no change - still 2 failures, 5 errors in 4 of 6 tests (report-test, average-order-value-test, parse-row-test, top-products-test).
-```
-```
-Tests were run automatically after your changes: all 9 pass (19 assertions).
+clj-kondo found 1 new problem in src/kv/cache.clj:
+  58:18 error: Unresolved symbol: compare-and-swap
 ```
 
-A stopped hang (any configuration with the guard; here a test the model wrote):
+A file that does not read for a reason other than delimiters — nothing is repaired, the reader's message is passed on [`check` st-02 r2, turn 6]:
 
 ```
-TEST STALLED in kv.cache-test/concurrent-fetch-test (running for 20 s): it waits for something that never happens - nothing in the JVM has used the CPU for 20 s. The run was stopped.
+WARNING: this file does not read as Clojure — syntax error: Nested fn literals not allowed. at 49:39. Nothing in it can be loaded until this is fixed.
+```
+
+Code that reads but whose nesting contradicts its indentation — reported, never changed [`full` st-02 r1, turn 5]:
+
+```
+Check the nesting — the code reads, but indentation and delimiters disagree: line 65 `) "a should not block on b's in-flight load")` is indented as part of `(future (cache/fetch! c :a (fn [_] (rese…` (line 63), but the delimiters end that form on line 65.
+```
+
+Automatic verification after the last change of a turn (`auto` and above) — a first result with what changed since the previous run, code that does not load, nothing new, and done [`auto-repl` st-02 r3, turns 5 and 11; `auto` st-08 r3, turn 29; `auto-repl` st-01 r1, turn 3]:
+
+```
+Tests were run automatically after your changes: 0 failures, 3 errors in 1 of 3 tests (now passing: nil-values-are-cached, fetch-loads-once-per-key).
+
+ERROR in (invalidate-and-inspect) (RT.java:577)
+expected: (= #{:b :a} (cache/cached-keys c))
+  actual: java.lang.IllegalArgumentException: Don't know how to create ISeq from: clojure.lang.Atom
+    kv.cache$cached_keys.invokeStatic (cache.clj:55)
+    …
+```
+```
+Tests were run automatically after your changes, but the code does not load:
+Syntax error (IllegalArgumentException) compiling recur at (kv/cache.clj:23:31).
+Mismatched argument count to recur, expected: 1 args, got: 0
+```
+```
+Tests were run automatically after your changes: no change - still 1 failure, 0 errors in 1 of 4 tests (validate-test).
+```
+```
+Tests were run automatically after your changes: all 1 pass (3 assertions).
+```
+
+A hang, stopped after 20 seconds instead of at the tool's time limit, with what each thread is waiting for (any configuration with the guard; here a test run the model started itself through the shell) [`check` st-02 r2, turn 10]:
+
+```
+TEST STALLED in kv.cache-test/concurrent-fetch-runs-loader-once (running for 20 s): it waits for something that never happens - nothing in the JVM has used the CPU for 20 s. The run was stopped.
 Threads inside project code:
   thread "main" - deref of a promise that nobody has delivered
-      kv.cache/fetch! (cache.clj:27)
-      kv.cache-test/fn (cache_test.clj:41)
-  thread "clojure-agent-send-off-pool-0" (and 3 more with the same stack) - deref of a promise that nobody has delivered
-      kv.cache/fetch! (cache.clj:27)
+      kv.cache-test/fn (cache_test.clj:27)
+      kv.cache/run-loader! (cache.clj:30)
+      kv.cache/run-loader! (cache.clj:24)
+      kv.cache/fetch! (cache.clj:60)
 ```
 
 ### 5.5 What was deliberately not built

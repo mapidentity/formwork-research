@@ -302,7 +302,7 @@ Common options: --project DIR (default: nearest project root above the current d
         ;; a whole-suite result is what `formwork verify` would have told the agent
         (when (contains? #{"" "all"} (str/lower-case (str/trim (str target))))
           (when-let [seen (verify/seen-run text)]
-            (project/write-verify-state! root (merge (select-keys (project/read-verify-state root) [:disabled])
+            (project/write-verify-state! root (merge (select-keys (project/read-verify-state root) [:disabled :budget-exceeded])
                                                      {:tested (project/test-stamps root)} seen))))
         {:status (if pass? :ok :failed) :text text}))))
 
@@ -313,7 +313,7 @@ Common options: --project DIR (default: nearest project root above the current d
   [root output command]
   (when (or (nil? command) (verify/full-suite-command? command))
     (when-let [seen (verify/seen-run output)]
-      (project/write-verify-state! root (merge (select-keys (project/read-verify-state root) [:disabled])
+      (project/write-verify-state! root (merge (select-keys (project/read-verify-state root) [:disabled :budget-exceeded])
                                                {:tested (project/test-stamps root)} seen)))))
 
 (def ^:private verify-too-slow-ms 45000)
@@ -336,7 +336,9 @@ Common options: --project DIR (default: nearest project root above the current d
                                            err (when (and (check/clojure-file? rel) (fs/exists? f))
                                                  (repair/check (slurp (str f)) rel))]
                                      :when err]
-                                 [rel (:message err)])))]
+                                 [rel (cond-> (str (:message err))
+                                        (and (:row err) (not (re-find #" at \[\d+,\d+\]" (str (:message err)))))
+                                        (str " (line " (:row err) ")"))])))]
     (cond
       (:seen opts)
       (do (remember-seen-run! root (slurp *in*) (:command opts))
