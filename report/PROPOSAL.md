@@ -101,24 +101,27 @@ to act on, 1 the agent should look, 2 usage or internal error) and the JSON shap
 
 ## 5. Repository structure
 
+What exists today in this workspace; items marked *planned* do not.
+
 ```
 formwork/
-  README.md  CHANGELOG.md  LICENSE
-  bb.edn                      tasks: test, uberjar, bench-smoke
+  README.md                   (planned with the first release: CHANGELOG.md, LICENSE)
+  bb.edn                      task: test; the jar is built with `bb uberjar`
   bin/formwork                launcher (source checkout or formwork.jar)
-  src/formwork/*.clj          core + CLI (≈2,300 lines)
+  src/formwork/*.clj          core + CLI (≈2,350 lines)
   resources/formwork/         code that runs inside project JVMs (≈640 lines)
-  test/formwork/              unit tests; scenario scripts for REPL, guard, verify, MCP, hooks
+  test/formwork/              unit tests (20 tests, 187 assertions)
+  test/scenarios/             scripted end-to-end scenarios: hook events, MCP session
   adapters/
-    pi/formwork.ts            Pi extension
-    claude-code/              hook settings (same protocol: Qwen Code, Codex CLI)
-    qwen-code/                …as tested there
-    mcp/                      example client configurations
-  doc/
-    notes.md                  every note the model can see, with the rule that produces it
-    design.md                 the rules of repair and verification, with their evidence
-bench/                        (separate directory or repository) the benchmark: tasks, runner,
-                              sandbox, analysis — so that anyone can re-measure with their model
+    pi/formwork.ts            Pi extension as evaluated (checks after edits and commands)
+    pi/formwork-next.ts       the same plus automatic verification; pi/test/: scripted stub server
+    claude-code/              hook settings, written from the documented protocol; not run there
+    qwen-code/                hook settings as run inside Qwen Code
+  doc/                        planned: notes.md (every note the model can see, with the rule that
+                              produces it), design.md (the rules of repair and verification with
+                              their evidence — today that is Section 5 and 7.2 of the report)
+bench/                        the benchmark: tasks, runner, sandbox, analysis — a separate
+                              directory (or repository) so that anyone can re-measure with their model
 ```
 
 ## 6. Installation workflow
@@ -164,7 +167,7 @@ protects their own `clojure -M:test` runs.
 | harness | mechanism | status |
 |---|---|---|
 | Pi | extension: `tool_result` post-processing + two registered tools | implemented; run with the model |
-| Qwen Code | command hooks → `formwork hook` | see `adapters/qwen-code/README.md` |
+| Qwen Code | command hooks → `formwork hook` (five events; a time budget for the hook the harness waits on) | implemented; run inside Qwen Code 0.29.9: scripted sessions for every note type, one session with the model (`adapters/qwen-code/README.md` lists what was observed and five limitations) |
 | Claude Code, Codex CLI | command hooks → `formwork hook` | implemented against the documented protocol; tested with synthetic events only |
 | any MCP client | `formwork mcp` (tools; pending checks ride on the next tool call) | implemented; scripted protocol test |
 | OpenCode, ECA | plugin (`tool.execute.after`) / hooks (`postToolCall`) calling the CLI | not implemented; mechanisms exist per documentation |

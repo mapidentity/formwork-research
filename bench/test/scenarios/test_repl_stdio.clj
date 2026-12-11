@@ -1,0 +1,18 @@
+(require '[bench.configs :as configs] '[bench.task :as task] '[bench.sandbox :as sb] '[bench.tools.repl :as repl] '[babashka.fs :as fs])
+(sb/ensure-user! 9)
+(sb/kill-all! 9)
+(let [t (task/load-task "/workspace/bench/tasks/agentic/st-08-rules-operators")
+      ws (task/materialize! t 9)
+      config (configs/get-config "full")
+      ctx ((:init config) {:ws ws :worker 9 :state (atom {})})
+      call (fn [name args] (let [tool (first (filter #(= name (:name %)) (:tools config)))
+                                 t0 (System/currentTimeMillis)
+                                 r ((:handler tool) ctx args)]
+                             (println "---" name (pr-str args) "| error?" (boolean (:error? r)) "|" (- (System/currentTimeMillis) t0) "ms")
+                             (println (:text r))))]
+  (call "clj_eval" {:code "(require '[rules.engine :as e]) (e/describe [:> [:user :age] 18])"})
+  (call "clj_eval" {:code "(+ 1 2"})
+  (call "clj_test" {:target "all"})
+  (call "clj_outline" {:path "src/rules/engine.clj"})
+  ((:done config) ctx)
+  (sb/kill-all! 9))
