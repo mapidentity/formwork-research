@@ -138,19 +138,29 @@
           (recur (rest nodes) next-line next-col (conj acc [kind s line col])))
         acc))))
 
+(defn- unchanged-test
+  "A test for 'this top-level form was there before': its text is one of the baseline's
+   top-level forms; for a baseline that does not read (the session started while the file was
+   broken), its text occurs in the baseline. nil without a baseline: every form is changed."
+  [baseline]
+  (when (string? baseline)
+    (if-let [old (try (frequencies (keep (fn [[kind s]] (when (= :form kind) s)) (top-level baseline)))
+                      (catch Exception _ nil))]
+      #(pos? (get old % 0))
+      #(str/includes? baseline %))))
+
 (defn format-text
   "Formats the changed top-level forms of `text`. `baseline` is the text before the agent's
    changes (nil: every form counts as changed; :all as well). Returns
    {:text new-text :formatted [{:line l :end-line l2}] :skipped [{:line l :why w}]}."
   [text {:keys [formatter baseline] :as opts}]
   (let [fmt (formatter-fn formatter opts)
-        old-forms (when (string? baseline)
-                    (frequencies (keep (fn [[kind s]] (when (= :form kind) s)) (top-level baseline))))
+        unchanged? (unchanged-test baseline)
         pieces (top-level text)
         results (for [[kind s line col] pieces]
                   (cond
                     (not= :form kind) {:text s}
-                    (and old-forms (pos? (get old-forms s 0))) {:text s}   ; unchanged form
+                    (and unchanged? (unchanged? s)) {:text s}   ; unchanged form
                     (not= 1 col) {:text s :skipped {:line line :why "does not start at the beginning of a line"}}
                     :else
                     (let [out (try (fmt s) (catch Throwable t (ex-info (ex-message t) {})))]

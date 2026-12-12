@@ -4,7 +4,9 @@
    through a thin extension. Output is the short text an agent should read; `--json` gives
    the same as data.
 
-   Exit status: 0 nothing to do or done, 1 the agent has something to fix, 2 usage error."
+   Exit status: 0 nothing to do or done, 1 the agent has something to fix, 2 usage error,
+   3 formwork itself failed (`formwork hook` exits 0 or 1 only: a harness may treat 2 as
+   \"block the agent\")."
   (:require [babashka.fs :as fs]
             [cheshire.core :as json]
             [clojure.java.io :as io]
@@ -907,7 +909,7 @@ Common options: --project DIR (default: nearest project root above the current d
             status (try (emit opts (f pos opts))
                         (catch Exception e
                           (binding [*out* *err*] (println (str "formwork " cmd ": " (ex-message e))))
-                          2))]
+                          3))]
         (shutdown-agents)
         (System/exit status))
       (do (println usage)
