@@ -1,4 +1,9 @@
-# formwork
+# formwork (research-era prototype)
+
+> **Historical.** This is the formwork the experiments in this repository ran with, kept as it
+> was and not maintained. Its install commands below now lead to the standalone product,
+> formwork 0.2.0 and later, at [mapidentity/formwork](https://github.com/mapidentity/formwork).
+> See [../MIGRATION.md](../MIGRATION.md).
 
 Formwork is a lightweight, model-agnostic tooling layer that gives AI coding agents automatic
 Clojure syntax repair, actionable diagnostics, and bounded execution.

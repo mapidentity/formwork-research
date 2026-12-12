@@ -1,113 +1,60 @@
-# Splitting the product from the research
+# The separation of formwork from this research repository
 
-Status: **prepared locally, not executed.** Every step that changes GitHub needs the owner's
-approval. Nothing below deletes anything or force-pushes.
+On 2026-12-12 the repository that held both the research and the formwork package was split:
 
-Goal: `mapidentity/formwork` holds the product (what is needed to install, run, understand and
-maintain formwork); `mapidentity/formwork-research` holds the research with its complete history,
-so every number in the report stays reproducible from the code that produced it. The installation
-URL `github.com/mapidentity/formwork` must keep working for everyone who already installed.
+| | before | after |
+|---|---|---|
+| `github.com/mapidentity/formwork-research` | — | **this repository**: the repository previously named `mapidentity/formwork`, renamed. Every commit id, the tag `v0.1.0` and all research material are unchanged |
+| `github.com/mapidentity/formwork` | research and package in one tree (`main` at `5c28815`) | a **new repository** with a product-only history, starting at formwork 0.2.0 |
 
-## Where things are now
+## Why
 
-| | |
+The research and the product have different readers, licenses and lifecycles. In one
+repository, everyone who installed formwork downloaded the research's 22 MB of history and
+results to get 0.5 MB of tool. The product repository now holds what is needed to install,
+run, test and maintain formwork. This repository keeps everything needed to understand and
+reproduce the research, unchanged.
+
+Creating the new repository under the old name ended GitHub's redirect from
+`mapidentity/formwork` to this one. That was intended: the installation URL
+`github.com/mapidentity/formwork` now leads to the product.
+
+## Where the versions are
+
+| version | where |
 |---|---|
-| `github.com/mapidentity/formwork`, `main` | 5c28815: research and product in one tree (formwork in `formwork/`, the Pi and Claude Code packaging at the root) |
-| tag `v0.1.0` | 39f5e8e, the research-era package (before the project-first refactor) |
-| local branch `product` (worktree `release/`, not pushed) | 5c28815 + 13 commits: formwork at the repository root, research removed from the tree; release 1.0.0 except for the license |
-| local `main` | 5c28815 + one commit: this file and a pointer in `README.md` |
+| the research-era prototype, as the experiments ran it | `formwork/` in this repository; each run in `results/` records its commit |
+| formwork 0.1.0, the packaged research-era prototype | tag `v0.1.0` here (commit `39f5e8e`) |
+| the last combined state (`main` of the old repository) | commit `5c28815` here |
+| the release preparation: project-first refactor, hardening, documentation | branch `product-preparation` here (from `5c28815` to the tree the product started from) |
+| formwork 0.2.0 and later | [mapidentity/formwork](https://github.com/mapidentity/formwork) |
 
-A clone of `main` is 22.2 MB (the research results are in the history); the product is 0.5 MB.
-Pi clones the whole history on install and keeps it. Claude Code clones shallowly (about 200 KB),
-so it is hardly affected either way.
+The Pi package and Claude Code plugin files at this repository's root (`package.json`,
+`.claude-plugin/`, `hooks/`) stay, because the research-era harness scripts
+(`formwork/test/harness/`) package the prototype from them. Installing from this repository
+therefore installs the **historical prototype**, not the product. That is useful only to
+reproduce the research, for example `pi install git:github.com/mapidentity/formwork-research@v0.1.0`.
 
-## Options
+## For people who installed formwork before the split
 
-**A. Fast-forward.** Copy the repository to a new `formwork-research` (`git push --mirror`), then
-move `formwork`'s `main` forward to `product`. No history changes; `product` descends from the
-published `main`.
-- Existing installs: Pi follows (`5c28815 → product`), pinned `@v0.1.0` installs stay, Claude Code
-  updates from 0.1.0 to 1.0.0 **[tested, below]**.
-- Every new Pi install still downloads 22 MB of research history; the product repository keeps
-  the research's files reachable in its history for good.
+The product's [migration guide](https://github.com/mapidentity/formwork/blob/main/docs/migration.md)
+covers the steps:
+- remove the research-era installation;
+- install the standalone product;
+- clear stale package checkouts;
+- update configuration that named the old paths.
 
-**B. Rename, then a new product repository (recommended).** Rename `formwork` to
-`formwork-research` on GitHub, then create a new, empty `mapidentity/formwork` and push a
-product-only history to it: the commits of `product`, filtered to the product's files (39 commits;
-the research-era commits keep only `formwork/` and the packaging files).
-- Nothing is deleted or rewritten in place: the renamed repository keeps every commit id, the
-  original `v0.1.0`, issues, stars and settings. GitHub's redirect from the old name is replaced
-  by the new repository, so `github.com/mapidentity/formwork` is the product **[GitHub's
-  documented behaviour; not tested here]**.
-- Existing installs: Pi follows to the new history (it fetches and resets), pinned installs stay,
-  Claude Code updates to 1.0.0 **[tested, below]**. A *new* `@v0.1.0` install gets the filtered
-  equivalent of v0.1.0 (same `formwork/` and `package.json`, new commit id) and works **[tested]**.
-- A new Pi install downloads 257 KB.
-- Cost: the new repository's commit ids differ from the old ones (a fork or a local clone of the
-  old `formwork` would see unrelated history); issues and stars stay with the research
-  repository. Both are close to nothing so soon after publishing, and grow with time.
+## How the separation was checked
 
-**C. Force-push the filtered history over `formwork`.** The same result for users as B, but it
-replaces published history in place, and the research repository would have to be created from a
-copy first. Rejected: B gets the same result without destroying anything.
+- **History preserved.** Before the new repository was created, this repository's history was
+  checked on GitHub: 152 commits on `main`, `v0.1.0` at `39f5e8e`, a clean `git fsck` of a
+  fresh mirror. A local bundle of all refs was kept as well.
+- **Existing installs follow.** On a local git server, Pi and Claude Code installs made from
+  the old combined repository were updated to a product-only history served under the same URL:
+  - Pi resets its checkout to the new history;
+  - pinned installs stay where they are;
+  - Claude Code updates when the version number changes.
 
-Recommendation: **B**, now, before the first stable release makes the old history more widely
-used. A is the fallback if the rename is unwanted: safe, at the price of the clone size.
-
-## Tested **[tested, 2026-12-12]**
-
-A local git server (smart HTTP) held the published state (`main` = 5c28815, `v0.1.0`). Two
-sandbox users with a home path containing a space installed from it: Pi 1.9.1 unpinned for the
-user and pinned `@v0.1.0` for a project; Claude Code 2.1.346 marketplace and plugin. Then the
-server was changed as each option would, and everything updated:
-
-| | A (fast-forward) | B/C (filtered history at the same URL) |
-|---|---|---|
-| Pi, unpinned: `pi update --extensions` | 5c28815 → product tip; launcher prints `formwork 1.0.0` | 5c28815 → filtered tip (same tree, verified) |
-| Pi, pinned `@v0.1.0` | stays at 39f5e8e | stays at 39f5e8e |
-| Claude Code: `marketplace update`, `plugin update` | 0.1.0 → 1.0.0; the hook repairs a file | 0.1.0 → 1.0.0 |
-| fresh clone | 22.2 MB | 257 KB |
-| fresh `@v0.1.0` | 39f5e8e | filtered 0424092: package and launcher present |
-
-Existing Pi clones keep their old objects (23 MB) until reinstalled.
-
-## Steps for B
-
-On GitHub (owner):
-1. Settings → rename `mapidentity/formwork` to `mapidentity/formwork-research`.
-2. Create an empty `mapidentity/formwork` (no README, no license: they come with the push).
-
-Locally (from this checkout; `git-filter-repo` 2.47 or newer):
-```sh
-git clone --no-local --bare . /tmp/formwork-product.git
-cd /tmp/formwork-product.git
-git update-ref refs/heads/main refs/heads/product && git update-ref -d refs/heads/product
-git filter-repo --force \
-  --path formwork/ --path package.json --path .claude-plugin/ --path hooks/ --path .gitignore \
-  --path README.md --path bb.edn --path bin/ --path src/ --path resources/ --path test/ \
-  --path adapters/ --path docs/ --path commands/ --path .clj-kondo/ \
-  --path CHANGELOG.md --path SECURITY.md --path RELEASING.md --path LICENSE
-# check: the filtered tip has the product's tree, and no secrets
-test "$(git rev-parse main^{tree})" = "$(git -C /workspace rev-parse product^{tree})" && echo same tree
-git remote add origin https://github.com/mapidentity/formwork.git
-git push origin main v0.1.0      # then, after tagging the release: git push origin v1.0.0
-```
-
-Research repository:
-```sh
-git remote set-url origin https://github.com/mapidentity/formwork-research.git
-git push origin main             # this file and the README pointer
-```
-
-Then: install from GitHub once with each harness (`pi install git:github.com/mapidentity/formwork`,
-`claude plugin marketplace add mapidentity/formwork`) and run `formwork doctor`.
-
-## What stays where
-
-| | product (`formwork`) | research (`formwork-research`) |
-|---|---|---|
-| formwork's code, tests, packaging, docs | yes (the root) | the research-era copy in `formwork/`, as the experiments used it |
-| report, journal, results, benchmarks, harness runs, training pipeline, prior-art notes | links only | yes, unchanged |
-| history | the product's commits | everything, with the original commit ids and `v0.1.0` |
-
-The product's `docs/DESIGN.md` refers to research files by their path in the research repository.
+  A clean reinstall reclaims the space the old history takes in an existing Pi checkout.
+- **Audit.** The whole history was reviewed for credentials and personal data, and the
+  licensing of every part was recorded ([LICENSE.md](LICENSE.md)).

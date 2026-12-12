@@ -1,103 +1,243 @@
-# AI-assisted Clojure development with a local model — research workspace
+# formwork-research: what a local model needs to write good Clojure
 
-> **formwork, the product, lives at [mapidentity/formwork](https://github.com/mapidentity/formwork).**
-> This repository is the research behind it: the report, the experiments and their raw results,
-> and the research-era copy of formwork in `formwork/` that the experiments ran with. See
-> `MIGRATION.md` for how the two were separated.
+This repository is a research programme on AI-assisted Clojure development with a locally
+served open-weight model: the question, the benchmark, every experimental run, the analysis,
+and the report. It also holds the research-era prototype of **formwork**, the tool the
+research led to.
 
-This repository is the outcome of the research mission in `RESEARCH.md`: what does a locally
-hosted open-weight model need in order to develop correct, simple, idiomatic Clojure with the
-least intelligence, context, computation and correction — measured, not assumed.
+> **The product lives elsewhere.** formwork is maintained and released at
+> **[github.com/mapidentity/formwork](https://github.com/mapidentity/formwork)**, with its own
+> history, from version 0.2.0 on. The `formwork/` directory here is the implementation the
+> experiments ran with, kept as it was; it is not maintained. See [MIGRATION.md](MIGRATION.md).
 
-| deliverable | where |
+The full report is [report/REPORT.md](report/REPORT.md). The chronological record of every
+decision and correction is [journal/JOURNAL.md](journal/JOURNAL.md). The original brief is
+[RESEARCH.md](RESEARCH.md).
+
+## Objective and questions
+
+**Objective** (brief §2): let AI models read, write, change, test and debug Clojure with the
+least possible effort, while keeping correctness and code quality, especially for an open-weight
+model that runs locally.
+
+**The research question** (report §1): how can the intelligence, context, computation and
+correction a model must supply be minimized? Its work is counted in turns first, output tokens
+second and input tokens third, which is the order that matters for a local server with one slot
+(report §2).
+
+The experimental questions the brief asked, and where the report answers each:
+
+| question | report |
 |---|---|
-| A. Research report | `report/REPORT.md` |
-| B. Experimental results | `results/` (raw runs: every request, response, tool result, diff, hidden-test output), `journal/JOURNAL.md` (chronological record with all numbers and decisions) |
-| C. Experimental software | `bench/` (benchmark, sandboxed runner, instrumentation, analysis), `formwork/` (the tool prototype: library, CLI, harness adapters, MCP server), `training/` (data pipeline for model specialization; no model was trained) |
-| D. Open-source product proposal | `report/PROPOSAL.md` |
-| E. Model specialization artifacts | `training/` — pipeline and assessment only; the report explains why no adapter was produced |
-| Desk research | `research/prior-art/` (four source-level reports), condensed in the report's prior-art section |
+| What does the model know about Clojure without tools, and what goes wrong in agent runs with conventional tools? | §2, §4 |
+| Which deterministic help removes the measured costs, and how safe is automatic delimiter repair? | §5, §7.1, §7.2 |
+| Do structural (form-level, expression-level) edit interfaces help? | §7.4 |
+| What do inference settings (thinking, sampling, context size) change? | §7.3 |
+| Can the model be steered toward idiomatic code? | §7.5 |
+| How do existing tools and harnesses (clojure-mcp, Pi, Qwen Code) compare? | §6, §7.6 |
+| Does it hold on a larger project, and on tasks set aside in advance? | §7.7, §7.8 |
+| Would retrieval, other architectures or fine-tuning pay? | §7.9, §9, §10 |
 
-## Layout
+## Model and serving environment
+
+| | |
+|---|---|
+| Model | `unsloth/Qwen4-35B-A3B-GGUF`, file `UD-Q3_K_XL` (about 4.3 bits per weight) |
+| Server | Unsloth Studio (API 2026.12.4) in front of llama.cpp; **one slot**, so requests are served one at a time |
+| Context | 109,824 tokens loaded; at most 16,384 output tokens per response |
+| Access | inference only: no training, adapters or metrics. Sampling cannot be seeded without losing the prefix cache, so no run is exactly repeatable |
+| Supervisor | the tasks, harness, tools, analysis and report were written by an AI model of another family; no human reviewed the generated code |
+
+All experiments ran on 2026-12-11. Details: report §2, journal E00.
+
+## Method
+
+- **Benchmark** (`bench/`; report §3.1):
+  - 8 standalone projects (`st-*`, development);
+  - one 15-namespace application with 17 tasks (`sf-*`: 9 development, 8 held out and never
+    run or read until the final evaluation);
+  - 40 single-edit items;
+  - single-request probes: MultiPL-E HumanEval-Clojure with repaired prompts, and a 130-item
+    evaluation-prediction set.
+
+  Every task has hidden tests, checked mechanically to fail on the starting state and pass with
+  the reference.
+- **Harness** (`bench/src/bench/agent.clj`; §3.2): a plain tool-calling loop that imitates a
+  minimal general-purpose agent. Every request, response and tool result is logged.
+- **Sandbox** (§3.3): one unprivileged user per run, with a private home and a minimal
+  environment. The model's key never enters the sandbox. The network and `/tmp` were not
+  isolated; what that allowed is in §12.1.
+- **Budgets** (§3.4): 40 turns, 15 minutes of compute time and 100,000 prompt tokens per run.
+- **Metrics** (§3.5):
+  - pass on a fresh copy with the hidden tests;
+  - turns and tokens;
+  - compute seconds;
+  - a per-turn attribution to what the agent was doing (building, or fixing a reader error,
+    compile error, runtime error or failing test).
+- **Statistics** (§3.6):
+  - arms compared paired by task: t-intervals over tasks and a permutation test within tasks;
+  - Wilson intervals for pass rates;
+  - exact McNemar tests for paired binary outcomes;
+  - an independent recomputation of the main numbers before they were used.
+
+**Configurations** (§3.2). Each one adds one thing to the previous:
+
+| id | adds |
+|---|---|
+| `conv` | the baseline: `read`, `bash`, exact-text `edit`, `write` |
+| `check` | automatic checks after every change: reported delimiter repair, new clj-kondo findings, bounded test runs (only the tool *results* change) |
+| `repl` | `clj_eval`, `clj_test` |
+| `full` | form-level tools: `clj_outline`, `clj_replace_form`, `clj_insert_form` |
+| `auto`, `auto-repl` | an automatic test run after the last change of a turn |
+| `cmcp-repl`, `cmcp-full` | clojure-mcp 0.7.0's tools |
+| `pi`, `pi+formwork-next` | the Pi coding agent, without and with the prototype's extension |
+
+## Findings
+
+In the report's labels, **[M]** is measured, **[J]** judgment and **[H]** an untested
+hypothesis. Everything below is [M] unless marked.
+
+**Established**
+
+- **Automatic checks remove most of the turns spent on unreadable files** (§7.1, §7.7, §7.8).
+  - On the standalone tasks: −81% (2.3 to 0.4 turns per run, p < 0.001).
+  - On the larger project's development tasks: −87%.
+  - On the held-out tasks: −66% (p = 0.12, not significant on its own); −71% over all 17
+    storefront tasks (p = 0.004).
+  - The help arrives in the results of the tools the model already uses: nothing new to learn
+    and no new tool to choose.
+- **Reported repair of closing delimiters is safe** (§7.2).
+  - On 2,649 synthetic errors it restored the original 2,648 times and was never wrong.
+  - In agent runs, 159 of 173 repairs gave the structure the model meant. None of the other 14
+    reached final code.
+- **Baseline costs** (§4). With conventional tools, 13% of all turns went into making a file
+  readable again, 8% into compile errors, and hanging shell commands held 78% of tool time.
+
+**Not established, or negative**
+
+- **No more tasks solved.** The pass rate did not change measurably with any tool tried. The
+  model solves about nine in ten tasks without them.
+- **Run-wide savings did not hold up on held-out tasks** (§7.8). On the development tasks, the
+  configurations with checks needed 19% fewer turns and 24% fewer output tokens. On the eight
+  held-out tasks, turns and output tokens did not fall (+6% and +5%). The broader efficiency
+  gain is a development-task result that the held-out evaluation did not confirm.
+- **Structural editing as a model interface made things worse** (§7.4). An expression-level
+  replace applied in 31 of 80 requests, against 80 of 80 for exact-text edits. Form-level
+  tools brought no measurable benefit.
+- **Help the model has to choose is chosen inconsistently** (§7.1, §7.6, §7.7). Examples:
+  clojure-mcp's REPL profile, and tools offered next to the conventional ones.
+- **Tooling does not stand in for thinking** (§7.3). Thinking was worth about 18 points on
+  single functions.
+- **Nothing here measurably changed the remaining, semantic failures**: concurrency, laziness,
+  unstated requirements.
+- **Not measured at all:** automatic formatting; other models, including frontier models; other
+  quantizations.
+
+**How far it goes** (§12):
+- one model in one quantization on one server;
+- small, AI-written tasks;
+- two or three repetitions per task and arm;
+- cost differences of about a quarter are detectable, pass-rate differences below about twenty
+  points are not;
+- identical single requests at different times of day differed by up to fifteen points;
+- only one comparison was repeated on held-out tasks.
+
+## What is in the repository
 
 ```
-bench/        tasks (8 standalone projects, 17 storefront tasks with dev/val/test split, 40 edit items),
-              datasets (HumanEval-Clojure repaired, evaluation-prediction probe), harness (agent loop,
-              sandbox, configurations), runners (bench.run, bench.oneshot, bench.editbench, bench.pi),
-              analysis (bench.compare, bench.analyze, scripts/)
-formwork/     src/ (≈2,300 lines of Clojure for Babashka), resources/ (code that runs inside project
-              JVMs), adapters/ (Pi extension, hook settings for Claude-Code-style harnesses, Qwen Code),
-              test/
-training/     build_dataset.clj, mutants.clj, train_unsloth.py (not executed), README.md
-report/       REPORT.md, PROPOSAL.md, sections/
-journal/      JOURNAL.md
-research/     prior-art/01…04
-results/      one directory per experiment (eNN-name): runs.jsonl + per-run trace, messages, diff, metrics
+report/       REPORT.md (built from sections/ by build.sh), PROPOSAL.md (the product proposal)
+journal/      JOURNAL.md: the chronological record, every number and correction
+research/     prior-art/01–04: source-level studies of the model, the Clojure tooling,
+              agent harnesses and the literature
+bench/        tasks (standalone, storefront, smoke), edit items, datasets, harness and runners
+              (src/bench), analysis scripts (scripts/), model-free test scenarios (test/)
+results/      one directory per experiment: runs.jsonl, and per run its trace, messages, diff
+              and hidden-test output; tables/ holds every table of the report; logs/
+training/     fine-tuning data pipeline and assessment (no model was trained)
+formwork/     the research-era formwork prototype, as the experiments used it (historical)
+.devcontainer/  the container the work ran in (Debian, Temurin 25, Clojure CLI, Babashka,
+              clj-kondo; the model server is reached over a separate container network)
 ```
 
-`vendor/` (clones of third-party projects that were read, not modified) and `models.json`
-(endpoint and key of the model server) are not part of the repository.
+Not in the repository: the clones of third-party projects read for the prior-art studies, and
+the model server's endpoint configuration with its key.
 
-## Reproducing the measurements
+## Reproducing
 
-Requirements: Linux, root (the runner creates one unprivileged user per worker), a JDK
-(developed with Temurin 25), Clojure CLI 1.12, Babashka 1.13, clj-kondo, Python 3; an OpenAI-compatible endpoint with tool
-calling, described in a Pi-style `models.json` (path in `BENCH_MODELS_JSON`, default
-`/workspace/models.json`).
+Report Appendix A lists every experiment's command and every table's script. In short:
 
-```sh
-cd bench
-bb -m bench.run validate                       # every task: hidden tests fail before, pass with the reference
-bb -m bench.run list                           # tasks with tier, category, split
-bb -m bench.oneshot --exp my-e01 --dataset humaneval-clj-fixed --variants none,low,high --workers 2
-bb -m bench.run run --exp my-e08 --configs conv,check,repl,full,auto,auto-repl \
-     --tier agentic --tasks 'st-*' --reps 3 --workers 6
-bb -m bench.compare my-e08:conv my-e08:check my-e08:auto-repl     # paired by task: t-intervals, permutation test, medians
-bb -m bench.analyze phases --exp my-e08                           # where the turns went
-python3 scripts/combined.py conv=my-e08:conv auto-repl=my-e08:auto-repl
-python3 scripts/taxonomy.py my-e08:conv
-bb scripts/repair_bench.clj 400                                   # repair accuracy, no model needed
-bb -m bench.editbench run --exp my-e09 --ifaces write,edit,form,sexp,patch,lines --variants none,high
-```
+- **Requirements**:
+  - Linux and root (the runner creates one unprivileged user per worker);
+  - a JDK (Temurin 25 was used), Clojure CLI 1.12, Babashka 1.13, clj-kondo, Python 3;
+  - splint 1.26.0 for the idiom metrics;
+  - clojure-mcp 0.7.0, and Pi 1.9.1 with Node 22, for those arms;
+  - an OpenAI-compatible endpoint with tool calling, described in a Pi-style `models.json`
+    (`BENCH_MODELS_JSON`).
+- **Without a model**:
+  - `cd bench && bb -m bench.run validate` (every task is solvable and its hidden tests
+    discriminate);
+  - `bb scripts/repair_bench.clj 400` (repair accuracy);
+  - `sh scripts/analyze_all.sh OUT` (every table of the report from `results/`, in about a
+    minute).
+- **With a model**: the commands in Appendix A.3, for example
+  `bb -m bench.run run --exp my-e08 --configs conv,check --tasks 'st-*' --reps 3 --workers 3`.
+  Runs are resumable.
 
-Each experiment's exact command line is in its journal entry. Runs are resumable: a runner
-skips what `results/<exp>/runs.jsonl` already contains.
+What stands in the way of an exact reproduction:
+- The model server is not public. Another server, model or quantization gives other numbers.
+- Sampling was not seeded.
+- Experiments E04–E07 and the first half of E08 ran on earlier code (each run records its
+  commit; §7.1, Appendix C).
+- The isolation was not tight (§12.1).
+- Seconds depend on the machine: token and turn counts transfer, compute seconds need the
+  constant in `scripts/combined.py` measured again (Appendix A.5).
 
-Cost on the machine used here (one model slot, ≈220 tokens/s): about 20 model requests per
-minute whatever the number of workers; a standalone-task run takes 15 turns on average, a
-storefront run 25. Two to four simultaneous agent conversations already keep a single slot
-busy; more only lengthen the queue, and above about ten the server's prefix cache starts to
-miss (journal, method notes of 12:50, 12:57 and 15:05). `python3 scripts/slot_usage.py` shows
-what the slot is doing.
+## The research-era prototype and the product
 
-## Using the tool prototype
+`formwork/` is the prototype the experiments measured:
+- the checks of the `check` arm;
+- the REPL and form tools of the `repl` and `full` arms;
+- the Pi extension `formwork-next.ts` of E13.
 
-See `formwork/README.md`. In short: `formwork guard on` once per user; the Pi extension or
-the hook settings for your harness; nothing to configure per project.
+Results in `results/` record the commit they ran on, and are not updated for later changes.
 
-## State of the report
+After the research, formwork was rebuilt as a project-first, Babashka-only product and
+hardened for release (atomic state, trust for project-requested test runs, located missing
+quotes, lower overhead, Pi and Claude Code packages). That engineering work is documented in
+the product repository (`docs/DESIGN.md`) and is **not** part of the measured results. The
+defaults of the product are the configuration this research supports: repair and diagnostics
+on; verification, formatting and extra tools off.
 
-`report/REPORT.md` is complete: it is built from `report/sections/` by `sh report/build.sh`
-(`--strict` fails if any passage is still marked ⟨like this⟩; none is). Every experiment of the
-plan has ended (`results/logs/programme.log`); the tables the report includes are generated into
-`results/tables/` by `bench/scripts/analyze_all.sh`, and `journal/JOURNAL.md` says what was
-decided when, including what was corrected after each of the independent number checks.
+The version history:
+- the tag `v0.1.0` here is the packaged research-era prototype;
+- the branch `product-preparation` is the release preparation, from this repository's last
+  research commit to the tree the product repository started from;
+- formwork 0.2.0 and later are in [mapidentity/formwork](https://github.com/mapidentity/formwork).
+
+## Licensing
+
+The repository is not under one license. See [LICENSE.md](LICENSE.md):
+- **research materials** (report, journal, studies, methodology, results, the
+  evaluation-prediction set) are under **CC BY 4.0**;
+- **research software** (benchmark, harness, scripts, tasks, training pipeline, the research-era
+  formwork) is under **MIT**;
+- the **MultiPL-E-derived datasets** keep their upstream terms
+  ([bench/datasets/NOTICE.md](bench/datasets/NOTICE.md)), including a restriction against use
+  as training data.
+
+## Citing
+
+Use [CITATION.cff](CITATION.cff) (GitHub's "Cite this repository" reads it). Please cite the
+report together with the repository URL and the commit you used.
 
 ## Honesty notes
 
-- Everything labelled [M] in the report and journal was measured here; [J] is judgment,
-  [H] an untested hypothesis. Components that were not run are marked as such where they
-  are described (e.g. the Claude Code hook settings, the training script).
-- The experimental subject is one model in one quantization on one server. The benchmark is
-  small. The report's limitations section says what that does and does not support.
+- Components that were not run are marked as such where they are described, for example the
+  training script.
 - The validation and test tasks of the storefront were not run or inspected before the final
-  evaluation. That evaluation found one of three development-task findings again (fewer turns
-  on unreadable files) and two not (shorter runs, fewer output tokens); the report's summary
-  is written around the narrower result.
-- Results of single requests made at different times of the day differed by up to fifteen
-  points for an identical request (59 to 71 of 81 problems), for no cause that was found
-  (report, Sections 7.5 and 12). Within each agent experiment the arms ran interleaved; the
-  single-request experiments ran their variants one after another.
-- The numbers in the report were recomputed by independent readers several times, and each
-  time some statements were corrected (journal). Sections 5, 6 and 10 and the appendices
-  were not checked that way.
+  evaluation. It found one of three development-task findings again (fewer turns on unreadable
+  files) and two not (shorter runs, fewer output tokens). The report's summary is written
+  around the narrower result.
+- Independent readers recomputed the report's numbers several times, and each time some
+  statements were corrected (journal). Sections 5, 6 and 10 and the appendices were not
+  checked that way.
