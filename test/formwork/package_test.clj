@@ -39,3 +39,12 @@
       (is (str/starts-with? text "#!/bin/sh"))
       (is (not (str/includes? text "readlink -f")))
       (is (not (str/includes? text "BASH_SOURCE"))))))
+
+(deftest plugin-commands
+  (testing "every /formwork:<command> runs a formwork command the user typed, never on the model's initiative"
+    (doseq [f (fs/glob "commands" "*.md")
+            :let [text (slurp (str f))
+                  sub (str/replace (str (fs/file-name f)) #"\.md$" "")]]
+      (is (str/includes? text "disable-model-invocation: true") (str f))
+      (is (str/includes? text (str "!`\"${CLAUDE_PLUGIN_ROOT}/bin/formwork\" " sub "`")) (str f))
+      (is (contains? (set (keys cli/commands)) sub) (str sub " is a formwork command")))))
