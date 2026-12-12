@@ -122,6 +122,15 @@ Common options: --project DIR (default: nearest project root above the current d
     (:project opts) (project/root (:project opts))
     :else (project/root ".")))
 
+(defn- outside-boundary
+  "nil when formwork's own tools may act on `path`, else the sentence that refuses it. They act
+   inside the repository that holds the project (else inside the project): a path given to an
+   agent tool never leads them elsewhere."
+  [opts path]
+  (let [b (project/boundary (or (:project opts) "."))]
+    (when-not (files/inside? b path)
+      (str "formwork's tools work only inside the project (" b "); " path " is outside it."))))
+
 (defn- rel [root path]
   (str (fs/relativize (fs/canonicalize root) (fs/canonicalize path))))
 
@@ -199,10 +208,11 @@ Common options: --project DIR (default: nearest project root above the current d
 
 ;; ------------------------------------------------------------------ forms
 
-(defn outline [[path] _opts]
+(defn outline [[path] opts]
   (cond
     (nil? path) {:text "usage: formwork outline PATH" :exit 2}
     (not (fs/exists? path)) {:text (str "Path not found: " path) :status :error}
+    (outside-boundary opts path) {:text (outside-boundary opts path) :status :error}
     (fs/directory? path)
     (let [root (str (fs/canonicalize path))
           files (sort (project/clojure-files root))]
@@ -229,6 +239,7 @@ Common options: --project DIR (default: nearest project root above the current d
   (cond
     (nil? file) {:text "usage: see formwork --help" :exit 2}
     (not (fs/exists? file)) {:text (str "File not found: " file) :status :error}
+    (outside-boundary opts file) {:text (outside-boundary opts file) :status :error}
     :else
     (let [root (project-root opts file)
           path (rel root file)
@@ -594,8 +605,10 @@ Common options: --project DIR (default: nearest project root above the current d
       (let [avail (fmt/available? formatter)
             targets (if (seq files)
                       (map #(rel root (fs/absolutize %)) files)
-                      (for [{:keys [path]} (project/changes-since-baseline root)] path))]
+                      (for [{:keys [path]} (project/changes-since-baseline root)] path))
+            outside (first (keep #(outside-boundary opts %) files))]
         (cond
+          outside {:status :error :text outside}
           (:error avail) {:status :error :text (:error avail)}
           (empty? targets) {:status :ok :text "Nothing to format: no Clojure file changed in this session."}
           :else

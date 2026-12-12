@@ -237,3 +237,22 @@
       (spit (str (fs/path dir "src/lib/use.clj")) "(ns lib.use (:require [lib.m300 :as m]))\n\n(defn g []\n  (m/f 1))\n")
       (is (str/includes? (:out (fw dir ["after-edit" "src/lib/use.clj"])) "lib.m300/f is called with 1 arg but expects 2")
           "and findings across namespaces use it"))))
+
+;; ------------------------------------------------------------------ project boundary
+
+(deftest tools-stay-inside-the-project
+  (let [outside (project! "elsewhere" {"x.clj" "(ns x)\n\n(defn f [] 1)\n"})
+        dir (project! "inside" (assoc bb-project ".git/HEAD" "ref: refs/heads/main\n"))
+        target (str (fs/path outside "x.clj"))]
+    (doseq [[args in] [[["replace-form" target "f"] "(defn f [] 2)"]
+                       [["insert-form" target] "(defn g [] 3)"]
+                       [["outline" target] ""]
+                       [["format" target] ""]
+                       [["replace-form" "../elsewhere/x.clj" "f"] "(defn f [] 2)"]]]
+      (let [r (fw dir args {:in in})]
+        (is (str/includes? (:out r) "only inside the project") (pr-str args))
+        (is (= 1 (:exit r)))))
+    (is (= "(ns x)\n\n(defn f [] 1)\n" (slurp target)))
+    (testing "inside, the same tools work"
+      (is (str/includes? (:out (fw dir ["replace-form" "src/demo/core.clj" "add"] {:in "(defn add [a b]\n  (+ b a))"}))
+                         "Replaced defn add")))))

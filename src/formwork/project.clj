@@ -27,6 +27,12 @@
       (let [p (fs/canonicalize (or path "."))]
         (str (if (fs/directory? p) p (fs/parent p))))))
 
+(defn boundary
+  "Where formwork's own tools may act for work started in `dir`: the repository that holds it,
+   else its project root."
+  [dir]
+  (or (discovery/repo-root (or dir ".")) (root dir)))
+
 (defn resolve-path
   "Absolute path of `path` given relative to the project root (absolute paths stay)."
   [project-root path]
