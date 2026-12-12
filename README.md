@@ -1,5 +1,10 @@
 # AI-assisted Clojure development with a local model — research workspace
 
+> **formwork, the product, lives at [mapidentity/formwork](https://github.com/mapidentity/formwork).**
+> This repository is the research behind it: the report, the experiments and their raw results,
+> and the research-era copy of formwork in `formwork/` that the experiments ran with. See
+> `MIGRATION.md` for how the two were separated.
+
 This repository is the outcome of the research mission in `RESEARCH.md`: what does a locally
 hosted open-weight model need in order to develop correct, simple, idiomatic Clojure with the
 least intelligence, context, computation and correction — measured, not assumed.
