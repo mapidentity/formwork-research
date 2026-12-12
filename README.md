@@ -171,6 +171,11 @@ Report Appendix A lists every experiment's command and every table's script. In 
   - a JDK (Temurin 25 was used), Clojure CLI 1.12, Babashka 1.13, clj-kondo, Python 3;
   - splint 1.26.0 for the idiom metrics;
   - clojure-mcp 0.7.0, and Pi 1.9.1 with Node 22, for those arms;
+  - for the `pi+formwork` arm of E10 and E13: the prototype's launcher as `formwork` in
+    `/usr/local/bin`. That arm's Pi extension (`formwork/adapters/pi/formwork.ts`) runs
+    `formwork` from the `PATH`, and the runner gives workers the fixed `PATH`
+    `/usr/local/bin:/usr/bin:/bin`. During the runs it was a build of `formwork/` (journal, E13
+    entry). Any other `formwork` found there, the product included, would run in its place;
   - an OpenAI-compatible endpoint with tool calling, described in a Pi-style `models.json`
     (`BENCH_MODELS_JSON`).
 - **Without a model**:
