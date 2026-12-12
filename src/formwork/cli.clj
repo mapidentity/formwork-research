@@ -180,8 +180,11 @@ Common options: --project DIR (default: nearest project root above the current d
     (let [results (for [f files
                         :let [text (slurp f)
                               root (project-root opts f)
+                              cfg (:config (project/context root opts))
                               r (check/change {:path (rel root f) :old-text nil :new-text text :repair? false
-                                               :project (project/kondo-project root) :report #{:broken}})]]
+                                               :project (project/kondo-project root)
+                                               :lint? (boolean (config/value cfg :lint/enabled))
+                                               :report (config/value cfg :lint/report)})]]
                     {:path f :status (:status r) :note (:note r)})
           bad (filter :note results)]
       {:status (if (some #(= :unreadable (:status %)) results) :unreadable (if (seq bad) :failed :ok))
@@ -638,7 +641,11 @@ Common options: --project DIR (default: nearest project root above the current d
                                                         ")")
                                    :else "nothing to change")
                              (when (seq skipped)
-                               (str "; left as they were: " (str/join "; " (map #(str "line " (:line %) " — " (:why %)) skipped))))))]
+                               ;; one entry per reason: an invalid formatter configuration fails every form alike
+                               (str "; left as they were: "
+                                    (str/join "; " (for [[why forms] (group-by :why skipped)]
+                                                     (str (if (next forms) "lines " "line ") (str/join ", " (map :line forms))
+                                                          " — " why)))))))]
             {:status :ok
              :text (if (seq lines)
                      (str "With " (fmt/describe-formatter formatter {:formatter-config (get-in (:inventory ctx) [:formatters formatter :config])}) ":\n"

@@ -208,10 +208,10 @@
     (if (or (str/blank? t) (= "all" (str/lower-case t))) :all t)))
 
 (defn- command-missing
-  "nil when the program of `command` can be started, else a sentence."
-  [command]
+  "nil when the program of `command` can be started in `root`, else a sentence."
+  [root command]
   (let [prog (first command)]
-    (when-not (or (fs/which prog) (fs/executable? prog))
+    (when-not (or (fs/which prog) (fs/executable? (if (fs/absolute? prog) prog (fs/path root prog))))
       (str "The project's test command `" (str/join " " command) "` needs `" prog "`, which was not found."))))
 
 (defn test-command
@@ -255,7 +255,7 @@
 
       (seq cmd)
       (or (when-let [m (or (when (#{"clojure" "clj" "lein"} (first cmd)) (missing {:id (if (= "lein" (first cmd)) :lein :jvm)}))
-                           (command-missing cmd))]
+                           (command-missing root cmd))]
             {:error m})
           {:command cmd :source source})
 
@@ -277,7 +277,7 @@
         (:jvm :lein) (let [cp (if (= :lein (:id rt)) (lein-classpath root) (jvm-classpath root))]
                        (if (:error cp)
                          cp
-                         {:command (concat ["java"] jvm-opts
+                         {:command (concat [(or (java-executable) "java")] jvm-opts
                                            ["-cp" (:classpath cp) "clojure.main" (get files "formwork/repl_server.clj")]
                                            server-args)}))
         :bb {:command (concat (bb-base-command root)

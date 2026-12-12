@@ -15,32 +15,54 @@
 // Settings come from formwork itself (`formwork config --json`), with the same precedence
 // as every other adapter: environment (FORMWORK_VERIFY, FORMWORK_TOOLS, FORMWORK_FORMAT_AUTO,
 // …) > .formwork.edn > the project's tooling > ~/.config/formwork/config.edn > defaults.
-// Outside a Clojure project (no deps.edn, bb.edn, project.clj or shadow-cljs.edn) the
-// extension does nothing at all.
+// They are read again at every prompt; a change to the tools (FORMWORK_TOOLS, :tools) takes
+// effect when Pi starts again. Outside a Clojure project (no deps.edn, bb.edn, project.clj or
+// shadow-cljs.edn) the extension does nothing at all.
 //
-//   FORMWORK_BIN    path of the formwork launcher (default: the one in this package)
+// formwork runs on Babashka: `bb` on PATH, or FORMWORK_BB. Without it the extension says so
+// once (in a Clojure project) and then stays out of the way.
 //
-// Install: `pi install git:github.com/<owner>/formwork` (add -l for this project only), or
-// `pi -e /path/to/adapters/pi/formwork.ts`.
+//   FORMWORK_BB     the Babashka executable (default: bb on PATH)
+//   FORMWORK_BIN    a formwork launcher to run instead of Babashka directly
+//
+// Install: `pi install git:github.com/mapidentity/formwork` (add -l for this project only),
+// or `pi -e /path/to/adapters/pi/formwork.ts`.
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
 import { execFileSync, spawn } from "node:child_process";
-import { resolve } from "node:path";
-
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const BIN =
-  process.env.FORMWORK_BIN ||
-  fileURLToPath(
-    new URL("../../bin/formwork", import.meta.url)
-  );
+// formwork's own directory (this file is adapters/pi/formwork.ts in it)
+const HOME = fileURLToPath(new URL("../..", import.meta.url));
+
+// The command that runs formwork: Babashka with formwork's bb.edn, without a shell, so paths
+// with spaces and Windows need nothing special.
+const COMMAND: [string, string[]] = process.env.FORMWORK_BIN
+	? [process.env.FORMWORK_BIN, []]
+	: [process.env.FORMWORK_BB || "bb", ["--config", join(HOME, "bb.edn"), "--deps-root", HOME, "-m", "formwork.main"]];
+
+const BABASHKA_MISSING =
+	"formwork is installed but Babashka (bb) was not found, so it does nothing. " +
+	"Install Babashka (https://github.com/babashka/babashka#installation) or set FORMWORK_BB, then start Pi again.";
+
+// Does `dir` or a directory above it hold a Clojure project? (Mirrors formwork's own test, for
+// when formwork itself cannot run.)
+function inClojureProject(dir: string): boolean {
+	for (let d = resolve(dir); ; d = dirname(d)) {
+		if (["deps.edn", "bb.edn", "project.clj", "shadow-cljs.edn"].some((m) => existsSync(join(d, m)))) return true;
+		if (dirname(d) === d) return false;
+	}
+}
 
 type Settings = { clojureProject: boolean; tools: Set<string>; verify: string; formatAuto: string };
 
-// The effective settings for the project Pi runs in, or undefined when formwork cannot run.
-function loadSettings(cwd: string): Settings | undefined {
+// The effective settings for the project in `cwd`; or why formwork cannot run.
+function loadSettings(cwd: string): Settings | { problem: string } {
 	try {
-		const out = execFileSync(BIN, ["config", "--json"], { cwd, encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] });
+		const [cmd, base] = COMMAND;
+		const out = execFileSync(cmd, [...base, "config", "--json"], { cwd, encoding: "utf8", timeout: 60_000, stdio: ["ignore", "pipe", "pipe"] });
 		const c = JSON.parse(out);
 		const v = (k: string) => c.settings?.[k]?.value;
 		return {
@@ -50,8 +72,10 @@ function loadSettings(cwd: string): Settings | undefined {
 			formatAuto: String(v("format/auto") ?? "off"),
 		};
 	} catch (e) {
-		console.error(`formwork: not active — ${(e as Error).message.split("\n")[0]}`);
-		return undefined;
+		const err = e as NodeJS.ErrnoException & { stderr?: string };
+		if (err.code === "ENOENT") return { problem: BABASHKA_MISSING };
+		const detail = (err.stderr || err.message || "").trim().split("\n")[0];
+		return { problem: `formwork is not active: ${detail}` };
 	}
 }
 
@@ -60,16 +84,23 @@ const TEST_SUMMARY = /Ran \d+ tests containing \d+ assertions/;
 
 type Run = { code: number; out: string };
 
+// Set when formwork cannot be started any more (Babashka removed mid-session): it is then
+// reported once, not after every tool call.
+let unavailable: string | undefined;
+
 function formwork(args: string[], cwd: string, opts: { input?: string; timeoutMs?: number; signal?: AbortSignal } = {}): Promise<Run> {
+	if (unavailable) return Promise.resolve({ code: 127, out: "" });
 	return new Promise((done) => {
-		const child = spawn(BIN, args, { cwd, stdio: ["pipe", "pipe", "pipe"], signal: opts.signal });
+		const [cmd, base] = COMMAND;
+		const child = spawn(cmd, [...base, ...args], { cwd, stdio: ["pipe", "pipe", "pipe"], signal: opts.signal });
 		let out = "";
 		const timer = setTimeout(() => child.kill("SIGKILL"), opts.timeoutMs ?? 120_000);
 		child.stdout.on("data", (d) => (out += d));
 		child.stderr.on("data", (d) => (out += d));
-		child.on("error", (e) => {
+		child.on("error", (e: NodeJS.ErrnoException) => {
 			clearTimeout(timer);
-			done({ code: 127, out: `formwork could not be run: ${e.message}` });
+			if (e.code === "ENOENT") unavailable = BABASHKA_MISSING;
+			done({ code: 127, out: e.code === "ENOENT" ? "" : `formwork could not be run: ${e.message}` });
 		});
 		child.on("close", (code) => {
 			clearTimeout(timer);
@@ -83,11 +114,35 @@ function formwork(args: string[], cwd: string, opts: { input?: string; timeoutMs
 const text = (s: string) => [{ type: "text" as const, text: s }];
 
 export default function (pi: ExtensionAPI) {
-	const settings = loadSettings(process.cwd());
-	if (!settings?.clojureProject) return; // not a Clojure project: stay out of the way
-	const TOOLS = settings.tools;
-	const VERIFY = settings.verify !== "off";
-	const FORMAT = settings.formatAuto; // off | edit | batch | finish
+	const loaded = loadSettings(process.cwd());
+	if ("problem" in loaded) {
+		// only where formwork would have had work to do, and only once
+		if (inClojureProject(process.cwd())) {
+			pi.on("session_start", async (_event, ctx) => {
+				if (ctx.hasUI) ctx.ui.notify(loaded.problem, "warning");
+				else console.error(loaded.problem);
+			});
+		}
+		return;
+	}
+	if (!loaded.clojureProject) return; // not a Clojure project: stay out of the way
+	const TOOLS = loaded.tools;
+	let VERIFY = loaded.verify !== "off";
+	let FORMAT = loaded.formatAuto; // off | edit | batch | finish
+	// settings changed during the session (.formwork.edn, `formwork trust`) apply from the next prompt
+	pi.on("agent_start", async (_event, ctx) => {
+		const now = loadSettings(ctx.cwd);
+		if ("problem" in now) return;
+		VERIFY = now.verify !== "off";
+		FORMAT = now.formatAuto;
+	});
+	let told = false;
+	const tell = (ctx: { hasUI: boolean; ui: { notify(m: string, t?: "info" | "warning" | "error"): void } }) => {
+		if (!unavailable || told) return;
+		told = true;
+		if (ctx.hasUI) ctx.ui.notify(unavailable, "warning");
+		else console.error(unavailable);
+	};
 	const formatted = (r: Run) => (r.code === 0 && /formatted \d+ form/.test(r.out) ? r.out : "");
 
 	// Edits to one file inside one assistant turn are checked once, after the last of them:
@@ -174,6 +229,7 @@ export default function (pi: ExtensionAPI) {
 			if (FORMAT === "batch") notes.push(formatted(await formwork(["format"], ctx.cwd, { signal: ctx.signal })));
 			if (VERIFY) notes.push((await formwork(["verify"], ctx.cwd, { timeoutMs: 150_000, signal: ctx.signal })).out);
 		}
+		tell(ctx);
 		const extra = notes.filter((n) => n);
 		if (extra.length > 0) return { content: [...event.content, ...text(extra.join("\n\n"))] };
 	});
