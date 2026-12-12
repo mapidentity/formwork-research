@@ -15,6 +15,7 @@ Default output, per configuration:
 import collections, glob, json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import repo
 import tracelib as TL
 
 args = sys.argv[1:]
@@ -23,7 +24,7 @@ config = None
 if "--config" in args:
     i = args.index("--config"); config = args[i + 1]; del args[i:i + 2]
 exp = [a for a in args if not a.startswith("--")][0]
-root = f"/workspace/results/{exp}"
+root = f"{repo.ROOT}/results/{exp}"
 
 runs = {}
 for line in open(f"{root}/runs.jsonl"):

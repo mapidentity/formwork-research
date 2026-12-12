@@ -3,7 +3,7 @@
 (sb/ensure-user! W)
 (sb/kill-all! W)
 (sb/clean-home! W)
-(let [t (task/load-task "/workspace/bench/tasks/agentic/st-05-debug-sales")
+(let [t (task/load-task (str task/tasks-root "/agentic/st-05-debug-sales"))
       ws (task/materialize! t W)
       _ (sb/user-deps! W nil)
       config (configs/get-config (or (first *command-line-args*) "auto"))

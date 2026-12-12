@@ -24,6 +24,7 @@
             [formwork.forms :as forms]
             [formwork.infer :as infer]
             [bench.legacy.parinferish-repair :as legacy]
+            [bench.paths :as paths]
             [formwork.repair :as repair]
             [parinferish.core :as par]))
 
@@ -40,7 +41,7 @@
 
 (defn corpus-files []
   (->> repos
-       (mapcat (fn [r] (let [d (str "/workspace/vendor/" r)]
+       (mapcat (fn [r] (let [d (paths/path "vendor" r)]
                          (when (fs/exists? d)
                            (fs/glob d "**/src/**.{clj,cljc}")))))
        (map str)
@@ -185,7 +186,7 @@
             trailing (when err (trailing-repair damaged file))
             mism (when-not err (seq (repair/indentation-mismatches damaged file)))]
         (swap! results conj
-               {:file (str/replace file "/workspace/vendor/" "") :kind kind :stable? stable?
+               {:file (str/replace file (str (paths/path "vendor") "/") "") :kind kind :stable? stable?
                 :detected (cond err :reader mism :indentation :else :undetected)
                 :err-kind (:kind err)
                 :block (when err (outcome orig-tokens (when (= :repaired (:status block)) (:text block))))
@@ -221,7 +222,7 @@
       (table "FILES PARINFER WOULD CHANGE EVEN WHEN HEALTHY" (remove :stable? rs))
       (println "\nrepair time ms: median" (let [v (sort (keep #(when (:block %) (:ms %)) rs))] (when (seq v) (nth v (quot (count v) 2))))
                "p95" (let [v (sort (keep #(when (:block %) (:ms %)) rs))] (when (seq v) (nth v (int (* 0.95 (count v)))))))
-      (fs/create-dirs "/workspace/results/repair-bench")
-      (spit "/workspace/results/repair-bench/cases.jsonl" (str/join "\n" (map json/generate-string rs))))))
+      (fs/create-dirs (paths/path "results/repair-bench"))
+      (spit (paths/path "results/repair-bench/cases.jsonl") (str/join "\n" (map json/generate-string rs))))))
 
 (apply -main *command-line-args*)

@@ -9,7 +9,8 @@
 ;;   2. linter findings (clj-kondo on a damaged copy of a standalone task's source)
 ;;   3. a failing test run: the runner's raw output against the condensed report
 (require '[babashka.fs :as fs] '[cheshire.core :as json] '[clojure.pprint :as pp] '[clojure.string :as str]
-         '[bench.llm :as llm] '[formwork.forms :as forms] '[formwork.lint :as lint] '[formwork.testout :as testout])
+         '[bench.llm :as llm] '[bench.paths :as paths] '[formwork.forms :as forms] '[formwork.lint :as lint]
+         '[formwork.testout :as testout])
 
 (def dry? (some #{"--dry"} *command-line-args*))
 
@@ -64,7 +65,7 @@
           (row "EDN, pretty-printed" (pretty data))]))
 
 ;; 3. a failing test run, raw and condensed: the longest raw runner output with failures in the baseline traces
-(let [raws (for [f (fs/glob "/workspace/results" "{e02-baseline,e08-st}/conv/*/r*/trace.jsonl")
+(let [raws (for [f (fs/glob (paths/path "results") "{e02-baseline,e08-st}/conv/*/r*/trace.jsonl")
                  line (str/split-lines (slurp (str f)))
                  :when (and (str/includes? line "\"type\":\"tool\"") (str/includes? line "Ran ") (str/includes? line "FAIL in"))
                  :let [e (json/parse-string line true)

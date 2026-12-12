@@ -164,7 +164,8 @@ the model server's endpoint configuration with its key.
 
 ## Reproducing
 
-Report Appendix A lists every experiment's command and every table's script. In short:
+Report Appendix A lists every experiment's command and every table's script. The scripts find the
+repository from their own location, so it can be checked out anywhere. In short:
 
 - **Requirements**:
   - Linux and root (the runner creates one unprivileged user per worker);
@@ -176,8 +177,8 @@ Report Appendix A lists every experiment's command and every table's script. In 
     `formwork` from the `PATH`, and the runner gives workers the fixed `PATH`
     `/usr/local/bin:/usr/bin:/bin`. During the runs it was a build of `formwork/` (journal, E13
     entry). Any other `formwork` found there, the product included, would run in its place;
-  - an OpenAI-compatible endpoint with tool calling, described in a Pi-style `models.json`
-    (`BENCH_MODELS_JSON`).
+  - an OpenAI-compatible endpoint with tool calling, described in a Pi-style `models.json` at
+    the repository root (or where `BENCH_MODELS_JSON` points).
 - **Without a model**:
   - `cd bench && bb -m bench.run validate` (every task is solvable and its hidden tests
     discriminate);

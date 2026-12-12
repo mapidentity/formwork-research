@@ -5,6 +5,7 @@ Compared with edits that carried none. Runs of E08 (check, repl, full) and E08b 
   python3 scripts/reread_after_repair.py
 """
 import json,glob,os,re,collections
+import repo
 MOD=re.compile(r"sed\s+-i|>\s*\S|python|perl\s+-[pi]|tee |\bmv\b|\brm\b|cat\s*>|apply_patch|patch ")
 def classify(ev, base, path):
     n=ev.get('name'); a=ev.get('args') or {}
@@ -18,7 +19,7 @@ def classify(ev, base, path):
 res=collections.defaultdict(collections.Counter); nextturn=collections.defaultdict(collections.Counter)
 for exp,cfgs in (("e08-st",("check","repl","full")),("e08b-st-auto",("auto","auto-repl"))):
     for cfg in cfgs:
-        for f in glob.glob(f"/workspace/results/{exp}/{cfg}/*/r*/trace.jsonl"):
+        for f in glob.glob(f"{repo.ROOT}/results/{exp}/{cfg}/*/r*/trace.jsonl"):
             evs=[json.loads(l) for l in open(f) if l.strip()]
             tools=[e for e in evs if e.get('type')=='tool']
             for i,e in enumerate(tools):

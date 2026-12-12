@@ -1,6 +1,6 @@
 (require '[bench.task :as task] '[bench.sandbox :as sb] '[bench.configs :as configs] '[bench.tools.checked :as checked] '[clojure.string :as str])
 (sb/ensure-user! 9)
-(let [t (task/load-task "/workspace/bench/tasks/agentic/st-08-rules-operators")
+(let [t (task/load-task (str task/tasks-root "/agentic/st-08-rules-operators"))
       ws (task/materialize! t 9)
       config (configs/get-config "check")
       t0 (System/currentTimeMillis)

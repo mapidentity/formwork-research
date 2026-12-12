@@ -1,10 +1,10 @@
 ;; Offline: how well do static diagnostics (clj-kondo via formwork.lint) predict that a
 ;; generated solution is broken?  Usage: bb scripts/lint_offline.clj <exp> <dataset> <variant>...
 (require '[cheshire.core :as json] '[clojure.java.io :as io] '[clojure.string :as str]
-         '[formwork.lint :as lint] '[formwork.repair :as repair])
+         '[bench.paths :as paths] '[formwork.lint :as lint] '[formwork.repair :as repair])
 (let [[exp dataset & variants] *command-line-args*]
   (doseq [v variants]
-    (let [rows (with-open [r (io/reader (str "/workspace/results/" exp "/" dataset "/" v "/items.jsonl"))]
+    (let [rows (with-open [r (io/reader (paths/path "results" exp dataset v "items.jsonl"))]
                  (mapv #(json/parse-string % true) (line-seq r)))
           rows (filter :code rows)
           analysed (for [row rows

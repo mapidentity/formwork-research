@@ -16,10 +16,11 @@ repair that is not "kept in a passing run", `--show all` of every repair.
 import collections, json, os, re, shutil, subprocess, sys, tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import repo
 import tracelib as TL
 
-TASKS = "/workspace/bench/tasks"
-RESULTS = "/workspace/results"
+TASKS = f"{repo.ROOT}/bench/tasks"
+RESULTS = f"{repo.ROOT}/results"
 
 
 def task_edn(task):

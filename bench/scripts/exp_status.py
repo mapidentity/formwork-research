@@ -10,6 +10,7 @@ import collections
 import json
 import sys
 import time
+import repo
 
 
 def main():
@@ -21,7 +22,7 @@ def main():
         i = args.index("--configs"); configs = set(args[i + 1].split(",")); del args[i:i + 2]
     exp, expected = args[0], int(args[1])
     latest = {}
-    for line in open(f"/workspace/results/{exp}/runs.jsonl"):
+    for line in open(f"{repo.ROOT}/results/{exp}/runs.jsonl"):
         r = json.loads(line)
         if configs is None or r["config"] in configs:
             latest[(r["config"], r["task"], r["rep"])] = r

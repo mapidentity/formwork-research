@@ -8,8 +8,9 @@ passed / runs and the mean number of turns.
 import collections
 import json
 import sys
+import repo
 
-R = "/workspace/results"
+R = f"{repo.ROOT}/results"
 
 
 def main():

@@ -13,6 +13,7 @@ import glob
 import json
 import re
 import sys
+import repo
 
 PAT = re.compile(r"((?:/tmp|/var/tmp|/dev/shm)/[^\s:'\"`)]+)[^\n]{0,40}(?:Permission denied|Operation not permitted)|"
                  r"(?:Permission denied|Operation not permitted)[^\n]{0,60}?((?:/tmp|/var/tmp|/dev/shm)/[^\s:'\"`)]+)")
@@ -22,7 +23,7 @@ def main():
     total_runs = 0
     hits = []
     for exp in sys.argv[1:]:
-        for f in sorted(glob.glob(f"/workspace/results/{exp}/*/*/r*/trace.jsonl")):
+        for f in sorted(glob.glob(f"{repo.ROOT}/results/{exp}/*/*/r*/trace.jsonl")):
             total_runs += 1
             parts = f.split("/")
             run = f"{exp} {parts[-4]} {parts[-3]} {parts[-2]}"

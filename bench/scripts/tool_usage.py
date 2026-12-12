@@ -16,9 +16,10 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import repo
 import tracelib as TL
 
-RESULTS = "/workspace/results"
+RESULTS = f"{repo.ROOT}/results"
 
 
 def latest_runs(exp):

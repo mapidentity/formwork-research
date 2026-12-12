@@ -1,5 +1,8 @@
-(require '[babashka.process :as p] '[cheshire.core :as json] '[clojure.java.io :as io] '[clojure.string :as str])
-(def proc (p/process {:dir "proj" :err :inherit} "/workspace/formwork/bin/formwork" "mcp"))
+(require '[babashka.fs :as fs] '[babashka.process :as p] '[cheshire.core :as json] '[clojure.java.io :as io]
+         '[clojure.string :as str])
+(def formwork-bin ; this checkout's launcher: test/scenarios/ -> formwork/bin/formwork
+  (str (-> *file* fs/absolutize fs/normalize fs/parent fs/parent fs/parent (fs/path "bin/formwork"))))
+(def proc (p/process {:dir "proj" :err :inherit} formwork-bin "mcp"))
 (def w (io/writer (:in proc)))
 (def r (io/reader (:out proc)))
 (def id (atom 0))

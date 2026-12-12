@@ -1,12 +1,12 @@
 #!/bin/sh
 # Regenerates the tables the report cites, from the stored results. No model is called.
 #
-#   sh scripts/analyze_all.sh [OUT_DIR]        (default: /workspace/results/analysis)
+#   sh scripts/analyze_all.sh [OUT_DIR]        (default: results/analysis)
 #
 # One text file per analysis; experiments that do not exist (yet) are skipped. Run as root from
 # bench/ (the results are readable by root only; splint runs as a sandbox user).
 cd "$(dirname "$0")/.." || exit 1
-R=/workspace/results
+R=$(cd .. && pwd)/results
 OUT=${1:-$R/analysis}
 mkdir -p "$OUT"
 have() { [ -f "$R/$1/runs.jsonl" ]; }
@@ -61,10 +61,10 @@ if have e08-st && have e08b-st-auto; then
 fi
 
 # ---- Section 7.3: effort and sampling
-have e16-effort && run e16-compare  bb -m bench.compare $(python3 - <<'EOF'
-import json
+have e16-effort && run e16-compare  bb -m bench.compare $(python3 - "$R/e16-effort/runs.jsonl" <<'EOF'
+import json, sys
 seen = []
-for l in open("/workspace/results/e16-effort/runs.jsonl"):
+for l in open(sys.argv[1]):
     c = json.loads(l)["config"]
     if c not in seen: seen.append(c)
 print(" ".join("e16-effort:" + c for c in sorted(seen)))
@@ -178,10 +178,10 @@ if have e17-sf-dev; then
   run e17-status             python3 scripts/exp_status.py e17-sf-dev 108
 fi
 if have e18-sf-heldout; then
-  H=$(python3 - <<'EOF'
-import json
+  H=$(python3 - "$R/e18-sf-heldout/runs.jsonl" <<'EOF'
+import json, sys
 seen = []
-for l in open("/workspace/results/e18-sf-heldout/runs.jsonl"):
+for l in open(sys.argv[1]):
     c = json.loads(l)["config"]
     if c not in seen: seen.append(c)
 print(" ".join("e18-sf-heldout:" + c for c in sorted(seen, key=lambda c: (c != "conv", c))))

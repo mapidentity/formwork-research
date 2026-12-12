@@ -12,8 +12,9 @@ ideas of what a passing test summary looks like):
   call_kind(event)        look | edit | test | eval | shell
 """
 import re
+import repo
 
-ROOT = "/workspace/results"
+ROOT = f"{repo.ROOT}/results"
 
 EDIT_TOOLS = {"edit", "write", "clj_replace_form", "clj_insert_form", "file_edit", "file_write",
               "clojure_edit", "clojure_edit_replace_sexp", "replace_sexp"}

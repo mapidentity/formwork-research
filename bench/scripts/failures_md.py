@@ -16,6 +16,7 @@ import json
 import os
 import re
 import sys
+import repo
 
 
 def main():
@@ -23,7 +24,7 @@ def main():
     opts = sys.argv[2:]
     max_rep = int(opts[opts.index("--reps") + 1]) if "--reps" in opts else None
     configs = opts[opts.index("--configs") + 1].split(",") if "--configs" in opts else None
-    root = f"/workspace/results/{exp}"
+    root = f"{repo.ROOT}/results/{exp}"
     latest = {}
     for line in open(f"{root}/runs.jsonl"):
         r = json.loads(line)
@@ -58,7 +59,7 @@ def main():
             # files: the hidden tests passed and tests the run itself added did not
             files = set(re.findall(r"^(?:FAIL|ERROR) in \([^)]*\) \(([^:)]+):\d+\)", ev, re.M))
             hidden_files = set()
-            for d in glob.glob(f"/workspace/bench/tasks/{task}/hidden") + glob.glob(f"/workspace/bench/tasks/*/{task}/hidden"):
+            for d in glob.glob(f"{repo.ROOT}/bench/tasks/{task}/hidden") + glob.glob(f"{repo.ROOT}/bench/tasks/*/{task}/hidden"):
                 for _, _, fs in os.walk(d):
                     hidden_files.update(fs)
             own_only = bool(files) and bool(hidden_files) and all(

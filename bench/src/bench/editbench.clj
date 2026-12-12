@@ -27,6 +27,7 @@
      bb -m bench.editbench summary --exp NAME"
   (:require [babashka.fs :as fs]
             [bench.llm :as llm]
+            [bench.paths :as paths]
             [bench.report :as report]
             [bench.sandbox :as sb]
             [cheshire.core :as json]
@@ -36,9 +37,9 @@
             [formwork.forms :as forms]
             [formwork.repair :as repair]))
 
-(def base-dir "/workspace/bench/tasks/_bases/storefront")
-(def items-dir "/workspace/bench/edit-items")
-(def results-root "/workspace/results")
+(def base-dir (paths/path "bench/tasks/_bases/storefront"))
+(def items-dir (paths/path "bench/edit-items"))
+(def results-root (paths/path "results"))
 
 (defn load-items [glob]
   (->> (fs/glob items-dir "*.edn")

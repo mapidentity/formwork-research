@@ -18,12 +18,13 @@ and are counted separately. No model calls; the reference change is used only he
 evaluator, to mark the region of the intended change.
 """
 import collections, difflib, json, os, re, sys
+import repo
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-BASE = "/workspace/bench/tasks/_bases/storefront"
-ITEMS = "/workspace/bench/edit-items"
-RESULTS = "/workspace/results"
+BASE = f"{repo.ROOT}/bench/tasks/_bases/storefront"
+ITEMS = f"{repo.ROOT}/bench/edit-items"
+RESULTS = f"{repo.ROOT}/results"
 
 
 def edn_strings(text, key):

@@ -9,7 +9,7 @@
   (sb/ensure-user! W)
   (sb/kill-all! W)
   (sb/clean-home! W)
-  (let [t (task/load-task (str "/workspace/bench/tasks/storefront/" task-name))
+  (let [t (task/load-task (str task/tasks-root "/storefront/" task-name))
         ws (task/materialize! t W)
         _ (sb/user-deps! W nil)
         config (configs/get-config id)

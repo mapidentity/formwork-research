@@ -9,6 +9,7 @@ before the edit (new text replaced by old text). A repair "undoes the edit" when
 identical: the model changed nothing but delimiters and the repair put them back. No model calls.
 """
 import glob, json, re, sys
+import repo
 NOTE_LINE = re.compile(r"^\s*(\d+)\| ?(.*)$")
 def repaired_lines(result):
     out=[]; grab=False
@@ -21,7 +22,7 @@ def repaired_lines(result):
     return out
 tot=0; edits=0; undo=[]; unknown=0
 for exp in sys.argv[1:]:
-    for f in sorted(glob.glob(f'/workspace/results/{exp}/*/*/r*/trace.jsonl')):
+    for f in sorted(glob.glob(f'{repo.ROOT}/results/{exp}/*/*/r*/trace.jsonl')):
         cfg,task,rep=f.split('/')[-4:-1]
         for l in open(f):
             if not l.strip(): continue

@@ -1,6 +1,6 @@
 # storefront base — notes for task authors (never copied into a workspace)
 
-Base: `/workspace/bench/tasks/_bases/storefront` (15 `shop.*` namespaces, 1,514 LOC src, 1,096 LOC
+Base: `bench/tasks/_bases/storefront` (15 `shop.*` namespaces, 1,514 LOC src, 1,096 LOC
 tests, 76 tests / 374 assertions, kondo-clean, deps: clojure 1.12.3, malli 0.20.4, data.json 2.5.2).
 `AGENTS.md` in the base lists the namespaces and conventions. Do not change the base; a task changes
 its starting state through its own `repo/` overlay.

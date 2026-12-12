@@ -1,7 +1,7 @@
 (require '[bench.configs :as configs] '[bench.task :as task] '[bench.sandbox :as sb] '[bench.tools.repl :as repl] '[babashka.fs :as fs])
 (sb/ensure-user! 9)
 (sb/kill-all! 9)
-(let [t (task/load-task "/workspace/bench/tasks/agentic/st-08-rules-operators")
+(let [t (task/load-task (str task/tasks-root "/agentic/st-08-rules-operators"))
       ws (task/materialize! t 9)
       config (configs/get-config "full")
       ctx ((:init config) {:ws ws :worker 9 :state (atom {})})

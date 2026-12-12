@@ -16,6 +16,7 @@ what a change introduced).
 --type T       only this finding type, all messages
 """
 import collections, glob, json, os, sys
+import repo
 
 args = sys.argv[1:]
 n_msgs = 4
@@ -27,7 +28,7 @@ if "--type" in args:
 if not args:
     sys.exit(__doc__)
 
-ROOT = "/workspace/results"
+ROOT = f"{repo.ROOT}/results"
 runs_total = 0
 runs_checked = 0
 count = collections.Counter()

@@ -1,6 +1,6 @@
 (require '[bench.task :as task] '[bench.sandbox :as sb] '[formwork.repl :as repl] '[clojure.string :as str] '[babashka.fs :as fs])
 (sb/ensure-user! 9)
-(let [t (task/load-task "/workspace/bench/tasks/agentic/st-08-rules-operators")
+(let [t (task/load-task (str task/tasks-root "/agentic/st-08-rules-operators"))
       ws (task/materialize! t 9)
       cp (str/trim (:out (sb/exec! {:worker 9 :dir ws :cmd "clojure -Spath -A:test 2>/dev/null" :timeout-s 120})))
       t0 (System/currentTimeMillis)

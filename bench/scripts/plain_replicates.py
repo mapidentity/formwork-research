@@ -16,8 +16,9 @@ the five results (20,000 draws, seed 7) on the difference of the mean pass count
 import json
 import math
 import random
+import repo
 
-R = "/workspace/results"
+R = f"{repo.ROOT}/results"
 
 
 def load(exp, variant):

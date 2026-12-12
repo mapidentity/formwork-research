@@ -1,11 +1,14 @@
 ;; Paired statistics for single-shot experiments.
 ;; Usage: bb scripts/oneshot_stats.clj <exp> <dataset> <variant> <variant> ...
 ;; A variant may name another experiment: OTHER-EXP/variant (pairs by problem name).
-(require '[cheshire.core :as json] '[clojure.java.io :as io] '[clojure.string :as str])
+(require '[babashka.fs :as fs] '[cheshire.core :as json] '[clojure.java.io :as io] '[clojure.string :as str])
+
+(def results-root "results/ of the repository, whose root is two levels above this file's directory (bench/scripts/)"
+  (str (-> *file* fs/absolutize fs/normalize fs/parent fs/parent fs/parent (fs/path "results"))))
 
 (defn load-items [exp dataset v]
   (let [[exp v] (if-let [[_ e v'] (re-matches #"([^/]+)/(.+)" v)] [e v'] [exp v])]
-   (with-open [r (io/reader (str "/workspace/results/" exp "/" dataset "/" v "/items.jsonl"))]
+   (with-open [r (io/reader (str (fs/path results-root exp dataset v "items.jsonl")))]
     (into {} (map (fn [l] (let [m (json/parse-string l true)] [(:name m) m]))) (line-seq r)))))
 
 (defn wilson [k n]

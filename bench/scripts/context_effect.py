@@ -10,6 +10,7 @@ contain several tool calls. Later turns are also harder turns (the easy runs hav
 this is a description, not an experiment; the controlled probe is E20.
 """
 import collections, glob, json, sys
+import repo
 
 BUCKETS = [(0, 8000, "under 8k"), (8000, 16000, "8k-16k"), (16000, 24000, "16k-24k"),
            (24000, 32000, "24k-32k"), (32000, 48000, "32k-48k"), (48000, 10**9, "48k and more")]
@@ -26,7 +27,7 @@ def main():
     files = []
     for s in specs:
         exp, _, cfg = s.partition(":")
-        files += glob.glob(f"/workspace/results/{exp}/{cfg or '*'}/*/r*/trace.jsonl")
+        files += glob.glob(f"{repo.ROOT}/results/{exp}/{cfg or '*'}/*/r*/trace.jsonl")
     agg = collections.defaultdict(lambda: collections.Counter())
     runs = collections.defaultdict(set)
     for f in files:

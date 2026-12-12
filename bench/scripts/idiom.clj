@@ -18,6 +18,7 @@
    reference solution. Output: results/<first EXP>/idiom.edn (one map per run) and a table."
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
+            [bench.paths :as paths]
             [bench.sandbox :as sb]
             [bench.task :as task]
             [cheshire.core :as json]
@@ -25,7 +26,7 @@
             [clojure.string :as str]
             [edamame.core :as e]))
 
-(def results-root "/workspace/results")
+(def results-root (paths/path "results"))
 (def splint-deps "{:deps {io.github.noahtheduke/splint {:mvn/version \"1.26.0\"}}}")
 
 (def ignored-rules
@@ -205,7 +206,7 @@
       (doseq [[config xs] (sort-by key (group-by :config rows))]
         (let [by-rule (apply merge-with + (map (fn [x] (into {} (filter (comp pos? val) (get-in x [:splint :by-rule])))) xs))]
           (println (format "  %-12s %s" config (str/join ", " (map (fn [[r n]] (str r " " n)) (take 6 (sort-by (comp - val) by-rule))))))))
-      (println "\nwritten:" out)
+      (println "\nwritten:" (str (fs/relativize paths/root out)))
       (fs/delete-tree root))))
 
 (apply -main *command-line-args*)

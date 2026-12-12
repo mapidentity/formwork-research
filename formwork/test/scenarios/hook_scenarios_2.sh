@@ -1,7 +1,7 @@
 #!/bin/bash
 # Synthetic hook events, second set: failed tool calls, unreadable file at Stop, time budget.
+F=$(cd "$(dirname "$0")/../.." && pwd)/bin/formwork
 cd "$1" || exit 1
-F=/workspace/formwork/bin/formwork
 P=$(pwd)
 export XDG_CACHE_HOME=$P/../hooktest2-cache
 rm -rf "$XDG_CACHE_HOME"

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Installs what the Pi arm (bench.pi) needs outside /workspace: Node.js, the Pi coding agent, and
+# Installs what the Pi arm (bench.pi) needs outside the repository: Node.js, the Pi coding agent, and
 # nginx for model_proxy.sh. Versions are pinned. Safe to run again: it only adds what is missing.
 #
 #   install_pi.sh           install

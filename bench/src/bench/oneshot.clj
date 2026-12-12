@@ -10,6 +10,7 @@
    `prompt` is a function header + docstring to complete, `tests` a clojure.test script)."
   (:require [babashka.fs :as fs]
             [bench.llm :as llm]
+            [bench.paths :as paths]
             [bench.sandbox :as sb]
             [bench.task :as task]
             [cheshire.core :as json]
@@ -17,8 +18,8 @@
             [clojure.java.io :as io]
             [clojure.string :as str]))
 
-(def datasets-root "/workspace/bench/datasets")
-(def results-root "/workspace/results")
+(def datasets-root (paths/path "bench/datasets"))
+(def results-root (paths/path "results"))
 (def runner "/opt/clj-cache/oneshot_runner.clj")
 
 (def clojure-cp
@@ -339,7 +340,7 @@ write
                (if a (recur (assoc m (keyword (subs a 2)) (first more)) (rest more)) m))
         {:keys [exp dataset variants limit workers reps]} opts
         items (cond->> (load-dataset dataset) limit (take (parse-long limit)))]
-    (fs/copy "/workspace/bench/resources/oneshot_runner.clj" runner {:replace-existing true})
+    (fs/copy (paths/path "bench/resources/oneshot_runner.clj") runner {:replace-existing true})
     (doseq [rep (range 1 (inc (parse-long (or reps "1"))))
             v (str/split (or variants "high") #",")]
       (let [f (run-variant! {:exp exp :dataset dataset :vname v :items items

@@ -15,9 +15,10 @@ Per group:
 The final state is rebuilt in a scratch directory: task base + task repo + stored diff.
 """
 import collections, json, os, re, shutil, subprocess, sys, tempfile
+import repo
 
-TASKS = "/workspace/bench/tasks"
-FORMWORK = "/workspace/formwork/bin/formwork"
+TASKS = f"{repo.ROOT}/bench/tasks"
+FORMWORK = f"{repo.ROOT}/formwork/bin/formwork"
 
 def task_edn(task):
     for tier in ("agentic", "storefront"):
@@ -58,7 +59,7 @@ for group in sys.argv[1:]:
     runs_with_nesting = 0; runs_with_unreadable = 0; runs_lost = 0; examples = []; unread = []
     for spec in group.split(","):
         exp, cfg = spec.split(":")
-        root = f"/workspace/results/{exp}"
+        root = f"{repo.ROOT}/results/{exp}"
         recs = {}
         for line in open(f"{root}/runs.jsonl"):
             r = json.loads(line)

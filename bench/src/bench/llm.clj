@@ -2,10 +2,11 @@
   "Minimal OpenAI-compatible chat client with usage/timing capture.
    Endpoint details are read from a Pi-style models.json so the key lives in one place."
   (:require [babashka.http-client :as http]
+            [bench.paths :as paths]
             [cheshire.core :as json]
             [clojure.string :as str]))
 
-(def models-json (or (System/getenv "BENCH_MODELS_JSON") "/workspace/models.json"))
+(def models-json (or (System/getenv "BENCH_MODELS_JSON") (paths/path "models.json")))
 
 (def endpoint
   (delay

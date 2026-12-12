@@ -23,6 +23,7 @@ that write; configurations with checks record changed Clojure files exactly).
 import collections, json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import repo
 import tracelib as TL
 
 EDIT_TOOLS = TL.EDIT_TOOLS
@@ -31,7 +32,7 @@ READ_TOOLS = {"read", "read_file", "clj_outline"}
 
 def load(spec):
     exp, cfg = spec.split(":")
-    root = f"/workspace/results/{exp}"
+    root = f"{repo.ROOT}/results/{exp}"
     runs = {}
     for line in open(f"{root}/runs.jsonl"):
         r = json.loads(line)

@@ -6,14 +6,14 @@
 ;; that state and compared with the next readable state the model itself produced.
 ;;
 ;; Usage: bb scripts/replay_repairs.clj EXP CONFIG [--show]
-(require '[bench.report :as report] '[babashka.fs :as fs] '[clojure.string :as str]
+(require '[bench.paths :as paths] '[bench.report :as report] '[babashka.fs :as fs] '[clojure.string :as str]
          '[formwork.repair :as repair] '[formwork.forms :as forms] '[formwork.check :as check])
 
 (def tokens @#'forms/tokens)
 (defn token-texts [text] (some->> (tokens text) (mapv :text)))
 
 (defn initial-files [task]
-  (let [root (fs/path "/workspace/bench/tasks/agentic" task "repo")]
+  (let [root (fs/path (paths/path "bench/tasks/agentic") task "repo")]
     (into {} (for [f (fs/glob root "**") :when (and (fs/regular-file? f) (check/clojure-file? f))]
                [(str (fs/relativize root f)) (slurp (str f))]))))
 

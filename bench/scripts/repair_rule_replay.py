@@ -25,8 +25,9 @@ import collections
 import glob
 import json
 import re
+import repo
 
-R = "/workspace/results"
+R = f"{repo.ROOT}/results"
 OPEN, CLOSE = "([{", ")]}"
 
 

@@ -17,8 +17,9 @@ import random
 import re
 import subprocess
 import sys
+import repo
 
-BENCH = "/workspace/bench"
+BENCH = f"{repo.ROOT}/bench"
 PHASES = ["build", "task-tests", "reader", "compile", "exec", "test"]
 ROW = re.compile(r"^(\S+)\s+(\S+)\s+(\d+)\s+(true|false)\s+(\d+) \|\s*(\d+) /\s*(\d+) /\s*(\d+) /\s*(\d+) /\s*(\d+) /\s*(\d+)")
 

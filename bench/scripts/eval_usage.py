@@ -12,6 +12,7 @@ import json
 import re
 import statistics
 import sys
+import repo
 
 RULES = [
     ("defines helpers or data", r"\((?:def|defn|defn-|defmacro|defrecord|deftype|defmulti|defmethod|defprotocol|defonce)\s"),
@@ -30,7 +31,7 @@ def main():
     runs = set()
     for spec in specs:
         exp, _, cfg = spec.partition(":")
-        for f in sorted(glob.glob(f"/workspace/results/{exp}/{cfg}/*/*/trace.jsonl")):
+        for f in sorted(glob.glob(f"{repo.ROOT}/results/{exp}/{cfg}/*/*/trace.jsonl")):
             runs.add(f)
             for line in open(f):
                 if not line.strip():

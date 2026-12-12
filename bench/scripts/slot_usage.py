@@ -7,12 +7,13 @@ generation), cached and evaluated prompt tokens, mean wall-clock time per turn.
   python3 scripts/slot_usage.py [--window S] [EXP ...]
 """
 import collections, glob, json, os, sys, time
+import repo
 
 args = sys.argv[1:]
 win = 600
 if "--window" in args:
     i = args.index("--window"); win = int(args[i + 1]); del args[i:i + 2]
-root = "/workspace/results"
+root = f"{repo.ROOT}/results"
 exps = args or [d for d in os.listdir(root) if os.path.isdir(os.path.join(root, d))]
 now = time.time()
 tot = collections.defaultdict(lambda: [0, 0.0, 0.0, 0, 0, 0.0, 0])

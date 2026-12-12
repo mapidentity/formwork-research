@@ -22,4 +22,4 @@ Done since the state of 18:46:
 Not independently checked: Sections 5, 6, 10, the appendices, the two embedding rows of 7.9, and the corrections
 of the sixth check themselves.
 
-To reproduce a table: `cd bench && sh scripts/analyze_all.sh /workspace/results/tables`, then `sh report/build.sh`.
+To reproduce a table: `cd bench && sh scripts/analyze_all.sh ../results/tables`, then `sh report/build.sh`.

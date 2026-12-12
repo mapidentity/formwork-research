@@ -1,6 +1,7 @@
 ;; Real Pi runs with formwork installed by `pi install` (not --extension), as a sandbox user.
 ;; Run as root from the repository root: bb --config bench/bb.edn formwork/test/harness/pi_harness.clj [OUT-DIR]
-(require '[bench.pi :as pi]
+(require '[bench.paths :as paths]
+         '[bench.pi :as pi]
          '[bench.sandbox :as sb]
          '[babashka.fs :as fs]
          '[babashka.process :as p]
@@ -25,7 +26,7 @@
 (fs/delete-tree pkg)
 (fs/create-dirs pkg)
 ;; the working tree (tracked and untracked, not ignored), so that uncommitted changes are tested
-(sh "bash" "-c" (str "cd /workspace && git ls-files -co --exclude-standard package.json formwork .claude-plugin hooks"
+(sh "bash" "-c" (str "cd '" paths/root "' && git ls-files -co --exclude-standard package.json formwork .claude-plugin hooks"
                      " | tar -cf - -T - | tar -x -C " pkg))
 (sh "chmod" "-R" "a+rX,go-w" pkg)
 

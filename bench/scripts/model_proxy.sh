@@ -7,7 +7,7 @@
 # They talk to http://127.0.0.1:8089/v1; nginx forwards to the base URL of the first provider in
 # models.json and adds "Authorization: Bearer <key>" itself.
 #
-# Where things live (nothing below /workspace, nothing readable by non-root users):
+# Where things live (nothing inside the repository, nothing readable by non-root users):
 #   /etc/bench-model-proxy/nginx.conf   generated on every start, no secret in it
 #   /etc/bench-model-proxy/auth.conf    generated on every start, mode 600, holds the key;
 #                                       removed again by stop
@@ -21,7 +21,7 @@
 # While the proxy runs, every local user can use the model through it without a key.
 set -euo pipefail
 
-MODELS_JSON=${BENCH_MODELS_JSON:-/workspace/models.json}
+MODELS_JSON=${BENCH_MODELS_JSON:-$(cd "$(dirname "$0")/../.." && pwd)/models.json}
 LISTEN_ADDR=127.0.0.1
 LISTEN_PORT=${MODEL_PROXY_PORT:-8089}
 ETC=/etc/bench-model-proxy

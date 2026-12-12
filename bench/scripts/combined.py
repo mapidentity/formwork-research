@@ -20,6 +20,7 @@ loses the slot loses its cached prefix); it is shown as "meas. prompt s" for com
 import json, math, os, statistics, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import repo
 import tracelib as TL
 
 PROMPT_MS_PER_TOKEN = 0.1635      # measured on evaluations of more than 2,000 tokens (E08 conv, 2026-12-11)
@@ -40,7 +41,7 @@ for arg in [a for a in sys.argv[1:] if a != "--md"]:
     for spec in specs.split(","):
         exp, cfg = spec.split(":")
         cfg, _, git = cfg.partition("#")          # EXP:CONFIG#GIT = only runs made by that commit
-        root = f"/workspace/results/{exp}"
+        root = f"{repo.ROOT}/results/{exp}"
         recs = {}
         for line in open(f"{root}/runs.jsonl"):
             r = json.loads(line)

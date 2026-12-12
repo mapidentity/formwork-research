@@ -11,12 +11,13 @@
    plus an optional repo/ overlay (e.g. to inject a bug into a larger shared codebase)."
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
+            [bench.paths :as paths]
             [bench.sandbox :as sb]
             [cheshire.core :as json]
             [clojure.edn :as edn]
             [clojure.string :as str]))
 
-(def tasks-root (or (System/getenv "BENCH_TASKS") "/workspace/bench/tasks"))
+(def tasks-root (or (System/getenv "BENCH_TASKS") (paths/path "bench/tasks")))
 
 (defn load-task [dir]
   (let [t (edn/read-string (slurp (str (fs/path dir "task.edn"))))]

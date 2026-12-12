@@ -1,7 +1,7 @@
 #!/bin/bash
 # Budget flag must survive the agent's own test run; Stop text carries a position.
+F=$(cd "$(dirname "$0")/../.." && pwd)/bin/formwork
 cd "$1" || exit 1
-F=/workspace/formwork/bin/formwork
 P=$(pwd)
 export XDG_CACHE_HOME=$P/../hooktest3-cache
 rm -rf "$XDG_CACHE_HOME"

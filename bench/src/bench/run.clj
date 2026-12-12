@@ -12,29 +12,31 @@
             [babashka.process]
             [bench.agent :as agent]
             [bench.configs :as configs]
+            [bench.paths :as paths]
             [bench.sandbox :as sb]
             [bench.task :as task]
             [cheshire.core :as json]
             [clojure.pprint :as pp]
             [clojure.string :as str]))
 
-(def results-root (or (System/getenv "BENCH_RESULTS") "/workspace/results"))
+(def results-root (or (System/getenv "BENCH_RESULTS") (paths/path "results")))
 
 (def code-version
   "Identity of the code this process runs, taken once at start-up: a hash over the harness
-   and formwork sources, plus the git commit. Recorded with every run, because a long
-   experiment must not silently mix code versions with one started a few minutes later."
+   and formwork sources (their paths below the repository root and their contents), plus the
+   git commit. Recorded with every run, because a long experiment must not silently mix code
+   versions with one started a few minutes later."
   (delay
-    (let [files (->> ["/workspace/bench/src" "/workspace/formwork/src" "/workspace/formwork/resources"]
-                     (mapcat #(fs/glob % "**.{clj,edn}"))
-                     (map str)
+    (let [files (->> ["bench/src" "formwork/src" "formwork/resources"]
+                     (mapcat #(fs/glob (paths/path %) "**.{clj,edn}"))
+                     (map #(str (fs/relativize paths/root %)))
                      sort)
           md (java.security.MessageDigest/getInstance "SHA-256")
           _ (doseq [f files]
               (.update md (.getBytes ^String f "UTF-8"))
-              (.update md ^bytes (fs/read-all-bytes f)))
+              (.update md ^bytes (fs/read-all-bytes (paths/path f))))
           git (fn [& args]
-                (try (str/trim (:out (apply babashka.process/shell {:out :string :err :string :dir "/workspace" :continue true} "git" args)))
+                (try (str/trim (:out (apply babashka.process/shell {:out :string :err :string :dir paths/root :continue true} "git" args)))
                      (catch Exception _ nil)))]
       {:src-hash (subs (apply str (map #(format "%02x" %) (.digest md))) 0 16)
        :git (git "rev-parse" "--short" "HEAD")

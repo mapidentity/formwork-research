@@ -10,13 +10,14 @@
    Output: a table, and results/<first EXP>/idiom-oneshot.edn."
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
+            [bench.paths :as paths]
             [bench.sandbox :as sb]
             [cheshire.core :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [edamame.core :as e]))
 
-(def results-root "/workspace/results")
+(def results-root (paths/path "results"))
 (def splint-deps "{:deps {io.github.noahtheduke/splint {:mvn/version \"1.26.0\"}}}")
 (def ignored-rules
   "`lint/prefer-method-values` asks for Clojure 1.12 method values; `naming/lisp-case` fires on
@@ -174,6 +175,6 @@
       (println (format "  %-44s %s" spec (str/join ", " (map (fn [[r n]] (str r " " n)) (take 8 (sort-by (comp - val) freq)))))))
     (let [out (str (fs/path results-root (first (str/split (first specs) #"/")) "idiom-oneshot.edn"))]
       (spit out (pr-str (mapv #(dissoc % :splint-rules) rows)))
-      (println "\nwritten" out))))
+      (println "\nwritten" (str (fs/relativize paths/root out))))))
 
 (apply -main *command-line-args*)

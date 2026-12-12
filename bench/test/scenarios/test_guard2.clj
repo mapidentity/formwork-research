@@ -1,7 +1,7 @@
 (require '[bench.configs :as configs] '[bench.task :as task] '[bench.sandbox :as sb] '[babashka.fs :as fs])
 (sb/ensure-user! 9)
 (sb/kill-all! 9)
-(let [t (task/load-task "/workspace/bench/tasks/agentic/st-02-cache-once")
+(let [t (task/load-task (str task/tasks-root "/agentic/st-02-cache-once"))
       ws (task/materialize! t 9)
       _ (sb/user-deps! 9 nil)
       config (configs/get-config "check")

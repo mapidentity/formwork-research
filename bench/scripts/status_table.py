@@ -10,8 +10,9 @@ import collections
 import json
 import os
 import time
+import repo
 
-R = "/workspace/results"
+R = f"{repo.ROOT}/results"
 
 
 def runs(exp, reps):

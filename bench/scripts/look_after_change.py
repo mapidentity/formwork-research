@@ -10,6 +10,7 @@ with the file among its arguments)?
 Split by whether the result carried an automatic delimiter repair. Offline, from traces.
 """
 import collections, glob, json, os, re, sys
+import repo
 
 VIEW = r"\b(?:sed\s+-n|cat|head|tail|nl|awk|grep|rg|less)\b[^|;&>\n]*"
 RUNS = re.compile(r"clojure\s+-[MXT]|\bclj\s+-[MXT]|clj-kondo|\bbb\s+test|\blein\b")
@@ -32,7 +33,7 @@ per = collections.defaultdict(lambda: collections.defaultdict(collections.Counte
 for spec in sys.argv[1:]:
     exp, cfgs = spec.split(":")
     for cfg in cfgs.split(","):
-        for f in sorted(glob.glob(f"/workspace/results/{exp}/{cfg}/*/r*/trace.jsonl")):
+        for f in sorted(glob.glob(f"{repo.ROOT}/results/{exp}/{cfg}/*/r*/trace.jsonl")):
             tools = [e for e in (json.loads(l) for l in open(f) if l.strip()) if e.get("type") == "tool"]
             for i, e in enumerate(tools):
                 m = e.get("meta") or {}

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Synthetic hook events against a copy of st-05 (arg: project dir)
+F=$(cd "$(dirname "$0")/../.." && pwd)/bin/formwork
 cd "$1" || exit 1
-F=/workspace/formwork/bin/formwork
 P=$(pwd)
 ev() { python3 -c "
 import json,sys

@@ -1476,7 +1476,7 @@ most frequent splint rules in passing solutions:
   e14-idiom/humaneval-clj-fixed/low+lint       style/prefer-clj-math 2
   e14-idiom/humaneval-clj-fixed/low+review     style/prefer-clj-math 6, style/apply-str 3, style/filter-vec-filterv 2
 
-written /workspace/results/e14-idiom-control/idiom-oneshot.edn
+written results/e14-idiom-control/idiom-oneshot.edn
 ```
 
 **Reading.** [M] unless marked.
@@ -2672,7 +2672,7 @@ Runners skip what a results file already contains, so every command can be inter
 | E18 | `python3 scripts/select_e18.py` prints the arm selected on the development tasks (Section 7.7 gives its output); then, with that arm in place of `ARM` (here `check`), `bb -m bench.run run --exp e18-sf-heldout --configs conv,ARM --tasks 'sf-03*,sf-05*,sf-09*,sf-14*,sf-07*,sf-11*,sf-15*,sf-17*' --reps 3 --workers 4` |
 | E16 | `bb -m bench.run run --exp e16-effort --configs 'conv@low,check@low,conv@none_t07,check@none_t07' --tasks 'st-*' --reps 2 --workers 2` |
 | E11 | `bb -m bench.run run --exp e11-cmcp-st --configs cmcp-repl,cmcp-full --tasks 'st-*' --reps 2 --workers 2` (needs the clojure-mcp server jar; `bench/README.md`) |
-| E13 | `bb -m bench.pi run --exp e13-pi-st --tasks 'st-*' --reps 1 --workers 2` and the same with `--extension /workspace/formwork/adapters/pi/formwork-next.ts --jvm-guard true` (needs Pi and the key-injecting proxy, `scripts/model_proxy.sh start`) |
+| E13 | `bb -m bench.pi run --exp e13-pi-st --tasks 'st-*' --reps 1 --workers 2` and the same with `--extension ../formwork/adapters/pi/formwork-next.ts --jvm-guard true` (needs Pi and the key-injecting proxy, `scripts/model_proxy.sh start`) |
 
 The experiments stopped early (E04–E07, Appendix C) used the same runner with earlier versions of the tools; their data are kept under `results/` and are not reproducible from the final code.
 

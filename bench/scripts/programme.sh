@@ -11,12 +11,12 @@
 # still runs is stopped (finished runs are kept, runs in flight are dropped).
 # Runners skip runs that are already recorded, so this script can be stopped and started again.
 #
-#   sh scripts/programme.sh            (as root, from /workspace/bench)
+#   sh scripts/programme.sh            (as root, from bench/)
 #
-# Progress: /workspace/results/logs/programme.log
+# Progress: results/logs/programme.log
 
-cd /workspace/bench || exit 1
-L=/workspace/results/logs
+cd "$(dirname "$0")/.." || exit 1
+L=$(cd .. && pwd)/results/logs
 P=$L/programme.log
 STOP_AT=2100
 
@@ -92,7 +92,7 @@ if in_time; then
      >> "$L/e13-pi.log" 2>&1 &
   A=$!
   bb -m bench.pi run --exp e13-pi-st --tasks 'st-*' --reps 1 --workers 2 --worker-offset 41 \
-     --extension /workspace/formwork/adapters/pi/formwork-next.ts --jvm-guard true \
+     --extension ../formwork/adapters/pi/formwork-next.ts --jvm-guard true \
      >> "$L/e13-pi-formwork-next.log" 2>&1 &
   B=$!
   wait "$A"; wait "$B"; say "E13 ended"

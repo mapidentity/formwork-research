@@ -29,6 +29,7 @@
             API keys (`excluded-agent-tools`)"
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
+            [bench.paths :as paths]
             [bench.sandbox :as sb]
             [bench.tools.core :as core]
             [cheshire.core :as json]
@@ -56,7 +57,7 @@
 
 (def lib-dir (str sb/gitlibs-dir "/libs/" lib "/" (:git/sha coord)))
 
-(def snapshot-dir "/workspace/bench/resources/clojure_mcp")
+(def snapshot-dir (paths/path "bench/resources/clojure_mcp"))
 
 (def excluded-agent-tools
   "Tools of the full toolkit that cannot work in the benchmark: each one is an LLM sub-agent

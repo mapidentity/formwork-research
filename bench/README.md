@@ -26,13 +26,11 @@ them mechanically (hidden tests fail before, pass with the reference).
 Linux and root (each worker is an unprivileged user `agentN`, created on demand; see
 "Sandbox"), a JDK, the Clojure CLI, Babashka, clj-kondo, git and Python 3. The endpoint is
 described in a Pi-style `models.json` (first provider, first model: `baseUrl`, `apiKey`, `id`);
-its path is taken from `BENCH_MODELS_JSON` (default `/workspace/models.json`). The key is read
-by the runner and never enters a sandbox. Dependencies of the task projects are fetched once
-into a shared read-only cache (`/opt/clj-cache`).
+its path is taken from `BENCH_MODELS_JSON` (default: `models.json` at the repository root). The
+key is read by the runner and never enters a sandbox. Dependencies of the task projects are
+fetched once into a shared read-only cache (`/opt/clj-cache`).
 
-Paths are absolute in a few places (`/workspace/bench`, `/workspace/results`,
-`/workspace/formwork`); the simplest way to run it elsewhere is to check the repository out at
-`/workspace`.
+Every script finds the repository from its own location, so it can be checked out anywhere.
 
 ## Running
 

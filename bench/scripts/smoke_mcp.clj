@@ -8,7 +8,7 @@
 ;; process and no file is left behind. A last part kills and freezes the processes to show
 ;; that this ends in ordinary failed tool results.
 ;;
-;; Usage (as root, in /workspace/bench; takes about two minutes):
+;; Usage (as root, in bench/; takes about two minutes):
 ;;   bb scripts/smoke_mcp.clj [--worker 30] [--only cmcp-repl|cmcp-full|faults]
 ;;   bb scripts/smoke_mcp.clj --snapshot [--worker 30]
 ;;       records what the server reports (tools/list, instructions) for both profiles in

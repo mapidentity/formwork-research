@@ -1,6 +1,6 @@
 (require '[bench.task :as task] '[bench.sandbox :as sb] '[bench.configs :as configs] '[clojure.string :as str])
 (sb/ensure-user! 9)
-(let [t (task/load-task "/workspace/bench/tasks/agentic/st-04-lazy-streams")
+(let [t (task/load-task (str task/tasks-root "/agentic/st-04-lazy-streams"))
       ws (task/materialize! t 9)
       config (configs/get-config "full")
       ctx ((:init config) {:ws ws :worker 9 :task t :state (atom {})})

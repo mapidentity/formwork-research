@@ -6,12 +6,13 @@
      bb -m bench.report failures --exp NAME [--config C]      ; failed tool calls, grouped
      bb -m bench.report runs     --exp NAME [--config C]      ; one line per run"
   (:require [babashka.fs :as fs]
+            [bench.paths :as paths]
             [cheshire.core :as json]
             [clojure.java.io :as io]
             [clojure.pprint :as pp]
             [clojure.string :as str]))
 
-(def results-root (or (System/getenv "BENCH_RESULTS") "/workspace/results"))
+(def results-root (or (System/getenv "BENCH_RESULTS") (paths/path "results")))
 
 (defn load-runs [exp]
   (let [f (str (fs/path results-root exp "runs.jsonl"))]

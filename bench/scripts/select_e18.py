@@ -9,6 +9,7 @@ the highest pass count; candidates within one pass of the best are compared by o
 per run (failed runs included); if those are within 5% of the fewest, the simpler one wins.
 """
 import json, sys
+import repo
 
 CANDIDATES = ["check", "auto", "auto-repl", "auto-repl+map"]
 EXPECTED_RUNS = 18
@@ -16,7 +17,7 @@ EXPECTED_RUNS = 18
 def main():
     exp = sys.argv[1] if len(sys.argv) > 1 else "e17-sf-dev"
     latest = {}
-    for line in open(f"/workspace/results/{exp}/runs.jsonl"):
+    for line in open(f"{repo.ROOT}/results/{exp}/runs.jsonl"):
         r = json.loads(line)
         latest[(r["config"], r["task"], r["rep"])] = r
     stats = {}

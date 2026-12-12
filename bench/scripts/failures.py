@@ -7,13 +7,14 @@ Per failed run: outcome, turns, tokens, the hidden tests that failed with the fi
 each report (values cut), tool calls longer than 30 s, and the model's last message.
 """
 import json, os, re, sys
+import repo
 
 def main():
     if len(sys.argv) < 2:
         sys.exit(__doc__)
     exp = sys.argv[1]
     only = sys.argv[2] if len(sys.argv) > 2 else None
-    root = f"/workspace/results/{exp}"
+    root = f"{repo.ROOT}/results/{exp}"
     latest = {}
     for line in open(f"{root}/runs.jsonl"):
         r = json.loads(line)

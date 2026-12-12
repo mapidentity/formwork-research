@@ -34,9 +34,9 @@ tasks with every gold form inside the budget, mean reciprocal rank of the first 
 """
 import collections, json, math, os, re, shutil, subprocess, sys, tempfile
 
-BASE = "/workspace/bench/tasks/_bases/storefront"
-TASKS = "/workspace/bench/tasks/storefront"
-ITEMS = "/workspace/bench/edit-items"
+BASE = f"{repo.ROOT}/bench/tasks/_bases/storefront"
+TASKS = f"{repo.ROOT}/bench/tasks/storefront"
+ITEMS = f"{repo.ROOT}/bench/edit-items"
 SCRATCH = "/tmp/claude-0/s/745269556350/scratchpad"
 DEV = ["sf-01-money-allocation", "sf-02-discount-type", "sf-04-reserve-race", "sf-06-audited-store",
        "sf-08-tags-500", "sf-10-schema-region", "sf-12-shipping-tests", "sf-13-search-all-tags",
@@ -46,6 +46,7 @@ CHARS_PER_TOKEN = 3.4
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from collateral import edn_strings
+import repo
 
 # ---------------------------------------------------------------- project model
 
@@ -89,7 +90,7 @@ class Project:
             if frm in self.forms and frm != to:
                 self.calls[frm].add(to); self.callers[to].add(frm)
 
-        self.map_text = subprocess.run(["/workspace/formwork/bin/formwork", "outline", "."], cwd=root,
+        self.map_text = subprocess.run([f"{repo.ROOT}/formwork/bin/formwork", "outline", "."], cwd=root,
                                        capture_output=True, text=True).stdout
 
     def src_forms(self):

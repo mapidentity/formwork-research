@@ -11,6 +11,7 @@
 ;;   bb -cp formwork/src:formwork/resources     bench/scripts/lint_policy_compare.clj levels.edn error,warning
 ;;   diff old.edn new.edn
 (require '[babashka.fs :as fs]
+         '[bench.paths :as paths]
          '[cheshire.core :as json]
          '[clojure.java.io :as io]
          '[clojure.string :as str]
@@ -20,7 +21,7 @@
       opts (when report {:report (set (map keyword (str/split report #",")))})
       label (or (resolve 'formwork.lint/label) (fn [x] (if (= :broken (:tier x)) "error" "warning")))]
   (with-open [w (io/writer out)]
-    (doseq [f (sort (map str (fs/glob "/workspace/results" "*/*/*/items.jsonl")))
+    (doseq [f (sort (map str (fs/glob (paths/path "results") "*/*/*/items.jsonl")))
             [i line] (map-indexed vector (line-seq (io/reader f)))
             :let [row (json/parse-string line true)]
             :when (string? (:code row))]

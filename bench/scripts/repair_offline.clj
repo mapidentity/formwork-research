@@ -3,6 +3,7 @@
 ;; Usage: bb scripts/repair_offline.clj <exp> <dataset> <variant>...
 (require '[babashka.fs :as fs]
          '[bench.oneshot :as oneshot]
+         '[bench.paths :as paths]
          '[bench.sandbox :as sb]
          '[cheshire.core :as json]
          '[clojure.java.io :as io]
@@ -26,9 +27,9 @@
 (let [[exp dataset & variants] *command-line-args*
       tests (into {} (map (juxt :name :tests)) (oneshot/load-dataset dataset))]
   (sb/ensure-user! 1)
-  (fs/copy "/workspace/bench/resources/oneshot_runner.clj" oneshot/runner {:replace-existing true})
+  (fs/copy (paths/path "bench/resources/oneshot_runner.clj") oneshot/runner {:replace-existing true})
   (doseq [v variants]
-    (let [rows (with-open [r (io/reader (str "/workspace/results/" exp "/" dataset "/" v "/items.jsonl"))]
+    (let [rows (with-open [r (io/reader (paths/path "results" exp dataset v "items.jsonl"))]
                  (mapv #(json/parse-string % true) (line-seq r)))
           unreadable (filter #(= "read" (:stage %)) rows)
           outcomes (for [row unreadable]
