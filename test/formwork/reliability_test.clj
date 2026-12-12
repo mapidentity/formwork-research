@@ -255,3 +255,23 @@
     (testing "inside, the same tools work"
       (is (str/includes? (:out (fw dir ["replace-form" "src/demo/core.clj" "add"] {:in "(defn add [a b]\n  (+ b a))"}))
                          "Replaced defn add")))))
+
+;; ------------------------------------------------------------------ telling the user
+
+(deftest session-notices-are-told-once
+  (let [dir (project! "notices" (assoc bb-project ".formwork.edn" "{:verify {:auto :batch}}\n"))
+        no-kondo {:kondo? false}
+        start #(get-in (hook dir {:hook_event_name "SessionStart"} %) [:json :systemMessage])]
+    (testing "what keeps formwork from working, and what waits for consent, at the first session"
+      (let [m (start no-kondo)]
+        (is (str/includes? m "clj-kondo was not found"))
+        (is (str/includes? m "`formwork setup` fetches it"))
+        (is (str/includes? m "asks to run the project's tests automatically"))))
+    (testing "not at the next ones"
+      (is (nil? (start no-kondo))))
+    (testing "a changed request is told again"
+      (spit (str (fs/path dir ".formwork.edn")) "{:verify {:auto :each}}\n")
+      (is (= 1 (count (str/split-lines (start no-kondo))))))
+    (testing "a project without anything to tell: no message"
+      (let [ok (project! "quiet" bb-project)]
+        (is (nil? (get-in (hook ok {:hook_event_name "SessionStart"}) [:json :systemMessage])))))))

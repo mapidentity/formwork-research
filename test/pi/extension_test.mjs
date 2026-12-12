@@ -58,6 +58,8 @@ if (!scenario) {
 		run("outside-a-project-without-bb", plain, { PATH: noBb });
 		run("project-without-bb", project, { PATH: noBb });
 		run("edits-and-settings", project);
+		run("commands-and-notices", project);
+		run("notices-are-told-once", project);
 		copyFileSync(bb, join(tmp, "bb-copy"));
 		run("bb-disappears", project, { FORMWORK_BB: join(tmp, "bb-copy") });
 		console.log("Pi extension: all scenarios pass");
@@ -75,7 +77,14 @@ const { createJiti } = piRequire("jiti");
 const handlers = {};
 const tools = [];
 const notes = [];
-const pi = { on: (e, h) => (handlers[e] ??= []).push(h), registerTool: (t) => tools.push(t.name) };
+const commands = {};
+const messages = [];
+const pi = {
+	on: (e, h) => (handlers[e] ??= []).push(h),
+	registerTool: (t) => tools.push(t.name),
+	registerCommand: (name, c) => (commands[name] = c),
+	sendMessage: (m) => messages.push(m.content),
+};
 const ctx = { cwd: process.cwd(), hasUI: true, ui: { notify: (m, t) => notes.push(`${t}: ${m}`) }, signal: undefined };
 const mod = await createJiti(import.meta.url, { alias: { typebox: piRequire.resolve("typebox") } }).import(ext);
 (mod.default ?? mod)(pi);
@@ -125,6 +134,29 @@ switch (scenario) {
 		assert.match(await editTurn(core, "3"), /Tests were run automatically/, "trusted: applies from the next prompt");
 		break;
 	}
+
+	case "commands-and-notices": {
+		// edits-and-settings left a trusted .formwork.edn; a change needs trusting again
+		writeFileSync(".formwork.edn", '{:verify {:auto :each}}\n');
+		await fire("session_start", {});
+		assert.equal(notes.length, 1);
+		assert.match(notes[0], /^info: formwork: \.formwork\.edn asks to run the project's tests automatically/);
+		assert.ok(commands.formwork, "/formwork is registered");
+		await commands.formwork.handler("", ctx);
+		assert.match(messages.at(-1), /Status: ready/, "/formwork runs doctor");
+		assert.match(messages.at(-1), /`formwork trust` allows it/);
+		await commands.formwork.handler("version", ctx);
+		assert.match(messages.at(-1), /^formwork \d+\.\d+\.\d+/);
+		await commands.formwork.handler("rm -rf", ctx);
+		assert.match(notes.at(-1), /unknown command rm/, "only formwork's own commands");
+		break;
+	}
+
+	case "notices-are-told-once":
+		await fire("session_start", {});
+		assert.deepEqual(notes, [], "the same request is not told again");
+		rmSync(".formwork.edn");
+		break;
 
 	case "bb-disappears":
 		await fire("session_start", {});

@@ -163,7 +163,20 @@ export default function (pi: ExtensionAPI) {
 	pi.on("session_start", async (_event, ctx) => {
 		pending.clear();
 		dirty.clear();
-		await formwork(["snapshot"], ctx.cwd, { timeoutMs: 180_000 });
+		// the same as Claude Code's SessionStart hook: remember the files; and what the user
+		// should know (once): a missing clj-kondo, a .formwork.edn waiting for `formwork trust`
+		const r = await formwork(["hook"], ctx.cwd, { input: JSON.stringify({ hook_event_name: "SessionStart", cwd: ctx.cwd }), timeoutMs: 180_000 });
+		let message: string | undefined;
+		try {
+			message = r.out ? JSON.parse(r.out).systemMessage : undefined;
+		} catch {
+			message = undefined;
+		}
+		if (message) {
+			if (ctx.hasUI) ctx.ui.notify(message, "info");
+			else console.error(message);
+		}
+		tell(ctx);
 	});
 
 	pi.on("turn_start", async () => {
@@ -237,6 +250,22 @@ export default function (pi: ExtensionAPI) {
 	// formatting when the agent has finished: nothing can collide with a later edit
 	pi.on("agent_end", async (_event, ctx) => {
 		if (FORMAT === "finish") await formwork(["format"], ctx.cwd, { signal: ctx.signal });
+	});
+
+	// /formwork [doctor|setup|trust|config|version]: for the user, without asking the model
+	const SUBCOMMANDS = ["doctor", "setup", "trust", "config", "version"];
+	pi.registerCommand("formwork", {
+		description: "formwork: doctor (what it found and does here), setup (fetch clj-kondo / formatter), trust, config, version",
+		getArgumentCompletions: (prefix) => SUBCOMMANDS.filter((c) => c.startsWith(prefix)).map((c) => ({ value: c, label: c })),
+		handler: async (args, ctx) => {
+			const [sub = "doctor", ...rest] = args.trim().split(/\s+/).filter((a) => a);
+			if (!SUBCOMMANDS.includes(sub)) {
+				ctx.ui.notify(`formwork: unknown command ${sub}; one of ${SUBCOMMANDS.join(", ")}`, "warning");
+				return;
+			}
+			const r = await formwork([sub, ...rest], ctx.cwd, { timeoutMs: 600_000 });
+			pi.sendMessage({ customType: "formwork", content: r.out || unavailable || "(no output)", display: true });
+		},
 	});
 
 	if (TOOLS.has("eval")) {

@@ -30,7 +30,8 @@
       :tools   []}                          ; extra agent tools: eval test outline replace-form insert-form"
   (:require [babashka.fs :as fs]
             [clojure.edn :as edn]
-            [clojure.string :as str]))
+            [clojure.string :as str]
+            [formwork.files :as files]))
 
 (def defaults
   {:runtime :auto
@@ -57,10 +58,6 @@
 (defn trust-file []
   (str (fs/path (fs/parent (user-config-file)) "trusted.edn")))
 
-(defn- sha1 [^String s]
-  (let [d (.digest (java.security.MessageDigest/getInstance "SHA-1") (.getBytes s "UTF-8"))]
-    (str/join (map #(format "%02x" %) d))))
-
 (defn- read-trust []
   (let [f (trust-file)]
     (or (when (fs/regular-file? f) (try (edn/read-string (slurp f)) (catch Exception _ nil))) {})))
@@ -69,14 +66,14 @@
   "Does the user trust this .formwork.edn, as it is now?"
   [file]
   (boolean (and file (fs/regular-file? file)
-                (= (get (read-trust) (str (fs/canonicalize file))) (sha1 (slurp (str file)))))))
+                (= (get (read-trust) (str (fs/canonicalize file))) (files/sha1 (slurp (str file)))))))
 
 (defn trust!
   "Records (or with `remove?` forgets) the user's trust in `file` as it is now."
   [file & [remove?]]
   (let [f (trust-file)
         k (str (fs/canonicalize file))
-        m (cond-> (dissoc (read-trust) k) (not remove?) (assoc k (sha1 (slurp (str file)))))]
+        m (cond-> (dissoc (read-trust) k) (not remove?) (assoc k (files/sha1 (slurp (str file)))))]
     (fs/create-dirs (fs/parent f))
     (spit f (pr-str m))
     m))

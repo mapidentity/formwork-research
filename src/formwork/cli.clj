@@ -756,11 +756,41 @@ Common options: --project DIR (default: nearest project root above the current d
         (sequential? x) (mapcat strings x)
         :else nil))
 
+(defn- session-notices
+  "What the user should know about formwork in this project and has not been told yet: what
+   keeps it from doing its work, and what waits for their consent. Each is told once per
+   project (a request in .formwork.edn once per version of the file), so a choice to leave it
+   that way is not asked about again."
+  [root opts]
+  (let [config (:config (project/context root opts))
+        told-file (state/file root "told.edn")
+        told (or (when told-file (state/read-edn told-file)) #{})
+        notices (concat
+                 (when (and (config/value config :lint/enabled) (nil? (kondo/locate)))
+                   [[[:kondo-missing]
+                     (str "formwork: clj-kondo was not found, so edits get delimiter repair but no diagnostics. "
+                          "`formwork setup` fetches it (or install it: https://github.com/clj-kondo/clj-kondo/blob/master/doc/install.md).")]])
+                 (when-let [{:keys [value file]} (get-in config [:verify/auto :untrusted])]
+                   [[[:untrusted (str file) (files/sha1 (slurp (str file)))]
+                     (str "formwork: " (rel root file) " asks to run the project's tests automatically ("
+                          (pr-str {:verify {:auto value}}) "); that needs your consent: `formwork trust`. Until then it is ignored.")]])
+                 (let [formatter (config/value config :format/formatter)]
+                   (when (and (not= :off (config/value config :format/auto)) (#{:cljfmt :zprint} formatter)
+                              (not (fmt/installed? formatter)))
+                     [[[:formatter-missing formatter]
+                       (str "formwork: automatic formatting is on, but the " (name formatter)
+                            " library is not installed: `formwork setup` fetches it.")]])))
+        fresh (remove (comp told first) notices)]
+    (when (and (seq fresh) told-file)
+      (state/write-edn! told-file (into (set told) (map first fresh))))
+    (map second fresh)))
+
 (defn hook
   "Adapter for harnesses with Claude-Code-style command hooks (Claude Code, Qwen Code, Codex
    CLI): reads the hook event (JSON) from stdin and returns the map to print as JSON, or nil.
 
-     SessionStart        remember the state of all Clojure files
+     SessionStart        remember the state of all Clojure files; tell the user (once) what
+                         keeps formwork from working or waits for their consent
      PostToolUse,
      PostToolUseFailure  check what the tool changed (repair, new diagnostics); the note becomes
                          additional context next to the tool result. A shell command that
@@ -800,7 +830,9 @@ Common options: --project DIR (default: nearest project root above the current d
       nil
       :else
       (case event-name
-        "SessionStart" (do (project/snapshot! root) nil)
+        "SessionStart" (do (project/snapshot! root)
+                           (when-let [notices (seq (session-notices root opts))]
+                             {:systemMessage (str/join "\n" notices)}))
         ("PostToolUse" "PostToolUseFailure")
         (let [note (if (and file (check/clojure-file? file) (fs/exists? (fs/path cwd file)))
                      (:text (after-edit [(str (fs/path cwd file))] opts))
