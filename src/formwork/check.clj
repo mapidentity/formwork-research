@@ -9,13 +9,11 @@
    so the common case costs no tokens."
   (:require [babashka.fs :as fs]
             [clojure.string :as str]
+            [formwork.files :as files]
             [formwork.lint :as lint]
             [formwork.repair :as repair]))
 
-(def clojure-extensions #{"clj" "cljs" "cljc" "cljd" "bb" "edn"})
-
-(defn clojure-file? [path]
-  (contains? clojure-extensions (some-> (fs/extension (str path)) str/lower-case)))
+(def clojure-file? files/clojure-file?)
 
 (defn- lintable? [path]
   (contains? #{"clj" "cljs" "cljc" "bb"} (some-> (fs/extension (str path)) str/lower-case)))

@@ -86,8 +86,6 @@
        cache (into ["--cache-dir" cache])
        config (into ["--config-dir" (str (fs/normalize config))]))]))
 
-(defn- cache-args [project] (second (context project)))
-
 (defn lint-text
   "Lints source text as if it were the file `filename` (relative to the project root). With a
    `project` (root path or {:root :config-dir :cache-dir}), the project's configuration and
@@ -103,20 +101,25 @@
   (let [[dir args] (context project)]
     (run-kondo dir (concat ["--lint"] (map str paths) ["--config" base-config] args) nil)))
 
-(defn prime!
-  "Populates the analysis cache for a project so that cross-namespace diagnostics (unresolved
-   var in another namespace, wrong arity of a project/library function) work.
-   `classpath` (optional) additionally indexes dependencies. Returns the findings in the
-   project's own sources."
-  [project & [{:keys [classpath source-paths] :or {source-paths ["src" "test"]}}]]
-  (let [root (if (map? project) (:root project) project)
-        cache (second (drop-while #(not= "--cache-dir" %) (cache-args project)))]
-    (fs/create-dirs cache)
-    (when-let [exe (and (seq classpath) (kondo/executable))]
-      (p/shell {:dir (str root) :out :string :err :string :continue true}
-               exe "--lint" classpath "--dependencies" "--parallel" "--cache-dir" cache))
-    (let [paths (filter fs/exists? (map #(fs/path root %) source-paths))]
-      (if (seq paths) (lint-paths paths project) []))))
+(defn analyze!
+  "Brings the analysis cache up to date for `paths` (files of the project), so that
+   cross-namespace diagnostics (unresolved var in another namespace, wrong arity of a project
+   function) work. Findings are not collected. Files go to clj-kondo in batches it analyses in
+   parallel (and short enough for any command line)."
+  [project paths]
+  (let [[dir args] (context project)]
+    (doseq [batch (partition-all 200 (map str paths))]
+      (try (run-kondo dir (concat ["--lint"] batch ["--dependencies" "--parallel" "--config" base-config] args) nil)
+           (catch Exception _ nil)))))
+
+(defn analyze-classpath!
+  "Adds the dependencies on `classpath` to the analysis cache (slow; `formwork snapshot --deps`)."
+  [project classpath]
+  (when-let [exe (and (seq classpath) (kondo/executable))]
+    (let [[dir args] (context project)
+          cache (second (drop-while #(not= "--cache-dir" %) args))]
+      (p/shell (cond-> {:out :string :err :string :continue true} dir (assoc :dir dir))
+               exe "--lint" classpath "--dependencies" "--parallel" "--cache-dir" cache))))
 
 (defn- finding-key
   "Identity of a finding that survives line shifts: type + message."

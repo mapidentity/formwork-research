@@ -11,7 +11,6 @@
      replace-form   swap one named form for new code
      insert-form    add new top-level code before/after a named form or at the end"
   (:require [clojure.string :as str]
-            [formwork.infer :as infer]
             [formwork.repair :as repair]
             [rewrite-clj.zip :as z]))
 

@@ -6,21 +6,23 @@
 
    Exit status: 0 nothing to do or done, 1 the agent has something to fix, 2 usage error."
   (:require [babashka.fs :as fs]
-            [babashka.process :as p]
             [cheshire.core :as json]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [formwork.check :as check]
             [formwork.config :as config]
             [formwork.discovery :as discovery]
+            [formwork.files :as files]
             [formwork.format :as fmt]
             [formwork.forms :as forms]
             [formwork.guard :as guard]
             [formwork.kondo :as kondo]
+            [formwork.proc :as proc]
             [formwork.project :as project]
             [formwork.repair :as repair]
             [formwork.repl :as repl]
             [formwork.runtime :as runtime]
+            [formwork.state :as state]
             [formwork.testout :as testout]
             [formwork.verify :as verify]))
 
@@ -33,6 +35,8 @@ Checking changes
   formwork after-edit FILE [--before OLDFILE]   run after a tool edited FILE: fix unbalanced delimiters when
                                                 that is safe, report problems the edit introduced
   formwork snapshot [DIR] [--deps]              remember the state of all Clojure files (session start)
+  formwork analyze                              bring clj-kondo's analysis cache up to date (session start
+                                                does this, in the background for a large project)
   formwork after-command [DIR]                  same check for every file changed since the snapshot
   formwork verify [--force] [--deadline SEC] [--budget SEC]
                                                 run after the last change of an agent turn: runs the tests if
@@ -181,8 +185,11 @@ Common options: --project DIR (default: nearest project root above the current d
                         :let [text (slurp f) r (repair/repair text f)]]
                     (case (:status r)
                       :ok {:path f :status :ok}
-                      :repaired (do (spit f (:text r))
-                                    {:path f :status :repaired :note (check/repair-note (:text r) (:summary r) (:changes r))})
+                      :repaired (let [w (files/write-source! f text (:text r))]
+                                  (if (= :written w)
+                                    {:path f :status :repaired :note (check/repair-note (:text r) (:summary r) (:changes r))}
+                                    {:path f :status :unreadable
+                                     :note (str "not repaired: " (if (= :changed w) "the file changed while formwork read it" (:error w)))}))
                       :failed {:path f :status :unreadable
                                :note (str "cannot be repaired automatically — " (repair/describe (:error r)))}))]
       {:status (if (some #(= :unreadable (:status %)) results) :unreadable :ok)
@@ -227,14 +234,16 @@ Common options: --project DIR (default: nearest project root above the current d
           r (f before path)]
       (if (:error r)
         {:status :failed :text (:error r)}
-        (do (spit file (:text r))
+        (let [w (files/write-source! file before (:text r))]
+          (if-not (= :written w)
+            {:status :failed :text (str "Nothing was changed: " (if (= :changed w) "the file changed while formwork was editing it." (:error w)))}
             (let [c (project/check-file! root path {:before before})]
               {:status (if (= :unreadable (:status c)) :unreadable :ok)
                :text (str/join "\n" (remove nil? [(describe r)
                                                   (when (:repaired? r)
                                                     (str "Unbalanced delimiters in the new code were fixed automatically to match its indentation ("
                                                          (:repair-summary r) ", counted from the first line of the new code)."))
-                                                  (:note c)]))}))))))
+                                                  (:note c)]))})))))))
 
 (defn replace-form [[file name] opts]
   (if (nil? name)
@@ -295,25 +304,23 @@ Common options: --project DIR (default: nearest project root above the current d
   (let [root (project-root opts)
         timeout-s (min (or (some-> (:timeout opts) parse-long) 300) 1800)
         plan (project/test-command (project/context root opts) (or target "all"))
-        ;; stdin is closed: a command that falls back to an interactive REPL must not hang
-        proc (when-let [cmd (:command plan)]
-               (apply p/process {:dir root :out :string :err :out :in ""
-                                 :extra-env {"FORMWORK_TEST_DEADLINE_S" (str timeout-s)}}
-                      cmd))
-        result (when proc (deref proc (* 1000 (+ timeout-s 20)) ::timeout))]
+        result (when-let [cmd (:command plan)]
+                 (proc/run root cmd {:timeout-ms (* 1000 (+ timeout-s 20))
+                                     :env {"FORMWORK_TEST_DEADLINE_S" (str timeout-s)}}))]
     (cond
       (:error plan)
       {:status :error :text (:error plan)}
-      (= ::timeout result)
-      (do (p/destroy-tree proc)
-          {:status :failed :text (str "The test run timed out after " timeout-s " seconds.")})
+      (:error result)
+      {:status :error :text (:error result)}
+      (:timed-out? result)
+      {:status :failed :text (str "The test run timed out after " timeout-s " seconds.")}
       :else
       (let [{:keys [text pass?]} (testout/compact (:out result) {:exit (:exit result)})]
         ;; a whole-suite result is what `formwork verify` would have told the agent
         (when (contains? #{"" "all"} (str/lower-case (str/trim (str target))))
           (when-let [seen (verify/seen-run text)]
-            (project/write-verify-state! root (merge (select-keys (project/read-verify-state root) [:disabled :budget-exceeded])
-                                                     {:tested (project/test-stamps root)} seen))))
+            (let [tested (project/test-stamps root)]
+              (project/update-verify-state! root #(merge (select-keys % [:disabled :budget-exceeded]) {:tested tested} seen)))))
         {:status (if pass? :ok :failed) :text text}))))
 
 (defn- remember-seen-run!
@@ -326,8 +333,8 @@ Common options: --project DIR (default: nearest project root above the current d
             (verify/full-suite-command? command
                                         [(str/join " " (config/value (:config (project/context root)) :test/command))]))
     (when-let [seen (verify/seen-run output)]
-      (project/write-verify-state! root (merge (select-keys (project/read-verify-state root) [:disabled :budget-exceeded])
-                                               {:tested (project/test-stamps root)} seen)))))
+      (let [tested (project/test-stamps root)]
+        (project/update-verify-state! root #(merge (select-keys % [:disabled :budget-exceeded]) {:tested tested} seen))))))
 
 (def ^:private verify-too-slow-ms 45000)
 
@@ -365,27 +372,25 @@ Common options: --project DIR (default: nearest project root above the current d
 
       :else
       (let [t0 (System/nanoTime)
-            proc (apply p/process {:dir root :out :string :err :out :in ""
-                                   ;; paths in reports relative to where the agent works
-                                   :extra-env {"FORMWORK_TEST_DEADLINE_S" (str deadline-s)
-                                               "FORMWORK_REPORT_ROOT" (str (or (:report-root opts) root))}}
-                        (:command @plan))
-            result (deref proc (* 1000 (or budget-s (+ deadline-s 20))) ::timeout)
-            timed-out? (= ::timeout result)
-            _ (when timed-out? (p/destroy-tree proc))
+            result (proc/run root (:command @plan)
+                             {:timeout-ms (* 1000 (or budget-s (+ deadline-s 20)))
+                              ;; paths in reports relative to where the agent works
+                              :env {"FORMWORK_TEST_DEADLINE_S" (str deadline-s)
+                                    "FORMWORK_REPORT_ROOT" (str (or (:report-root opts) root))}})
+            timed-out? (boolean (:timed-out? result))
             ms (/ (- (System/nanoTime) t0) 1e6)]
         (if (and timed-out? budget-s)
-          (do (project/write-verify-state! root (assoc state :budget-exceeded budget-s))
+          (do (project/update-verify-state! root #(assoc % :budget-exceeded budget-s))
               {:status :skipped :budget-exceeded true :ms (Math/round (double ms))
                :text (str "(The tests take longer than " budget-s " s, so they are not run after every change here. "
                           "Run them yourself when you need them; they are run once more when you finish.)")})
           (let [slow? (or timed-out? (> ms verify-too-slow-ms))
-                r (verify/report (if timed-out? "" (:out result)) state
+                r (verify/report (if timed-out? "" (str (:out result) (:error result))) state
                                  {:timed-out? timed-out? :deadline-s deadline-s :exit (:exit result)})]
-            (project/write-verify-state! root (merge (select-keys state [:names :keys :shown :budget-exceeded])
-                                                     {:tested now}
-                                                     (when slow? {:disabled :slow})
-                                                     (when (:names r) (select-keys r [:names :keys :shown]))))
+            (project/update-verify-state! root #(merge (select-keys % [:names :keys :shown :budget-exceeded])
+                                                       {:tested now}
+                                                       (when slow? {:disabled :slow})
+                                                       (when (:names r) (select-keys r [:names :keys :shown]))))
             {:status (if (= :pass (:status r)) :ok :failed)
              :verify (:status r)
              :ms (Math/round (double ms))
@@ -511,7 +516,7 @@ Common options: --project DIR (default: nearest project root above the current d
           ""
           "Verification:"
           (str "  Command: " (if (:command test-plan)
-                               (str/join " " (map #(if (str/includes? % (str (project/state-dir root))) (str "…/" (fs/file-name %)) %)
+                               (str/join " " (map #(if (str/includes? % (str (project/state-path root))) (str "…/" (fs/file-name %)) %)
                                                   (:command test-plan)))
                                (str "none — " (:error test-plan))))]
          (when (:source test-plan) [(str "  Source: " (:source test-plan))])
@@ -571,10 +576,11 @@ Common options: --project DIR (default: nearest project root above the current d
     (if (:project-command opts)
       ;; the project's own whole-project command, only when asked for explicitly
       (if-let [cmd (config/value (:config ctx) :format/command)]
-        (let [proc (apply p/process {:dir root :out :string :err :out :in ""} cmd)
-              r (deref proc 120000 ::timeout)]
-          (if (= ::timeout r)
-            (do (p/destroy-tree proc) {:status :failed :text (str "`" (str/join " " cmd) "` did not finish within 120 s.")})
+        (let [r (proc/run root cmd {:timeout-ms 120000})]
+          (cond
+            (:error r) {:status :error :text (:error r)}
+            (:timed-out? r) {:status :failed :text (str "`" (str/join " " cmd) "` did not finish within 120 s.")}
+            :else
             {:status (if (zero? (:exit r)) :ok :failed)
              :text (str "Ran `" (str/join " " cmd) "` (exit " (:exit r) ")"
                         (when-let [out (not-empty (str/trim (:out r)))]
@@ -601,14 +607,16 @@ Common options: --project DIR (default: nearest project root above the current d
                                                        :root module
                                                        :formatter-config (get-in (project/inventory module) [:formatters formatter :config])
                                                        :baseline (if (or (:all opts) (= ::project/none base)) nil base)}))]]
-                  (do (when (and (:text r) (not= text (:text r)))
-                        (spit (str f) (:text r))
-                        (project/remember! root path))
-                      (assoc r :path path)))
-                lines (for [{:keys [path formatted skipped unreadable]} results
-                            :when (or unreadable (seq formatted) (seq skipped))]
+                  (if (and (:text r) (not= text (:text r)))
+                    (let [w (project/write-source! root path text (:text r))]
+                      (cond-> (assoc r :path path)
+                        (not= :written w) (assoc :formatted [] :skipped [] :not-written (if (= :changed w) "the file changed while formwork formatted it" (:error w)))))
+                    (assoc r :path path)))
+                lines (for [{:keys [path formatted skipped unreadable not-written]} results
+                            :when (or unreadable not-written (seq formatted) (seq skipped))]
                         (str path ": "
                              (cond unreadable "does not read as Clojure; not formatted (fix the delimiters first)"
+                                   not-written (str "not formatted: " not-written)
                                    (seq formatted) (str "formatted " (count formatted) " form" (when (> (count formatted) 1) "s")
                                                         " (lines " (str/join ", " (map #(if (= (:line %) (:end-line %)) (str (:line %)) (str (:line %) "–" (:end-line %))) formatted))
                                                         ")")
@@ -648,6 +656,19 @@ Common options: --project DIR (default: nearest project root above the current d
         lines [kondo-line fmt-line]]
     {:status (if (some #(= :error (first %)) lines) :error :ok)
      :text (str/join "\n" (map second lines))}))
+
+(defn analyze-cmd
+  "Brings the clj-kondo analysis cache of the project up to date (normally started in the
+   background at session start in a large project)."
+  [_ opts]
+  (let [root (project-root opts)
+        marker (state/file root "analyzing.edn")
+        pid (.pid (java.lang.ProcessHandle/current))]
+    (state/write-edn! marker {:pid pid :started (project/started-at pid)})
+    (try
+      (let [n (project/analyze! root)]
+        {:status :ok :text (str "formwork: analysed " n " file" (when (not= 1 n) "s") " in " root)})
+      (finally (fs/delete-if-exists marker)))))
 
 (defn repl-stop [_ opts]
   (let [root (project-root opts)]
@@ -728,6 +749,9 @@ Common options: --project DIR (default: nearest project root above the current d
       ;; file edited outside any project is still checked)
       (not (or (discovery/module-root cwd) (and file (check/clojure-file? file))))
       nil
+      ;; an edit tool changed one file, and it is not Clojure
+      (and file (not (check/clojure-file? file)) (not command))
+      nil
       :else
       (case event-name
         "SessionStart" (do (project/snapshot! root) nil)
@@ -770,6 +794,7 @@ Common options: --project DIR (default: nearest project root above the current d
    "test" [run-tests #{}]
    "verify" [verify-cmd #{"--force" "--seen"}]
    "repl-stop" [repl-stop #{}]
+   "analyze" [analyze-cmd #{}]
    "guard" [guard-cmd #{}]
    "doctor" [doctor #{}]
    "setup" [setup #{}]

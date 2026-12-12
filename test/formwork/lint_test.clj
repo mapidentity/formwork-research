@@ -62,7 +62,7 @@
   (fs/with-temp-dir [root {}]
     (fs/create-dirs (fs/path root "src" "app"))
     (spit (str (fs/path root "src" "app" "util.clj")) "(ns app.util)\n(defn double-it [x] (* 2 x))\n")
-    (lint/prime! root)
+    (lint/analyze! (str root) [(str (fs/path root "src" "app" "util.clj"))])
     (let [text "(ns app.core (:require [app.util :as u]))\n(defn run [] (u/triple-it 1) (u/double-it 1 2))\n"
           msgs (map :message (lint/actionable (lint/lint-text text "src/app/core.clj" (str root))))]
       (is (some #(str/includes? % "Unresolved var: u/triple-it") msgs) "hallucinated project function")

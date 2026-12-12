@@ -11,7 +11,6 @@
    Nothing is downloaded except by `formwork setup`. Without clj-kondo formwork works without
    diagnostics (and `formwork doctor` says so)."
   (:require [babashka.fs :as fs]
-            [babashka.process :as p]
             [clojure.string :as str]))
 
 (def pinned-version
