@@ -764,7 +764,7 @@ Common options: --project DIR (default: nearest project root above the current d
   [root opts]
   (let [config (:config (project/context root opts))
         told-file (state/file root "told.edn")
-        told (or (when told-file (state/read-edn told-file)) #{})
+        told (or (state/read-edn told-file) #{})
         notices (concat
                  (when (and (config/value config :lint/enabled) (nil? (kondo/locate)))
                    [[[:kondo-missing]
@@ -781,7 +781,7 @@ Common options: --project DIR (default: nearest project root above the current d
                        (str "formwork: automatic formatting is on, but the " (name formatter)
                             " library is not installed: `formwork setup` fetches it.")]])))
         fresh (remove (comp told first) notices)]
-    (when (and (seq fresh) told-file)
+    (when (seq fresh)
       (state/write-edn! told-file (into (set told) (map first fresh))))
     (map second fresh)))
 
