@@ -18,7 +18,6 @@
 (defn- state-root [] (str (fs/path (:root *dirs*) "cache" "formwork")))
 
 (defn- edit-event [dir rel] {:hook_event_name "PostToolUse" :tool_name "Edit" :tool_input {:file_path rel} :cwd dir})
-(defn- bash-event [dir] {:hook_event_name "PostToolUse" :tool_name "Bash" :tool_input {:command "true"} :cwd dir})
 
 (defn- no-exception? [{:keys [out]}]
   (not (re-find #"formwork [a-z-]+: |Exception|Stack trace" out)))

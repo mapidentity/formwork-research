@@ -7,7 +7,7 @@
             [cheshire.core :as json]
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing use-fixtures]]
-            [formwork.support :refer [*dirs* bb-project env fw hook launcher no-java-bin project! settings with-temp-root]]))
+            [formwork.support :refer [*dirs* bb-project env fw hook launcher project! settings with-temp-root]]))
 
 (use-fixtures :each with-temp-root)
 
@@ -66,10 +66,10 @@
     (println "skipped: no java")
     (let [dir (project! "jvmrun" {"deps.edn" "{:paths [\"src\"] :aliases {:test {:extra-paths [\"test\"] :main-opts [\"-e\" \"(require 'app.core-test) (clojure.test/run-tests 'app.core-test)\"]}}}\n"
                                   "src/app/core.clj" "(ns app.core)\n\n(defn f [x]\n  (inc x))\n"
-                                  "test/app/core_test.clj" "(ns app.core-test\n  (:require [clojure.test :refer [deftest is]]\n            [app.core :as c]))\n\n(deftest f-test\n  (is (= 2 (c/f 1))))\n"})]
-      (let [{:keys [exit out]} (fw dir ["test"] {:java? true})]
-        (is (= 0 exit) out)
-        (is (str/includes? out "all passed"))))))
+                                  "test/app/core_test.clj" "(ns app.core-test\n  (:require [clojure.test :refer [deftest is]]\n            [app.core :as c]))\n\n(deftest f-test\n  (is (= 2 (c/f 1))))\n"})
+          {:keys [exit out]} (fw dir ["test"] {:java? true})]
+      (is (= 0 exit) out)
+      (is (str/includes? out "all passed")))))
 
 (deftest mixed-babashka-and-jvm
   (let [dir (project! "mixed" {"deps.edn" "{:paths [\"src\"]}\n"

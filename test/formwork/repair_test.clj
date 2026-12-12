@@ -1,5 +1,6 @@
 (ns formwork.repair-test
-  (:require [formwork.repair :as repair]
+  (:require [clojure.string :as str]
+            [formwork.repair :as repair]
             [clojure.test :refer [deftest is testing]]))
 
 (deftest check-test
@@ -146,3 +147,32 @@
     (is (= [] (repair/indentation-mismatches
                "(defn f [args]\n  (let [[path lo hi] args\n         actual (lookup path)]\n    (leaf actual)))\n"))))
   (is (nil? (repair/indentation-mismatches "(defn f [x") ) "only for text that reads"))
+
+(deftest runaway-string-test
+  (testing "an odd number of quotes is located where the pairing goes wrong, not where the reader stops"
+    (doseq [[text row] [["(ns demo.core)\n\n(defn greet [name]\n  (str \"Hello, name))\n\n(defn add [a b]\n  (println \"adding\" a b)\n  (+ a b))\n" 4]
+                        ["(ns demo.core)\n\n(defn f [x]\n  (let [s \"abc]\n    (println \"x is\" x)\n    (str s x)))\n" 4]
+                        ["(defn g [x]\n  (str \"a\" x \"b))\n\n(defn h [] (println \"done\"))\n" 2]]]
+      (let [err (repair/check text "x.clj")]
+        (is (= [:string row] [(:kind err) (:row err)]))
+        (is (str/includes? (repair/describe err) "a quote is missing or one too many"))
+        (is (str/includes? (repair/describe err) "the reader stopped at")))))
+  (testing "a regex too"
+    (let [err (repair/check "(ns d)\n\n(def pattern #\"[a-z]+)\n\n(defn f [s] (re-find pattern s))\n" "x.clj")]
+      (is (= [:string 3 14] [(:kind err) (:row err) (:col err)]))
+      (is (str/includes? (repair/describe err) "in the regex at 3:14"))))
+  (testing "a regex that does not compile is located"
+    (let [err (repair/check "(ns d)\n\n(def p #\"[a-z\")\n" "x.clj")]
+      (is (= [:syntax 3 8] [(:kind err) (:row err) (:col err)]))
+      (is (str/includes? (repair/describe err) "invalid regex: Unclosed character class"))))
+  (testing "multi-line docstrings with examples are not taken for code"
+    (let [err (repair/check "(defn f\n  \"Returns x.\n   Example: (f 1) => 1\"\n  [x]\n  x)\n\n(defn g [x]\n  (str \"a\" x \"b))\n\n(defn h [] 1)\n" "x.clj")]
+      (is (= 8 (:row err)))))
+  (testing "quotes that pair up are not blamed"
+    (is (= :delimiter (:kind (repair/check "(defn f [x]\n  (str \"a\" x)\n" "x.clj")))))
+  (testing "a foreign character literal is named only where it is code"
+    (is (str/includes? (:hint (repair/check "(defn f [c] (= c '('))" "x.clj")) "not a character literal"))
+    (is (str/includes? (:hint (repair/check "(defn f [c] (= c '\"'))" "x.clj")) "not a character literal"))
+    (is (nil? (:hint (repair/check "(defn f\n  \"Not '(' but \\\\(.\"\n  [c] (= c \\()" "x.clj")))))
+  (testing "never repaired by balancing delimiters"
+    (is (= :unterminated-string (:why (repair/repair "(defn g [x]\n  (str \"a\" x \"b))\n\n(defn h [] 1)\n" "x.clj"))))))

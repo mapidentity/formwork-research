@@ -370,9 +370,7 @@ Common options: --project DIR (default: nearest project root above the current d
                                            err (when (and (check/clojure-file? rel) (fs/exists? f))
                                                  (repair/check (slurp (str f)) rel))]
                                      :when err]
-                                 [rel (cond-> (str (:message err))
-                                        (and (:row err) (not (re-find #" at \[\d+,\d+\]" (str (:message err)))))
-                                        (str " (line " (:row err) ")"))])))]
+                                 [rel (repair/describe err)])))]
     (cond
       ;; no tests, or no runtime for them: nothing to verify (`formwork doctor` says why)
       (:error @plan) {:status :skipped :reason (:error @plan)}
@@ -741,7 +739,7 @@ Common options: --project DIR (default: nearest project root above the current d
              :let [f (fs/path root path)
                    err (when (fs/exists? f) (repair/check (slurp (str f)) path))]
              :when err]
-         [path (str (:message err))])))
+         [path (repair/describe err)])))
 
 (defn- strings
   "All strings inside a JSON value (a tool response may be text or a structure)."
@@ -818,7 +816,7 @@ Common options: --project DIR (default: nearest project root above the current d
                      (seq (:unreadable r))
                      {:decision "block"
                       :reason (str (str/join "\n" (for [[rel message] (:unreadable r)]
-                                                    (str rel " does not read as Clojure: " message)))
+                                                    (str rel " does not read as Clojure — " message)))
                                    "\nThe tests were not run.")})))
         nil))))
 
