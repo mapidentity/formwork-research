@@ -12,9 +12,10 @@
 ;; The other side: the same files with one delimiter removed (up to 150 per file) must keep
 ;; being reported as delimiter errors, not put down to a quote; "blamed on a quote" counts the
 ;; cases where they are not.
-(require '[babashka.fs :as fs]
-         '[formwork.infer :as infer]
-         '[formwork.repair :as repair])
+(ns quality.runaway-strings
+  (:require [babashka.fs :as fs]
+            [formwork.infer :as infer]
+            [formwork.repair :as repair]))
 
 (defn- reader-line
   "The line the reader's own message pointed at (\"… at [r,c]\" when present, else its row)."
