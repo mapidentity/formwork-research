@@ -13,6 +13,9 @@ changes.
    ```
    `bb test:pi` needs Node.js and Pi installed (`PI_PACKAGE` points at Pi's package if npm
    cannot find it).
+   CI (`.github/workflows/test.yml`) runs the unit and end-to-end tests on Linux and macOS on
+   every push. It had not run when this was written; macOS support should be claimed only once
+   it passes there.
 2. **Version**: the same number in `resources/formwork/VERSION`, `package.json` and
    `.claude-plugin/plugin.json` (`test/formwork/package_test.clj` checks this). Claude Code
    installs an update only when this number changes.

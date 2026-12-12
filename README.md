@@ -77,7 +77,8 @@ Without the project's runtime everything that does not run project code still wo
 diagnostics, formatting); `formwork test` says what is missing. Babashka is never used in
 place of the JVM for a JVM project.
 
-Platforms: Linux and macOS; Windows through WSL. See [Platforms](#platforms).
+Platforms: tested on Linux; macOS and Windows through WSL are expected to work but untested.
+See [Platforms](#platforms).
 
 ## Install
 
@@ -324,7 +325,7 @@ Downloads happen only in `formwork setup`: clj-kondo into Babashka's pod reposit
 | | status |
 |---|---|
 | Linux (x86-64) | tested: unit and end-to-end tests, Pi 1.9.1 and Claude Code 2.1.346 with a local model |
-| macOS | expected to work, not tested: the launcher is plain POSIX `sh`, file handling goes through Babashka. Background analysis runs without `setsid` there |
+| macOS | expected to work, not tested: the launcher is plain POSIX `sh`, file handling goes through Babashka. Background analysis runs without `setsid` there. The CI workflow runs the tests on macOS once the repository is pushed |
 | Windows, WSL | expected to work as Linux, not tested |
 | Windows, native | not supported yet. The Pi extension starts Babashka without a shell, but formwork's own process handling and the Claude Code hooks (`bin/formwork` is a `sh` script: Git Bash needed) have not been tried |
 
