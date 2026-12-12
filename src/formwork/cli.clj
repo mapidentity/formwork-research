@@ -478,6 +478,23 @@ Common options: --project DIR (default: nearest project root above the current d
 
 (declare doctor-project)
 
+(defn- installation-lines
+  "Which formwork this is, and whether a shell would run another one: a `formwork` earlier on
+   the PATH (an old checkout, a research-era copy) is what the agent's shell commands reach,
+   while the harness's hooks run the installation they belong to. Nothing is executed."
+  []
+  (let [home (some-> (System/getProperty "babashka.config") fs/parent)
+        own (some-> home (fs/path "bin" "formwork"))
+        canon #(try (str (fs/canonicalize %)) (catch Exception _ (str %)))
+        on-path (fs/which "formwork")]
+    ["" (str "Installation: formwork " version (when home (str " in " home)))
+     (str "  `formwork` on the PATH: "
+          (cond (nil? on-path) "none"
+                (and own (= (canon own) (canon on-path))) "this installation"
+                :else (str on-path (when (not= (str on-path) (canon on-path)) (str " -> " (canon on-path)))
+                           " is ANOTHER installation: commands typed in a shell, the agent's included, run"
+                           " that one; the hooks run this one. Remove or replace it if it is stale.")))]))
+
 (defn doctor
   "What formwork found for this project and on this machine, and what it will do."
   [_ opts]
@@ -485,7 +502,8 @@ Common options: --project DIR (default: nearest project root above the current d
     {:status :ok
      :text (str "Project: none\nRoot: " (project-root opts) "\n\n"
                 "Not a Clojure project: no deps.edn, bb.edn, project.clj (with defproject) or shadow-cljs.edn\n"
-                "here or in a directory above it. Formwork's hooks and tools do nothing here.\n\n"
+                "here or in a directory above it. Formwork's hooks and tools do nothing here.\n"
+                (str/join "\n" (installation-lines)) "\n\n"
                 "Status: inactive")}
     (doctor-project opts)))
 
@@ -561,6 +579,7 @@ Common options: --project DIR (default: nearest project root above the current d
            ["" (str "Documentation found (read by people and agents, never run): " (str/join ", " (:docs inventory)))])
          (when (seq (:unreadable inventory))
            ["" (str "Could not read: " (str/join ", " (:unreadable inventory)))])
+         (installation-lines)
          [""
           (str "Status: " (let [todo (cond-> []
                                        (and lint? (not kondo-found)) (conj "clj-kondo")

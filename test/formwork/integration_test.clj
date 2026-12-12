@@ -386,3 +386,26 @@
       (let [dir (project! "custom" {"deps.edn" "{:paths [\"src\"] :aliases {:test {:main-opts [\"-m\" \"my.runner\"]}}}\n"
                                     "src/demo/core.clj" "(ns demo.core)\n"})]
         (is (str/includes? (:out (fw dir ["test" "demo.core-test"] opts)) "cannot select single tests"))))))
+
+(deftest doctor-names-the-installation-and-another-formwork-on-the-path
+  (let [dir (project! "app" {"bb.edn" "{:paths [\"src\"]}\n" "src/app/core.clj" "(ns app.core)\n"})
+        plain (project! "plain" {"notes.txt" "hello\n"})
+        other (fs/create-dirs (fs/path (:root *dirs*) "old-install" "bin"))
+        exe (fs/path other "formwork")
+        ran (fs/path (:root *dirs*) "old-formwork-ran")]
+    (spit (str exe) (str "#!/bin/sh\ntouch '" ran "'\n"))
+    (fs/set-posix-file-permissions exe "rwxr-xr-x")
+    (testing "without another formwork, doctor says which installation runs"
+      (let [out (:out (fw dir ["doctor"]))]
+        (is (str/includes? out (str "Installation: formwork " (str/trim (slurp "resources/formwork/VERSION")))))
+        (is (re-find #"`formwork` on the PATH: (none|this installation)" out))))
+    (testing "an earlier formwork on the PATH is named, in projects and outside them, and not run"
+      (doseq [d [dir plain]]
+        (let [out (:out (fw d ["doctor"] {:path-prefix (str other)}))]
+          (is (str/includes? out (str exe " is ANOTHER installation")) out)))
+      (is (not (fs/exists? ran))))
+    (testing "the launcher itself, reached through a link on the PATH, is this installation"
+      (let [links (fs/create-dirs (fs/path (:root *dirs*) "links"))]
+        (fs/create-sym-link (fs/path links "formwork") (fs/absolutize launcher))
+        (is (str/includes? (:out (fw dir ["doctor"] {:path-prefix (str links)}))
+                           "`formwork` on the PATH: this installation"))))))

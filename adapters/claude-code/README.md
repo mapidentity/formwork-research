@@ -6,7 +6,7 @@ Status: **run inside Claude Code 2.1.346** as a plugin (the repository root hold
 `PostToolUse` context, opt-in verification as `PostToolBatch` context, and the hooks stayed
 silent outside Clojure projects (the run scripts are in
 [formwork-research](https://github.com/mapidentity/formwork-research), `formwork/test/harness/`).
-Release 1.0.0 was installed from a git server, updated, pinned and uninstalled as a sandbox user;
+Release 0.2.0 was installed from GitHub, updated, pinned and uninstalled as a sandbox user;
 see `docs/DESIGN.md` §6.
 
 Install: the plugin (see the main README), or merge `settings.json` into

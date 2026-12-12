@@ -1,6 +1,6 @@
 # formwork: design of the project-first architecture
 
-Status: implemented (2026-12-11); prepared for release 1.0.0 (2026-12-12, §6). This file records
+Status: implemented (2026-12-11); released as 0.2.0 (2026-12-12, §6). This file records
 the audits, the plans, and every decision with its reason. Paths such as `report/REPORT.md`,
 `bench/…` and `formwork/test/harness/…` are in the research repository,
 [formwork-research](https://github.com/mapidentity/formwork-research). Claims are marked: **[measured]** (in the research report, `report/REPORT.md`),
@@ -195,7 +195,7 @@ ClojureScript beyond running a discovered command; Windows.
 
 The numbers in this table are those of 2026-12-11; §6 has the release's.
 
-## 6. Release preparation (1.0.0)
+## 6. Release preparation (0.2.0)
 
 The brief: a reliable, lightweight, independently distributable product, without new scope and
 without weakening what the research measured. Prefer simplification; change working parts only
@@ -205,7 +205,7 @@ for a concrete reason.
 
 | area | found | done |
 |---|---|---|
-| repository | product and research in one tree: a clone is 23 MB of history and 3,262 result files to get 0.5 MB of product | product-only tree on its own branch; the plan for two repositories is in the research repository (`MIGRATION.md`) |
+| repository | product and research in one tree: a clone is 23 MB of history and 3,262 result files to get 0.5 MB of product | two repositories: this one (product only, new history from 0.2.0) and formwork-research (the old repository, renamed, history unchanged) |
 | leftovers of the research | old Pi extension, stdio REPL mode, `replace-sexp`, unused functions, the `:tiers`/`:levels` aliases | removed **[tested]**: nothing used them |
 | JVM REPL server | requests read with `read-string`: `#=(…)` ran before the token check | `edn/read-string`; socket timeouts **[tested]** |
 | launcher | bash, `readlink -f` (not on macOS) | POSIX `sh`; portable link resolution; without Babashka it says so once per session in a Clojure project, never blocks a hook **[tested]** |
@@ -267,10 +267,18 @@ EDN value rewritten on every check. No daemon: the measurements do not call for 
 
 ### Repositories
 
-**[judgment]** The product repository should hold what is needed to install, run, understand
-and maintain formwork; the research (benchmarks, harness runs, results, report) stays
-reproducible in its own repository. The plan and the options for the history are in the
-research repository's `MIGRATION.md`; nothing was pushed or renamed.
+**[judgment]** The product repository holds what is needed to install, run, understand and
+maintain formwork. The research (benchmarks, harness runs, results, report) stays reproducible
+in its own repository.
+
+On 2026-12-12 the old repository was renamed `formwork-research`, keeping every commit id and
+`v0.1.0`. This repository was created new, with a product-only history. Three options had been
+weighed: a fast-forward, the rename with a new repository, and a force-push of a filtered
+history. Before the decision, each was tested on a local git server: existing Pi and Claude
+Code installs follow both a fast-forward and a new history at the same URL. A fresh clone is
+22 MB with the research history and a few hundred KB without it. The release preparation
+commits are kept in formwork-research, branch `product-preparation`. User steps:
+[migration.md](migration.md).
 
 ### Release testing
 
