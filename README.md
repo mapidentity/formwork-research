@@ -212,7 +212,8 @@ The version history:
 - the tag `v0.1.0` here is the packaged research-era prototype;
 - the branch `product-preparation` is the release preparation, from this repository's last
   research commit to the tree the product repository started from;
-- formwork 0.2.0 and later are in [mapidentity/formwork](https://github.com/mapidentity/formwork).
+- formwork 0.2.0 and later are in [mapidentity/formwork](https://github.com/mapidentity/formwork)
+  (tag [`v0.2.0`](https://github.com/mapidentity/formwork/tree/v0.2.0)).
 
 ## Licensing
 

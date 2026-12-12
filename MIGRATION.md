@@ -10,8 +10,8 @@ On 2026-12-12 the repository that held both the research and the formwork packag
 ## Why
 
 The research and the product have different readers, licenses and lifecycles. In one
-repository, everyone who installed formwork downloaded the research's 22 MB of history and
-results to get 0.5 MB of tool. The product repository now holds what is needed to install,
+repository, everyone who installed formwork downloaded 22 MB (about 215 MB on disk: the history
+and the results) to get 0.5 MB of tool; an installation of 0.2.0 is under 1 MB. The product repository now holds what is needed to install,
 run, test and maintain formwork. This repository keeps everything needed to understand and
 reproduce the research, unchanged.
 
@@ -27,7 +27,7 @@ Creating the new repository under the old name ended GitHub's redirect from
 | formwork 0.1.0, the packaged research-era prototype | tag `v0.1.0` here (commit `39f5e8e`) |
 | the last combined state (`main` of the old repository) | commit `5c28815` here |
 | the release preparation: project-first refactor, hardening, documentation | branch `product-preparation` here (from `5c28815` to the tree the product started from) |
-| formwork 0.2.0 and later | [mapidentity/formwork](https://github.com/mapidentity/formwork) |
+| formwork 0.2.0 and later | [mapidentity/formwork](https://github.com/mapidentity/formwork), tag [`v0.2.0`](https://github.com/mapidentity/formwork/tree/v0.2.0) |
 
 The Pi package and Claude Code plugin files at this repository's root (`package.json`,
 `.claude-plugin/`, `hooks/`) stay, because the research-era harness scripts
