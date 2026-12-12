@@ -103,7 +103,7 @@
 (defn- tasks
   "Commands the project declares, per purpose, in the order formwork prefers them: bb.edn
    tasks and Makefile targets (the project's entry points) before aliases and tool defaults."
-  [{:keys [root bb deps lein makefile scripts]}]
+  [{:keys [bb deps lein makefile scripts]}]
   (into {}
         (for [[purpose names] task-names]
           [purpose

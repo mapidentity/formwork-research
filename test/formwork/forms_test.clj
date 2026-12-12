@@ -77,21 +77,3 @@
     (is (str/ends-with? end "(comment (foo 1))\n\n(defn bar [] 1)\n"))
     (is (every? #(nil? (repair/check %)) [before after end]))
     (is (:error (forms/insert-form sample "(defn bar [] 1)" {:after "nope"})))))
-
-(deftest replace-sexp-test
-  (testing "whitespace-insensitive, unique"
-    (let [{:keys [text count line]} (forms/replace-sexp sample "([x]\n   (foo x 1))" "([x] (foo x 2))")]
-      (is (= 1 count))
-      (is (= 8 line))
-      (is (str/includes? text "  ([x] (foo x 2))\n  ([x y] (+ x y)))"))))
-  (testing "ambiguous unless :all?"
-    (is (str/includes? (:error (forms/replace-sexp (str sample "(def other 10)\n(def z 10)\n") "10" "11")) "occurs 3 times"))
-    (is (= 3 (:count (forms/replace-sexp (str sample "(def other 10)\n(def z 10)\n") "10" "11" {:all? true})))))
-  (testing "incomplete forms on either side are refused"
-    (is (str/includes? (:error (forms/replace-sexp sample "(foo x 1" "(foo x 2)")) "complete expression"))
-    (is (str/includes? (:error (forms/replace-sexp sample "(foo x 1)" "(foo x 1.0/2)")) "does not read")))
-  (testing "not found"
-    (is (str/includes? (:error (forms/replace-sexp sample "(foo y 1)" "(foo x 2)")) "not found")))
-  (testing "strings and comments are not confused with code"
-    (let [t "(def s \"(foo 1)\") ; (foo 1)\n(foo 1)\n"]
-      (is (= "(def s \"(foo 1)\") ; (foo 1)\n(bar)\n" (:text (forms/replace-sexp t "(foo 1)" "(bar)")))))))

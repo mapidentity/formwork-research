@@ -20,7 +20,6 @@
          '[clojure.string :as str])
 
 (def args (vec *command-line-args*))
-(def marker (nth args 0 "::formwork "))
 (def opts (or (some-> (get args 4) edn/read-string) {}))
 (def root (:root opts))
 
@@ -277,6 +276,7 @@
     (loop []
       (with-open [sock (.accept server)]
         (reset! last-used (System/currentTimeMillis))
+        (.setSoTimeout sock 10000)                    ; a client that sends nothing cannot block the server
         (let [in (java.io.BufferedReader. (java.io.InputStreamReader. (.getInputStream sock) "UTF-8"))
               out (java.io.PrintWriter. (java.io.OutputStreamWriter. (.getOutputStream sock) "UTF-8") true)
               req (try (edn/read-string (.readLine in)) (catch Throwable _ nil))

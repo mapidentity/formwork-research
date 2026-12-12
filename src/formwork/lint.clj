@@ -53,12 +53,6 @@
   ;; only the output format: lint rules come from the project or clj-kondo's defaults
   "{:output {:format :json}}")
 
-(defn available?
-  "Is there a clj-kondo to run (see formwork.kondo)? Without one, every lint call returns no
-   findings and the other checks go on."
-  []
-  (boolean (kondo/executable)))
-
 (defn- run-kondo [dir args stdin]
   (if-let [exe (kondo/executable)]
     (let [{:keys [out exit err]} @(apply p/process (cond-> {:out :string :err :string :in (or stdin "")}
@@ -143,10 +137,9 @@
 
 (defn actionable
   "The findings `report` selects (by tier or level; default `default-report`), tagged with
-   their :tier, broken first, in file order. `:tiers` and `:levels` are accepted as older
-   names of `:report`."
-  [findings & [{:keys [report tiers levels]}]]
-  (let [report (or report tiers levels default-report)]
+   their :tier, broken first, in file order."
+  [findings & [{:keys [report]}]]
+  (let [report (or report default-report)]
     (->> findings
          (map #(assoc % :tier (tier %)))
          (filter #(or (report (:tier %)) (report (level %))))

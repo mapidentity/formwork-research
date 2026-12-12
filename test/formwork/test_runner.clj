@@ -5,9 +5,8 @@
 
 (defn- test-nses []
   (->> (fs/glob "test" "**/*_test.clj")
-       (map #(-> (str (fs/relativize "test" %))
+       (map #(-> (str/join "." (map str (fs/components (fs/relativize "test" %))))
                  (str/replace #"\.clj$" "")
-                 (str/replace "/" ".")
                  (str/replace "_" "-")
                  symbol))
        sort))

@@ -76,11 +76,3 @@
   (when-let [p (fetch! pinned-version)]
     (reset! resolved {:path p :source "Babashka pod repository"})
     p))
-
-(defn version
-  "The version string the executable reports, or nil."
-  [path]
-  (try
-    (let [r (p/shell {:out :string :err :string :continue true} path "--version")]
-      (when (zero? (:exit r)) (str/trim (:out r))))
-    (catch Exception _ nil)))

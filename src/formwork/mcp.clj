@@ -16,7 +16,7 @@
             [formwork.project :as project]))
 
 (def protocol-versions #{"2024-11-05" "2025-03-26" "2025-06-18"})
-(def server-info {:name "formwork" :version "0.1.0"})
+(def server-info {:name "formwork" :version cli/version})
 
 (def instructions
   (str "Clojure tools for this project. Use clj_eval to try out code and check behaviour in the running REPL "

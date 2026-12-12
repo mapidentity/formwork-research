@@ -9,9 +9,7 @@
      index          forms of a file with kind, name, line range, arglists, first doc line
      outline        the index rendered for an agent (≈ one line per form)
      replace-form   swap one named form for new code
-     insert-form    add new top-level code before/after a named form or at the end
-     replace-sexp   replace an expression anywhere, matched structurally (whitespace and
-                    comments ignored); pattern and replacement must be complete forms"
+     insert-form    add new top-level code before/after a named form or at the end"
   (:require [clojure.string :as str]
             [formwork.infer :as infer]
             [formwork.repair :as repair]
@@ -206,59 +204,3 @@
         :else (let [base (str/trimr text)]
                 (merge fixed {:text (str base (when (seq base) "\n\n") code "\n")
                               :line (+ 2 (count (str/split-lines base)))}))))))
-
-;; ------------------------------------------------------------------ structural search/replace
-
-(defn- tokens
-  "Significant tokens of `text` with their offsets: [{:text s :start i :end j}].
-   Whitespace, commas and comments are dropped. nil when the text cannot be tokenized
-   (an unterminated string)."
-  [text]
-  (let [toks (infer/lex text)]
-    (when-not (some :unterminated? toks)
-      (into []
-            (comp (remove #(#{:ws :nl :comment} (:t %)))
-                  (map (fn [{:keys [s e]}] {:text (subs text s e) :start s :end e})))
-            toks))))
-
-(defn- find-token-runs [hay needle]
-  (let [n (count needle)
-        needle-texts (mapv :text needle)
-        hay-texts (mapv :text hay)]
-    (for [i (range (inc (- (count hay) n)))
-          :when (= needle-texts (subvec hay-texts i (+ i n)))]
-      [(:start (nth hay i)) (:end (nth hay (+ i n -1)))])))
-
-(defn replace-sexp
-  "Replaces the expression(s) `old` with `new` wherever `old` occurs in `text`, comparing
-   token by token so that whitespace, line breaks and comments do not matter. `old` and `new`
-   must each be complete forms, which makes it impossible to unbalance the file.
-   Options: :all? replace every occurrence (default: exactly one occurrence required).
-   Returns {:text … :count n :line l} or {:error …}."
-  [text old new & [{:keys [all? path]}]]
-  (let [old-err (repair/check (str old) path)
-        prepared (prepare-code new path)
-        hay (tokens text)
-        needle (tokens (str/trim (str old)))]
-    (cond
-      (str/blank? (str old)) {:error "The old form is empty."}
-      old-err {:error (str "The old form must be a complete expression, but it does not read — "
-                           (repair/describe old-err) ". Nothing was changed.")}
-      (:error prepared) prepared
-      (or (nil? hay) (nil? needle)) {:error "The file could not be tokenized; use edit instead."}
-      :else
-      (let [runs (find-token-runs hay needle)]
-        (cond
-          (empty? runs)
-          {:error "The old form was not found (it is compared ignoring whitespace and comments, but every token must match). Nothing was changed."}
-          (and (> (count runs) 1) (not all?))
-          {:error (str "The old form occurs " (count runs) " times (lines "
-                       (str/join ", " (map (fn [[s _]] (inc (count (re-seq #"\n" (subs text 0 s))))) runs))
-                       "). Include an enclosing form to make it unique. Nothing was changed.")}
-          :else
-          {:text (reduce (fn [t [s e]] (str (subs t 0 s) (:code prepared) (subs t e)))
-                         text
-                         (reverse runs))
-           :count (count runs)
-           :line (inc (count (re-seq #"\n" (subs text 0 (ffirst runs)))))
-           :repaired? (boolean (:repaired? prepared))})))))

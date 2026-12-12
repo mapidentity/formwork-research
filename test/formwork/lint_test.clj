@@ -32,9 +32,7 @@
     (testing "by level: everything the levels mark as a warning, style included"
       (is (= #{:unresolved-symbol :redundant-do} (types (lint/actionable found {:report #{:error :warning}})))))
     (testing "labels: error for what will not run, else the level"
-      (is (= ["error" "warning"] (map lint/label (lint/actionable found {:report #{:error :warning}})))))
-    (testing "older option names"
-      (is (= (lint/actionable found {:report #{:broken}}) (lint/actionable found {:tiers #{:broken}}))))))
+      (is (= ["error" "warning"] (map lint/label (lint/actionable found {:report #{:error :warning}})))))))
 
 (deftest project-configuration-test
   (fs/with-temp-dir [root {}]

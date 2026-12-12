@@ -29,7 +29,7 @@
     (if-let [l (first ls)]
       (cond
         (re-find block-start l) (recur (rest ls) [l] (cond-> acc current (conj current)))
-        (and current (or (re-find #"^(Testing |Ran \d+ tests)" l)))
+        (and current (re-find #"^(Testing |Ran \d+ tests)" l))
         (recur (rest ls) nil (conj acc current))
         current (recur (rest ls) (conj current l) acc)
         :else (recur (rest ls) nil acc))

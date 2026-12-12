@@ -54,7 +54,7 @@
     (let [before (when (and old-text (nil? (repair/check old-text path)))
                    (lint/lint-text old-text path project))
           after (lint/lint-text new-text path project)]
-      (lint/actionable (lint/new-findings before after) (select-keys opts [:report :tiers :levels])))))
+      (lint/actionable (lint/new-findings before after) (select-keys opts [:report])))))
 
 (defn change
   "Checks a proposed change of `path` from `old-text` (nil = new file) to `new-text`.
@@ -63,7 +63,7 @@
             :repair?  attempt deterministic delimiter repair (default true)
             :lint?    report new diagnostics (default true)
             :report   which findings to report, by tier or level (formwork.lint; default
-                      #{:broken :suspicious}; :tiers and :levels are older names)
+                      #{:broken :suspicious})
 
    Returns {:text      the text to write (repaired if needed)
             :status    :ok | :repaired | :unreadable | :skipped

@@ -57,11 +57,6 @@
       {:id :none :why "shadow-cljs.edn (ClojureScript has no runtime backend yet)"}
       :else {:id :none :why "no deps.edn or bb.edn"})))
 
-(defn config-files
-  "Files whose change makes a running REPL stale and test results outdated."
-  [{:keys [id]}]
-  (case id :jvm ["deps.edn"] :lein ["project.clj"] :bb ["bb.edn"] []))
-
 ;; ------------------------------------------------------------------ tools
 
 (defn java-executable

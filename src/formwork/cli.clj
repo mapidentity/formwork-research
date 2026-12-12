@@ -24,6 +24,8 @@
             [formwork.testout :as testout]
             [formwork.verify :as verify]))
 
+(def version (str/trim (slurp (io/resource "formwork/VERSION"))))
+
 (def usage
   "formwork — deterministic help for agents (and people) editing Clojure
 
@@ -54,7 +56,6 @@ Reading and editing by form
   formwork outline PATH                         file: its forms, one per line; directory: its namespaces
   formwork replace-form FILE NAME               replace a top-level form; new code on stdin (or --code-file F)
   formwork insert-form FILE [--before NAME | --after NAME]    new top-level code on stdin
-  formwork replace-sexp FILE --old-file F --new-file F [--all]
 
 Running code (with the project's runtime: see `formwork doctor`)
   formwork eval [CODE] [--ns NS] [--timeout SEC]   evaluate in the project's persistent REPL (code as
@@ -74,6 +75,7 @@ Formatting (the project's formatter and configuration; layout changes only)
 Project and setup
   formwork doctor                                  what formwork found and what it will do, with sources
   formwork config [--json]                         the effective settings, each with its source
+  formwork version                                 the installed version
   formwork setup                                   the only command that downloads: clj-kondo (Babashka's
                                                     pod registry) when there is none, and the formatter
                                                     library the project uses (Clojars)
@@ -248,15 +250,6 @@ Common options: --project DIR (default: nearest project root above the current d
     (form-edit file opts
                (fn [text path] (forms/insert-form text code {:before (:before opts) :after (:after opts) :path path}))
                (fn [r] (str "Inserted at line " (:line r) " of " file ".")))))
-
-(defn replace-sexp [[file] opts]
-  (if-not (and (:old-file opts) (:new-file opts))
-    {:text "usage: formwork replace-sexp FILE --old-file F --new-file F [--all]" :exit 2}
-    (form-edit file opts
-               (fn [text path] (forms/replace-sexp text (slurp (:old-file opts)) (slurp (:new-file opts))
-                                                   {:all? (:all opts) :path path}))
-               (fn [r] (str "Replaced " (:count r) " occurrence" (when (not= 1 (:count r)) "s") " in " file
-                            " (line " (:line r) ").")))))
 
 ;; ------------------------------------------------------------------ eval / test
 
@@ -773,7 +766,6 @@ Common options: --project DIR (default: nearest project root above the current d
    "outline" [outline #{}]
    "replace-form" [replace-form #{}]
    "insert-form" [insert-form #{}]
-   "replace-sexp" [replace-sexp #{"--all"}]
    "eval" [eval-code #{}]
    "test" [run-tests #{}]
    "verify" [verify-cmd #{"--force" "--seen"}]
@@ -803,6 +795,9 @@ Common options: --project DIR (default: nearest project root above the current d
                           1))]
         (shutdown-agents)
         (System/exit status)))
+    (when (#{"version" "--version" "-V"} cmd)
+      (println (str "formwork " version))
+      (System/exit 0))
     (if-let [[f flags] (get commands cmd)]
       (let [[pos opts] (parse-args more (conj flags "--json"))
             status (try (emit opts (f pos opts))

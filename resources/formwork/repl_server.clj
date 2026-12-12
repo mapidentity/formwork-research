@@ -1,7 +1,9 @@
-;; formwork REPL server — runs inside the project's JVM, started as
-;;   java -cp <project classpath> clojure.main repl_server.clj <marker>
+;; formwork REPL server — runs inside the project's JVM, started by `formwork eval` as
+;;   java -cp <project classpath> clojure.main repl_server.clj <marker> --socket <state-dir> <idle-minutes>
 ;;
-;; Protocol: one EDN request per line on stdin, one response line `<marker><edn>` on stdout.
+;; Protocol: one connection per request on a loopback port; one EDN request line (carrying the
+;; token from <state-dir>/token), one EDN response line. Requests are read as EDN, never with
+;; the Clojure reader (no `#=` evaluation before the token is checked).
 ;; No dependencies beyond Clojure itself, so it works with any project classpath.
 ;;
 ;; What it does beyond a plain REPL:
@@ -12,14 +14,13 @@
 ;;     compile exactly as it would in a fresh JVM, instead of silently using the stale var;
 ;;   * errors come back as the short clojure.main message plus project stack frames.
 (ns formwork.repl-server
-  (:require [clojure.java.io :as io]
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
             [clojure.main :as main]
             [clojure.string :as str]))
 
 (load-file (str (.getParent (java.io.File. ^String *file*)) "/hang.clj"))
 
-(def marker (or (first *command-line-args*) "::formwork "))
-(def ^java.io.PrintStream real-out System/out)
 
 ;; ------------------------------------------------------------------ project source index
 
@@ -321,20 +322,6 @@
              '[clojure.pprint :refer [pprint]]))
   (refresh!))
 
-(defn- serve-stdio
-  "One EDN request per line on stdin, one `<marker><edn>` response line on stdout."
-  []
-  (.println real-out (str marker (pr-str {:ready true})))
-  (.flush real-out)
-  (let [in (java.io.BufferedReader. (java.io.InputStreamReader. System/in "UTF-8"))]
-    (loop []
-      (when-let [line (.readLine in)]
-        (let [resp (try (handle (read-string line))
-                        (catch Throwable t {:fatal (error-text t)}))]
-          (.println real-out (str marker (binding [*print-length* nil *print-level* nil] (pr-str resp))))
-          (.flush real-out))
-        (recur)))))
-
 (defn- serve-socket
   "Daemon mode for command-line clients: listens on a loopback port and answers one request
    per connection. `state-dir` holds `token` (written by the client, readable only by the
@@ -358,9 +345,10 @@
     (loop []
       (with-open [sock (.accept server)]
         (reset! last-used (System/currentTimeMillis))
+        (.setSoTimeout sock 10000)                    ; a client that sends nothing cannot block the server
         (let [in (java.io.BufferedReader. (java.io.InputStreamReader. (.getInputStream sock) "UTF-8"))
               out (java.io.PrintWriter. (java.io.OutputStreamWriter. (.getOutputStream sock) "UTF-8") true)
-              req (try (read-string (.readLine in)) (catch Throwable _ nil))
+              req (try (edn/read-string (.readLine in)) (catch Throwable _ nil))
               resp (cond
                      (not (map? req)) {:fatal "malformed request"}
                      (not= token (:token req)) {:fatal "wrong token"}
@@ -374,7 +362,7 @@
   (let [[_ mode state-dir idle-minutes] *command-line-args*]
     (if (= "--socket" mode)
       (serve-socket state-dir (parse-long (or idle-minutes "30")))
-      (serve-stdio)))
+      (binding [*out* *err*] (println "usage: repl_server.clj <marker> --socket <state-dir> <idle-minutes>"))))
   (shutdown-agents)
   (System/exit 0))
 

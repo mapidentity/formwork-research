@@ -252,8 +252,6 @@
 
 ;; ------------------------------------------------------------------ runtime / tests
 
-(defn deps-edn [project-root] (runtime/deps-edn project-root))
-
 (defn runtime
   "The runtime backend for the project (see formwork.runtime), as configured."
   [project-root & [opts]]
