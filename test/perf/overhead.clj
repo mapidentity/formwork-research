@@ -113,4 +113,9 @@
                 table "\n")]
   (println text)
   (when out (spit out text))
+  ;; the large project's first analysis runs in the background: let it finish before cleaning up
+  (loop [i 0]
+    (when (and (< i 1500) (seq (fs/glob state "*/analyzing.edn")))
+      (Thread/sleep 200)
+      (recur (inc i))))
   (fs/delete-tree work))

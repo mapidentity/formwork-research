@@ -17,8 +17,9 @@ Code waits only 15 s for that hook); `settings.stop-only.json` only when the age
   `{"/absolute/path/of/project": "TRUST_FOLDER"}` in `~/.qwen/trustedFolders.json`. Otherwise no
   hook runs (stderr: `Project hooks in .qwen/settings.json were not loaded: …`).
 - User: merge `hooks` into `~/.qwen/settings.json`; these load without any trust setting.
-- `command` is the path on the test machine: point it at your `bin/formwork`. Hooks get the
-  environment of the `qwen` process, which needs `bb`, `clj-kondo`, `clojure`, `java` on `PATH`.
+- `command` is `formwork`: put `bin/formwork` on the `PATH`, or write its full path. Hooks get the
+  environment of the `qwen` process, which needs `bb` on the `PATH` (`clj-kondo` for diagnostics;
+  the project's own runtime, e.g. `clojure` and `java`, only to run its tests).
 - Keep `"$version": 4`; without it Qwen Code rewrites the file (adds the key) when it starts.
 
 ## What the model sees
@@ -51,7 +52,7 @@ A whole-suite run the agent starts itself (passing or failing) is not followed b
    batch hooks return in about 60 ms and `Stop` (18 s here) delivers the report. The wait and the
    note come back in every new session. (In the build tested here they also came back after each
    whole-suite run the agent started itself; fixed afterwards — the fix was checked with synthetic
-   hook events, `test/hook_scenarios_3.sh`, not inside Qwen Code.)
+   hook events, not inside Qwen Code.)
 
 Fixed after the first test, verified in re-runs (see the table): changes made by a shell command
 that exits non-zero, the second report after the agent's own failing run, the lost slow report.

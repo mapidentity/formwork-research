@@ -1,7 +1,9 @@
 # formwork: design of the project-first architecture
 
-Status: implemented (2026-12-11). This file records the audit of what existed, the plan, and every
-decision with its reason. Claims are marked: **[measured]** (in the research report, `report/REPORT.md`),
+Status: implemented (2026-12-11); prepared for release 1.0.0 (2026-12-12, §6). This file records
+the audits, the plans, and every decision with its reason. Paths such as `report/REPORT.md`,
+`bench/…` and `formwork/test/harness/…` are in the research repository,
+[formwork-research](https://github.com/mapidentity/formwork-research). Claims are marked: **[measured]** (in the research report, `report/REPORT.md`),
 **[tested]** (by formwork's own tests or a scripted run), **[judgment]** (an engineering decision not
 measured with a model), **[hypothesis]** (untested).
 
@@ -40,7 +42,7 @@ All eight steps are done.
 4. Runtime-aware verification: the project's own test command, safeguards where they fit.
 5. One core for every adapter: the adapters ask the CLI (`formwork config --json`, `formwork hook`); defaults from the research.
 6. Installation: Pi package from Git, Claude Code plugin with a marketplace file, plain checkout; no build step.
-7. Integration tests (`bb test:integration`) and real harness runs (`test/harness/`).
+7. Integration tests (`bb test:integration`) and real harness runs (`formwork/test/harness/` in formwork-research).
 8. Documentation (README, this file, adapter notes).
 
 ## 3. Configuration precedence
@@ -83,7 +85,8 @@ by the project's levels instead.
   `warning`: it fails at compile time. This keeps what the model saw in the research.
 
 An intermediate version of this refactor pushed by level only. It was caught before release
-by the research harness's own use of `:tiers`, and the measurement above.
+by the research harness's own use of the older option name (`:tiers`, since removed), and the
+measurement above.
 
 ### Defaults: repair and diagnostics on; verification, formatting and tools off
 
@@ -169,7 +172,8 @@ formwork's own `src/formwork/project.clj` was taken for a Leiningen file.
 ### Adapters
 
 The Pi extension and the Claude Code plugin hold no settings of their own. The Pi extension
-reads `formwork config --json` once, and the hooks resolve the configuration on every call.
+reads `formwork config --json` at start and again at every prompt, and the hooks resolve the
+configuration on every call.
 Both are inert outside Clojure projects **[tested in both harnesses]**. Testing them in the
 real harnesses found two defects the synthetic tests had missed (sets in `.formwork.edn`, state
 written for non-Clojure directories).
@@ -180,11 +184,108 @@ written for non-Clojure directories).
 |---|---|---|
 | unit tests | `bb test` | 22 tests, 195 assertions, 0 failures |
 | integration (§10 list) | `bb test:integration`: temporary projects, the real launcher, no Java on the PATH (one JVM test with Java; Leiningen, kaocha and the Cognitect runner through stand-in executables that record the command) | 23 tests, 116 assertions, 0 failures |
-| Pi 1.9.1 | `test/harness/pi_harness.clj`: `pi install` from a local package, sandbox user, local model | diagnostics, opt-in verification, opt-in `clj_eval`, silence outside Clojure projects |
-| Claude Code 2.1.346 | `test/harness/cc_harness.clj`: plugin from a local marketplace, sandbox user, local model, no account | diagnostics as `PostToolUse` context, verification as `PostToolBatch` context, silence outside Clojure projects |
+| Pi 1.9.1 | `formwork/test/harness/pi_harness.clj`: `pi install` from a local package, sandbox user, local model | diagnostics, opt-in verification, opt-in `clj_eval`, silence outside Clojure projects |
+| Claude Code 2.1.346 | `formwork/test/harness/cc_harness.clj`: plugin from a local marketplace, sandbox user, local model, no account | diagnostics as `PostToolUse` context, verification as `PostToolBatch` context, silence outside Clojure projects |
 | research baseline | `bench/scripts/lint_policy_compare.clj` | identical pushed findings on 1,622 solutions |
 
 Not covered: installation from GitHub (the repository was not published when this was
 written; the local-path forms of the same commands were run); real Leiningen and kaocha runs
 (neither is installed here: the commands formwork builds are checked, not their execution);
 ClojureScript beyond running a discovered command; Windows.
+
+The numbers in this table are those of 2026-12-11; §6 has the release's.
+
+## 6. Release preparation (1.0.0)
+
+The brief: a reliable, lightweight, independently distributable product, without new scope and
+without weakening what the research measured. Prefer simplification; change working parts only
+for a concrete reason.
+
+### Audit and what was done
+
+| area | found | done |
+|---|---|---|
+| repository | product and research in one tree: a clone is 23 MB of history and 3,262 result files to get 0.5 MB of product | product-only tree on its own branch; the plan for two repositories is in the research repository (`MIGRATION.md`) |
+| leftovers of the research | old Pi extension, stdio REPL mode, `replace-sexp`, unused functions, the `:tiers`/`:levels` aliases | removed **[tested]**: nothing used them |
+| JVM REPL server | requests read with `read-string`: `#=(…)` ran before the token check | `edn/read-string`; socket timeouts **[tested]** |
+| launcher | bash, `readlink -f` (not on macOS) | POSIX `sh`; portable link resolution; without Babashka it says so once per session in a Clojure project, never blocks a hook **[tested]** |
+| state | plain `spit`, no locking: parallel tool calls could lose each other's updates; a cut-off write left unreadable state | atomic writes (temporary file, atomic move), one lock per project, unreadable state treated as absent; unwritable state: formwork works without it **[tested]** |
+| writes into the project | a repair overwrote the file even when it had changed since it was read; links were replaced by files; permissions reset | compare-and-write; links followed, permissions kept **[tested]** |
+| project boundary | the form tools and `outline` acted on any path the model gave | only inside the repository (or project) they run in **[tested]** |
+| nested repositories, generated trees | scanned (a vendored checkout's changes were reported) | a directory with its own `.git` is another project; `node_modules`, `target`, caches skipped **[tested]** |
+| processes | test commands could outlive a timeout (grandchildren), and their output was unbounded | process trees stopped on timeout and when formwork itself is stopped; output capped at 2,000,000 characters before parsing **[tested]** |
+| trust | a cloned repository's `.formwork.edn` could switch on automatic test runs, executing its own commands from hooks without any prompt | needs `formwork trust` for that file content; the user can switch it on directly **[tested]** |
+| formatter configuration | `.cljfmt.clj` is read with the Clojure reader: `#=(…)` ran inside formwork | read with `*read-eval*` off; zprint's options are data and refuse functions **[tested]** |
+| diagnostics for a missing quote | the reader's position, often the end of the file, with a misleading message | located (below) |
+| overhead | a large project's session start took 36 s; every hook re-hashed every file | below |
+| discoverability | `setup`/`doctor` only on the command line; Pi users could not reach the CLI easily | `/formwork …` in Pi; `/formwork:doctor`, `:setup`, `:trust` in Claude Code; `formwork` on the agent's PATH there; one notice per project about what is missing |
+
+### Missing quotes **[measured]**
+
+A missing (or extra) `"` flips the pairing of every later quote: code reads as string and string
+as code until the reader stops, usually far below. formwork now looks for the point where the
+string tokens (from its own lexer) change from prose to code and the gaps between them from code
+to prose. With an odd number of quotes it takes the best such point; with an even number (a later
+quote swallowed by a `;` comment) only one that is clearly better than "nothing flipped".
+
+`test/quality/runaway_strings.clj` removes each quote of each string literal in turn and checks
+where formwork points. Right line (within two lines):
+
+| code base | reader's position | formwork |
+|---|---|---|
+| formwork's sources (used to design the rule) | 21 % (36 %) | 51 % (66 %) |
+| clj-kondo's sources | 16 % (22 %) | 66 % (78 %) |
+| babashka.nrepl's sources | 9 % (16 %) | 83 % (93 %) |
+
+The other side: 10,408 files with one delimiter removed instead; none was put down to a quote,
+so the delimiter repair is never blocked by this. formwork's own sources are the hardest case:
+their strings are full of code fragments and quotes.
+
+Repair still refuses: balancing delimiters around a misplaced quote would hide the mistake.
+
+### Overhead **[tested]**
+
+`test/perf/overhead.clj`, every operation as the separate process a hook starts, milliseconds,
+cold / warm (median of 5); the large project also has 20,000 files in `node_modules` and 5,000
+in `.git`:
+
+| | small (5 files) | medium (147) | large (2,499) |
+|---|---:|---:|---:|
+| session start, before | 173 / 165 | 1,265 / 1,266 | 36,152 / 35,968 |
+| session start, now | 149 / 83 | 1,032 / 107 | 958 / 453 |
+| shell command, nothing changed: before → now | 78 → 82 | 162 → 81 | 1,799 → 109 |
+| shell command, one file changed | 144 → 155 | 327 → 175 | 3,455 → 201 |
+| edit, valid code | 148 → 171 | 278 → 158 | 2,397 → 174 |
+| edit, repaired | 142 → 174 | 266 → 172 | 2,376 → 173 |
+
+Babashka itself starts in 16 ms; a hook outside a Clojure project (or for a file that is not
+Clojure) now returns in 24 ms, because `formwork.main` answers it before loading anything else.
+What made the difference: the snapshot keeps file stamps and content hashes instead of
+re-reading every file; clj-kondo's analysis of a large project runs in batches, in parallel, and
+in the background on the first session (above 300 files); the snapshot is no longer one large
+EDN value rewritten on every check. No daemon: the measurements do not call for one.
+
+### Repositories
+
+**[judgment]** The product repository should hold what is needed to install, run, understand
+and maintain formwork; the research (benchmarks, harness runs, results, report) stays
+reproducible in its own repository. The plan and the options for the history are in the
+research repository's `MIGRATION.md`; nothing was pushed or renamed.
+
+### Release testing
+
+| what | how | result |
+|---|---|---|
+| unit tests | `bb test` | 27 tests, 231 assertions, 0 failures |
+| end-to-end | `bb test:integration` (now with `reliability_test`) | 40 tests, 190 assertions, 0 failures |
+| Pi extension | `bb test:pi`: Pi's extension API with a stand-in for Pi, the extension loaded as Pi loads it | 6 scenarios pass |
+| Pi 1.9.1, installed from a git server | sandbox user, home path with a space: install, update (moves), pinned project install (stays), remove, read-only install, bb-only `PATH`; one model run | the edit hook repairs and reports; no network use after `setup` (traced); nothing written into the install |
+| Claude Code 2.1.346, installed from a git server | sandbox user, home path with a space: marketplace add, install (user, project), version-bump update, pin by tag, uninstall, `claude plugin validate`; model runs | `/formwork:doctor` works; the session notice, the repair note and `formwork` on the agent's PATH work |
+| secrets | the two keys of the research setup and common credential patterns, in the product tree and in every blob of every commit | none found |
+
+Found by these runs and fixed: a session that started with a broken file made `formwork format`
+fail; `formwork check` used its own lint settings; a failure inside formwork could exit with the
+"usage" status.
+
+Still not covered: macOS and Windows (no machine to test on); the GitHub-hosted forms of the
+install commands (a local git server stood in for GitHub).
