@@ -80,7 +80,11 @@
         ;; dir; a project without configuration gets an empty one next to formwork's cache,
         ;; which means clj-kondo's defaults
         config (or project-config
-                   (when cache (str (fs/create-dirs (fs/path cache ".." (str (fs/file-name cache) "-config"))))))]
+                   (when cache
+                     (try (str (fs/create-dirs (fs/path cache ".." (str (fs/file-name cache) "-config"))))
+                          (catch Exception _ nil))))
+        ;; no place for the cache (formwork's state cannot be written): lint without one
+        cache (when config cache)]
     [(some-> root str)
      (cond-> []
        cache (into ["--cache-dir" cache])

@@ -79,9 +79,12 @@
 ;; ------------------------------------------------------------------ the formatters
 
 (defn- cljfmt-options
-  "The project's cljfmt configuration as cljfmt itself reads it (from the module root up)."
+  "The project's cljfmt configuration as cljfmt itself reads it (from the module root up).
+   cljfmt reads a .cljfmt.clj with the Clojure reader; with *read-eval* off, `#=(…)` in such a
+   file is refused instead of run inside formwork."
   [root]
-  ((resolve 'cljfmt.config/load-config) (str root)))
+  (binding [*read-eval* false]
+    ((resolve 'cljfmt.config/load-config) (str root))))
 
 (defn- zprint-options
   "The project's zprint options: the file found by discovery, read as data."

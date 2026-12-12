@@ -79,6 +79,8 @@ Formatting (the project's formatter and configuration; layout changes only)
 Project and setup
   formwork doctor                                  what formwork found and what it will do, with sources
   formwork config [--json]                         the effective settings, each with its source
+  formwork trust [--remove]                        let this project's .formwork.edn switch on automatic
+                                                    verification (it runs the project's test command)
   formwork version                                 the installed version
   formwork setup                                   the only command that downloads: clj-kondo (Babashka's
                                                     pod registry) when there is none, and the formatter
@@ -529,7 +531,10 @@ Common options: --project DIR (default: nearest project root above the current d
           (str "  Automatic formatting: " (let [a (config/value config :format/auto)] (if (= :off a) "disabled" (name a)))
                " (" (src :format/auto) ")")
           (str "  Automatic verification: " (let [a (config/value config :verify/auto)] (if (= :off a) "disabled" (name a)))
-               " (" (src :verify/auto) ")")
+               " (" (src :verify/auto) ")"
+               (when-let [{:keys [value file]} (get-in config [:verify/auto :untrusted])]
+                 (str "\n    " (rel file) " asks for " (pr-str {:verify {:auto value}})
+                      ", which runs the project's test command automatically: `formwork trust` allows it")))
           (str "  Execution safeguards: " (case (:id runtime)
                                             :jvm "enabled (deadline, stall report, bounded printing) for formwork's runs and `clojure -M:test`"
                                             :bb "enabled (deadline, bounded printing)"
@@ -670,6 +675,29 @@ Common options: --project DIR (default: nearest project root above the current d
         {:status :ok :text (str "formwork: analysed " n " file" (when (not= 1 n) "s") " in " root)})
       (finally (fs/delete-if-exists marker)))))
 
+(defn trust-cmd
+  "Lets the project's .formwork.edn switch on what runs project code automatically (automatic
+   verification), for the file as it is now; `--remove` withdraws that."
+  [_ opts]
+  (let [root (project-root opts)
+        file (get-in (project/inventory root) [:formwork-config :file])]
+    (cond
+      (nil? file)
+      {:status :ok :text (str "There is no .formwork.edn for " root ": nothing to trust.")}
+      (:remove opts)
+      (do (config/trust! file true)
+          {:status :ok :text (str "No longer trusted: " file)})
+      :else
+      (do (config/trust! file)
+          {:status :ok
+           :text (str "Trusted: " file " as it is now (a change to it needs `formwork trust` again).
+"
+                      "Its settings may now run the project's own commands automatically:
+"
+                      (str/join "\n" (for [k (sort config/needs-trust)
+                                           :let [v (get-in (project/context root opts) [:config k])]]
+                                       (str "  " (namespace k) "/" (name k) " = " (pr-str (:value v)) " (" (name (:source v)) ")"))))}))))
+
 (defn repl-stop [_ opts]
   (let [root (project-root opts)]
     {:status :ok :text (if (project/stop-daemon! root) "REPL stopped." "No REPL was running.")}))
@@ -794,6 +822,7 @@ Common options: --project DIR (default: nearest project root above the current d
    "test" [run-tests #{}]
    "verify" [verify-cmd #{"--force" "--seen"}]
    "repl-stop" [repl-stop #{}]
+   "trust" [trust-cmd #{"--remove"}]
    "analyze" [analyze-cmd #{}]
    "guard" [guard-cmd #{}]
    "doctor" [doctor #{}]

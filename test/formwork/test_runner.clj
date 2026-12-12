@@ -16,12 +16,16 @@
   (let [{:keys [fail error]} (apply t/run-tests nses)]
     (when (pos? (+ fail error)) (System/exit 1))))
 
+(def ^:private end-to-end
+  "Namespaces with real projects and the real launcher (slower): `bb test:integration`."
+  '#{formwork.integration-test formwork.reliability-test})
+
 (defn run
-  "Unit tests (everything but the integration tests)."
+  "Unit tests (everything but the end-to-end tests)."
   [_]
-  (run-nses (remove #{'formwork.integration-test} (test-nses))))
+  (run-nses (remove end-to-end (remove #{'formwork.support} (test-nses)))))
 
 (defn integration
-  "End-to-end tests with real projects and the real launcher (slower)."
+  "End-to-end tests."
   [_]
-  (run-nses ['formwork.integration-test]))
+  (run-nses (sort end-to-end)))

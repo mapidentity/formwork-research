@@ -9,7 +9,14 @@
      5. default      built in; the research-backed minimal configuration
 
    formwork configuration controls integration only — what runs automatically, which command
-   or formatter to use. Lint rules stay in .clj-kondo/, formatting rules in the formatter's
+   or formatter to use.
+
+   Trust: a setting that makes formwork run the project's own code without anyone asking for
+   it (`needs-trust`: automatic verification) takes effect from .formwork.edn only when the
+   user trusts that file (`formwork trust`, recorded with the file's content in
+   $XDG_CONFIG_HOME/formwork/trusted.edn: a changed file needs trusting again). A cloned
+   repository cannot switch on automatic execution of its own commands; the user can, with an
+   option, an environment variable or the user configuration. Lint rules stay in .clj-kondo/, formatting rules in the formatter's
    own file; formwork never duplicates or overrides them.
 
    .formwork.edn (all keys optional):
@@ -34,6 +41,10 @@
    :lint/report #{:broken :suspicious}
    :tools #{}})
 
+(def needs-trust
+  "Settings that make formwork run project code automatically (see the namespace doc)."
+  #{:verify/auto})
+
 (defn user-config-file []
   (str (fs/path (or (System/getenv "XDG_CONFIG_HOME") (str (fs/path (System/getProperty "user.home") ".config")))
                 "formwork" "config.edn")))
@@ -42,6 +53,33 @@
   (let [f (user-config-file)]
     (when (fs/regular-file? f)
       (try (edn/read-string (slurp f)) (catch Exception _ nil)))))
+
+(defn trust-file []
+  (str (fs/path (fs/parent (user-config-file)) "trusted.edn")))
+
+(defn- sha1 [^String s]
+  (let [d (.digest (java.security.MessageDigest/getInstance "SHA-1") (.getBytes s "UTF-8"))]
+    (str/join (map #(format "%02x" %) d))))
+
+(defn- read-trust []
+  (let [f (trust-file)]
+    (or (when (fs/regular-file? f) (try (edn/read-string (slurp f)) (catch Exception _ nil))) {})))
+
+(defn trusted?
+  "Does the user trust this .formwork.edn, as it is now?"
+  [file]
+  (boolean (and file (fs/regular-file? file)
+                (= (get (read-trust) (str (fs/canonicalize file))) (sha1 (slurp (str file)))))))
+
+(defn trust!
+  "Records (or with `remove?` forgets) the user's trust in `file` as it is now."
+  [file & [remove?]]
+  (let [f (trust-file)
+        k (str (fs/canonicalize file))
+        m (cond-> (dissoc (read-trust) k) (not remove?) (assoc k (sha1 (slurp (str file)))))]
+    (fs/create-dirs (fs/parent f))
+    (spit f (pr-str m))
+    m))
 
 (defn- kw [x] (when (some? x) (keyword (str/lower-case (name x)))))
 
@@ -108,17 +146,27 @@
    invocation options `opts`. :source is one of invocation, formwork (with :file), project,
    user, default."
   [inv opts]
-  (let [layers [[:invocation (from-invocation opts) nil]
-                [:formwork (from-file (get-in inv [:formwork-config :config])) (get-in inv [:formwork-config :file])]
+  (let [project-file (get-in inv [:formwork-config :file])
+        from-project-file (from-file (get-in inv [:formwork-config :config]))
+        trusted (delay (trusted? project-file))
+        layers [[:invocation (from-invocation opts) nil]
+                [:formwork from-project-file project-file]
                 [:project (from-project inv) nil]
                 [:user (from-file (read-user-config)) (user-config-file)]
                 [:default defaults nil]]
+        ;; .formwork.edn asks for automatic execution, and the user has not trusted it
+        untrusted? (fn [k source m] (and (= :formwork source) (needs-trust k) (not= :off (get m k)) (not @trusted)))
         ks (distinct (concat (keys defaults) [:test/command :format/command]))]
     (into {}
           (for [k ks
-                :let [[source m file] (some (fn [[_ m _ :as layer]] (when (contains? m k) layer)) layers)]
+                :let [candidates (filter (fn [[_ m _]] (contains? m k)) layers)
+                      [source m file] (first (remove (fn [[source m _]] (untrusted? k source m)) candidates))
+                      refused (first (filter (fn [[source m _]] (untrusted? k source m)) candidates))]
                 :when source]
-            [k (cond-> {:value (get m k) :source source} file (assoc :file file))]))))
+            [k (cond-> {:value (get m k) :source source}
+                 file (assoc :file file)
+                 (and refused (= :formwork (first refused)) (= refused (first candidates)))
+                 (assoc :untrusted {:value (get from-project-file k) :file project-file}))]))))
 
 (defn value [config k] (get-in config [k :value]))
 
