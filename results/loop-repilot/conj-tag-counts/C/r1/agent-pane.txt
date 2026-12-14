@@ -1,0 +1,60 @@
+ One more consideration: the orphaned tag-counts var that remains in the running process (load-file doesn't remove vars). It's inert — counts no longer references it, and it'll be gone after a restart. Nothing to do     
+ about this; it's standard Clojure reload semantics. Worth briefly mentioning.                                
+
+ Also, should I mention that the count is now computed per request? At this scale it's negligible (8 recipes). If the recipe set grows to something huge in the future, a proper cache with invalidation could be           
+ reintroduced, but as it stands the data is static per process, so correctness > micro-optimization.          
+
+ Done. Writing the final summary.                      
+
+ Fixed and verified. The live page at http://localhost:8080 now renders the filter bar with the correct counts — you can see it in the served HTML:                                                                         
+
+ ```html                                               
+   <a ... href="/?tag=spicy">spicy</a><small class="count" ...>3</small>                                      
+ ```                                                   
+
+ (My earlier grep missed it only because the dev inspector injects data-* attributes between the elements.)   
+
+ What was wrong                                        
+
+ In src/demo/main.clj, the tag counts were cached in a defonce atom:                                          
+
+ ```clojure                                            
+   (defonce tag-counts (atom nil))                     
+   (defn counts []                                     
+     (or @tag-counts (reset! tag-counts (frequencies (mapcat :tags recipes)))))                               
+ ```                                                   
+
+ - recipes is a plain def, so when the watcher reloaded the namespace after your Okonomiyaki edit, the new data took effect.                                                                                                
+ - But defonce atoms survive namespace reloads — tag-counts kept the counts computed on the very first request, before the tag existed (spicy → 2).                                                                         
+ - And counts short-circuited on that stale value ((or @tag-counts ...)), so it never recomputed. I confirmed this in your running process: cache said spicy 2, actual recipes said spicy 3.                                
+
+ The fix                                               
+
+ Removed the cache entirely; counts now derives straight from recipes on every call (src/demo/main.clj):      
+
+ ```clojure                                            
+   (defn counts                                        
+     "How many recipes carry each tag, for the filter bar. Computed from                                      
+     `recipes` on every call, so the counts always match the recipes — even                                   
+     when `recipes` changes under a running process (an edited file, a                                        
+     namespace reload), where a cache would go stale." 
+     []                                                
+     (frequencies (mapcat :tags recipes)))             
+ ```                                                   
+
+ Counts can no longer drift from the recipes by construction. With 8 recipes the per-request cost is nothing; if the dataset ever grows big enough to matter, the right fix is a cache with real invalidation, not a "keep  
+ forever" one.                                         
+
+ Verification                                          
+
+ - Running app, no restart: the watcher auto-reloaded demo.main within ~200ms of the save; (demo.main/counts) in your process now returns spicy → 3, and the served page shows 3 next to spicy (and ?tag=spicy correctly    
+   lists all three recipes).                           
+ - After restart: a fresh JVM (clojure -M -e "(require 'demo.main) (demo.main/counts)", the same load path as clojure -M -m demo.main) computes spicy → 3 from source and renders 3 in the filter bar.                      
+
+ One footnote: the old tag-counts var still exists in the current process (Clojure's load-file doesn't remove vars deleted from a file), but nothing references it and it disappears on the next restart.                   
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑29k ↓9.1k R154k CH51.8% 37.4%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

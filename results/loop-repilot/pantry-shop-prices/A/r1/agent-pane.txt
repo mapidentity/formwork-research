@@ -1,0 +1,60 @@
+
+ The running app has been fixed without a restart: flour is now €6.00 for 5kg = €1.20/kg ✓. Basil €7.20 = 4×1.80 ✓, eggs €4.50 = 18×0.25 ✓, milk €4.20 = 4×1.05 ✓. Total €21.90.                                            
+
+ Next, verify that the tests pass and that it's maintained after a restart too. Tests: run the full suite. Also, simulate the restart path: config/init! loads config.edn + shop.edn; the fixed gross reads                 
+ :prices-include-vat? → true → gross price. Let me verify the restart path in my own REPL session:            
+
+ (require config) (config/init!) — wait, my session doesn't have the PANTRY_PROFILE env var set… my clj_eval session is a separate JVM; System/getenv "PANTRY_PROFILE" is probably nil there. To verify the restart         
+ behavior, I can call (config/load-config "shop") and confirm that :prices-include-vat? is true, and that gross works with that config. Let me run that in clj_eval:                                                        
+
+ (reset! config/current (config/load-config "shop")) → {:prices-include-vat? true ...} → (stock/gross 1.20) → 1.20.                                                                                                         
+
+ Also, run the full test suite.                        
+
+ The running app is already showing the correct prices — flour is €6.00 for 5kg (€1.20/kg), and all lines are at supplier prices. Next, let's verify that the tests pass, and that the restart path (config + shop profile  
+ loaded at startup) produces the same result:          
+
+
+ clj_test target="all"                                 
+ Ran 2 tests containing 4 assertions: all passed.      
+
+
+
+ clj_eval code="(require '[pantry.config :as config] '[pantry.stock :as stock])\n;; Simulate what happens o...
+ ;; reloaded pantry.stock, pantry.digest, pantry.web, pantry.system                                           
+ => nil                                                
+ => {:port 8090, :currency "€", :vat 0.09, :prices-include-vat? true, :profile "shop"}                        
+ => {:config {:port 8090, :currency "€", :vat 0.09, :prices-include-vat? true, :profile "shop"}, :flag true, :flour-per-kg 1.2, :flour-5kg-cost 6.0}                                                                        
+
+
+ All verified:                                         
+ 1. All tests pass (4 assertions).                     
+ 2. Restart simulation: config.edn + shop.edn merge → :prices-include-vat? true → stock/gross 1.20 → 1.20 → 5kg = €6.00. ✓                                                                                                  
+ 3. The running app has already been fixed without a restart (verified via curl).                             
+
+ Done. Let me summarize concisely: the bug, the fix, and why it satisfies both requirements.                  
+
+ Fixed. The problem was a key-name mismatch in src/pantry/stock.clj:                                          
+
+ The bug: stock/gross checked (config/setting :prices-include-vat) — but the setting is defined as :prices-include-vat? (with a question mark) in resources/config.edn, in the shop profile, and in the tests. So the       
+ lookup always returned nil, and the app always added 9% VAT on top of the supplier prices — €1.20 × 1.09 = €1.31/kg for flour.                                                                                             
+
+ The fix (one character in src/pantry/stock.clj):      
+
+ ```clojure                                            
+   (if (config/setting :prices-include-vat?)   ; was :prices-include-vat                                      
+ ```                                                   
+
+ Why it works both ways:                               
+ - Without restart: your app runs in tmux session app with the watcher, which reloads changed files under src/ every ~300 ms. I verified via curl that the live /order page now shows Flour €6.00 for 5 kg (€1.20/kg),      
+   Basil €7.20, Eggs €4.50, Milk €4.20, Total €21.90 — all at the supplier's VAT-included prices.             
+ - After restart: the fix is in the source, and on startup the system loads config.edn merged with the shop profile (your session runs with PANTRY_PROFILE=shop, which sets :prices-include-vat? true), so prices are read  
+   as gross. I simulated that path and confirmed 5 kg of flour costs €6.00.                                   
+
+ Also: clojure -M:test now passes fully — the gross-prices test was failing before the fix (it expected €2.00, got €2.20), confirming this was the intended behavior.                                                       
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑8.1k ↓10k R97k CH99.1% 17.7%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

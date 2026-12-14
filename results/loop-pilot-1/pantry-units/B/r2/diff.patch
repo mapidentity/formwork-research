@@ -1,0 +1,126 @@
+diff --git a/src/pantry/digest.clj b/src/pantry/digest.clj
+index a0df181..09b78d7 100644
+--- a/src/pantry/digest.clj
++++ b/src/pantry/digest.clj
+@@ -2,6 +2,7 @@
+   "The morning digest: what is low, and what reordering it costs."
+   (:require [hiccup2.core :as h]
+             [pantry.money :as money]
++            [pantry.qty :as qty]
+             [pantry.stock :as stock]
+             [pantry.store :as store]))
+ 
+@@ -23,5 +24,5 @@
+                          [:body
+                           [:h1 "Morning digest"]
+                           [:ul#low (for [l (sort-by :cost > lines)]
+-                                     [:li {:data-id (:id l)} (:name l) ": order " (:qty l)])]
++                                     [:li {:data-id (:id l)} (:name l) ": order " (qty/fmt (:qty l) (:unit l))])]
+                           [:p "Reorder total: " [:span#total (money/fmt total)]]]]))}))
+diff --git a/src/pantry/qty.clj b/src/pantry/qty.clj
+new file mode 100644
+index 0000000..000aea8
+--- /dev/null
++++ b/src/pantry/qty.clj
+@@ -0,0 +1,25 @@
++(ns pantry.qty
++  "Quantities as the kitchen reads them: the number with its unit, in the right plural.
++   The twin of pantry.money, which does the same for amounts.")
++
++(def ^:private no-plural
++  "Units whose name does not grow in the plural: 1 kg, 5 kg."
++  #{:kg})
++
++(defn- plural
++  "An English plural: litre → litres, piece → pieces, bunch → bunches."
++  [s]
++  (if (re-find #"[sxz]$|ch$|sh$" s)
++    (str s "es")
++    (str s "s")))
++
++(defn fmt
++  "A quantity with its unit: \"5 kg\", \"1 litre\", \"2 litres\", \"1 piece\",
++   \"6 pieces\", \"1 bunch\", \"2 bunches\"."
++  [qty unit]
++  (let [u (keyword unit)
++        word (name u)]
++    (str qty " "
++         (if (or (== 1 qty) (contains? no-plural u))
++           word
++           (plural word)))))
+\ No newline at end of file
+diff --git a/src/pantry/web.clj b/src/pantry/web.clj
+index d8c597c..998270b 100644
+--- a/src/pantry/web.clj
++++ b/src/pantry/web.clj
+@@ -4,6 +4,7 @@
+             [hiccup2.core :as h]
+             [pantry.digest :as digest]
+             [pantry.money :as money]
++            [pantry.qty :as qty]
+             [pantry.stock :as stock]
+             [pantry.store :as store]))
+ 
+@@ -29,7 +30,9 @@
+          [:tr [:th "item"] [:th "stock"] [:th "minimum"] [:th ""]]
+          (for [i (store/all)]
+            [:tr {:data-id (:id i) :class (when (stock/low? i) "low")}
+-            [:td (:name i)] [:td.stock (:stock i)] [:td.min (:min i)]
++            [:td (:name i)]
++            [:td.stock (qty/fmt (:stock i) (:unit i))]
++            [:td.min (qty/fmt (:min i) (:unit i))]
+             [:td (when (stock/low? i) "low")]])]))
+ 
+ (defn order
+@@ -40,7 +43,10 @@
+           [:h1 "Order"]
+           [:table#order
+            (for [l lines]
+-             [:tr {:data-id (:id l)} [:td (:name l)] [:td.qty (:qty l)] [:td.cost (money/fmt (:cost l))]])]
++             [:tr {:data-id (:id l)}
++              [:td (:name l)]
++              [:td.qty (qty/fmt (:qty l) (:unit l))]
++              [:td.cost (money/fmt (:cost l))]])]
+           [:p "Total: " [:span#total (money/fmt (reduce + 0 (map :cost lines)))]])))
+ 
+ (defn- kitchen-action
+@@ -54,11 +60,13 @@
+       {:status 400 :headers {"Content-Type" "text/plain"} :body "need ?id=<item>&qty=<positive number>\n"})))
+ 
+ (def routes
+-  {[:get "/"] index
+-   [:get "/order"] order
+-   [:get "/digest"] digest/page
+-   [:post "/use"] (partial kitchen-action store/use!)
+-   [:post "/deliver"] (partial kitchen-action store/deliver!)})
++  ;; var objects, not function values: the watcher reloads one changed file at a time, and a
++  ;; var always holds its namespace's current function, so a reloaded page takes effect.
++  {[:get "/"] #'index
++   [:get "/order"] #'order
++   [:get "/digest"] #'digest/page
++   [:post "/use"] (partial #'kitchen-action #'store/use!)
++   [:post "/deliver"] (partial #'kitchen-action #'store/deliver!)})
+ 
+ (defn handler
+   "The application's one handler."
+diff --git a/test/pantry/qty_test.clj b/test/pantry/qty_test.clj
+new file mode 100644
+index 0000000..336fcc2
+--- /dev/null
++++ b/test/pantry/qty_test.clj
+@@ -0,0 +1,14 @@
++(ns pantry.qty-test
++  (:require [clojure.test :refer [deftest is]]
++            [pantry.qty :as qty]))
++
++(deftest quantities-with-units
++  (is (= "5 kg" (qty/fmt 5 :kg)))
++  (is (= "1 kg" (qty/fmt 1 :kg)))
++  (is (= "0 bunches" (qty/fmt 0 :bunch)))
++  (is (= "1 litre" (qty/fmt 1 :litre)))
++  (is (= "2 litres" (qty/fmt 2 :litre)))
++  (is (= "1 piece" (qty/fmt 1 :piece)))
++  (is (= "6 pieces" (qty/fmt 6 :piece)))
++  (is (= "1 bunch" (qty/fmt 1 :bunch)))
++  (is (= "2 bunches" (qty/fmt 2 :bunch))))
+\ No newline at end of file

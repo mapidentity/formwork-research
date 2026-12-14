@@ -1,0 +1,27 @@
+diff --git a/src/myapp/recipe/core.clj b/src/myapp/recipe/core.clj
+index 3bd0f77..d353f14 100644
+--- a/src/myapp/recipe/core.clj
++++ b/src/myapp/recipe/core.clj
+@@ -100,8 +100,20 @@
+   sort before its same-title predecessor's. `eid` is the datom's own entity id,
+   so it never disagrees. Callers keep the cursor opaque (see the handler)."
+   [db after ^long limit]
+-  (let [datoms (->> (d/index-range db :recipe/title (:recipe/title after) nil)
+-                    (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))
++  (let [after-title (:recipe/title after)
++        after-eid (:eid after)
++        ;; Drop datoms at or before the cursor IN INDEX ORDER: a lower title,
++        ;; or an equal title whose eid is at or before the cursor's — the AVET
++        ;; index yields equal titles in ascending eid order, so that is exactly
++        ;; where the cursor row sits. Comparing the title alone would drop every
++        ;; same-title sibling of the cursor row, silently skipping recipes that
++        ;; share the last title on a page (and ending the catalog at the tie).
++        at-or-before-cursor?
++        (fn [d]
++          (let [c (compare (:v d) after-title)]
++            (or (neg? c) (and (zero? c) (<= (long (:e d)) (long after-eid))))))
++        datoms (->> (d/index-range db :recipe/title after-title nil)
++                    (drop-while (fn [d] (and after (at-or-before-cursor? d))))
+                     (take (inc limit)))
+         page (vec (take limit datoms))]
+     {:recipes (mapv #(db/pull* db pull-pattern (:e %)) page)

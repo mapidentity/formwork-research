@@ -1,0 +1,60 @@
+ ... (28 earlier lines, ctrl+o to expand)              
+ +                 (and after (<= (compare [(:v d) (:e d)] [(:recipe/title after) (:eid after)]) 0))))        
+ +             (take (inc limit)))                     
+          page (vec (take limit datoms))]              
+      {:recipes (mapv #(db/pull* db pull-pattern (:e %)) page)                                                
+       :next (when (> (count datoms) limit)            
+
+ Took 0.0s                                             
+
+
+ The final diff is clean — one file, minimal changes (zprint reformatted the let into the multi-line style I used before, but that's zprint's canonical form).                                                              
+
+ All verified:                                         
+ - Live app (no restart required): hot reload detected the change, HTTP-verified both pages.                  
+ - After restart: the fix is in the source, and compile-strict passes from a clean target.                    
+ - All gates: reformat/lint clean, 174 tests pass, compile-strict OK.                                         
+
+ Done. Writing the summary.                            
+
+ Fixed. Here's the full picture:                       
+
+ Root cause                                            
+
+ browse-page in src/myapp/recipe/core.clj keyset-paginates the catalog on (title, eid) — the order the :recipe/title AVET index yields datoms in — but its skip predicate compared only the title:                          
+
+ ```clojure                                            
+   (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))                            
+ ```                                                   
+
+ d/index-range starts inclusively at the cursor's title, so page 2's seek to "Zuppa Toscana" returned both same-title datoms (Alice's eid …456, then Bob's eid …458). The predicate dropped every datom whose title was <=  
+ the cursor's — including Bob's row that sorts after the cursor. With page size 12 and 13 recipes, Alice's Zuppa Toscana landed as the last card of page 1, the cursor pointed at it, page 2 came back empty, and Bob's     
+ recipe vanished from the catalog.                     
+
+ The repo already knew this class of bug — browse-page-tiebreaks-equal-titles in the test suite describes exactly it and was failing before the fix, as was the behavior you reported.                                      
+
+ The fix                                               
+
+ One file, src/myapp/recipe/core.clj: the predicate now compares the full keyset pair, which is precisely the form chapters/48-pagination.md documents as the fix — a datom is skipped only while it sorts at-or-before the 
+ cursor in (title, eid) order:                         
+
+ ```clojure                                            
+   (and after (<= (compare [(:v d) (:e d)] [(:recipe/title after) (:eid after)]) 0))                          
+ ```                                                   
+
+ plus a docstring paragraph naming the failure mode.   
+
+ Verification                                          
+
+ - Live, no restart — the hot-reload watcher loaded the edit into the running process (it even refused my first attempt, which had unescaped quotes in the docstring — a good sign the guard works). Over HTTP: page 1 ends 
+   with Alice's Zuppa Toscana, page 2 shows Bob's (bob@myapp.lan), no further page; a full cursor sweep yields 13 distinct recipes with both Zuppa rows.                                                                    
+ - After restart — the fix is in source; clojure -T:build compile-strict passes from a clean target/ with zero myapp warnings (it caught a boxed-math regression mid-fix; the vector-compare form is clean).                
+ - Gates — ./reformat && ./lint: 0 warnings; full unit suite: 174 tests / 583 assertions pass, including the previously failing tie-break test.                                                                             
+
+ git status shows exactly one changed file. The two dev/ files that ./reformat also touched are pre-existing zprint drift, unrelated to this fix — I reverted them to keep the diff focused.                                
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑33k ↓42k R2.5M CH99.3% 77.2%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

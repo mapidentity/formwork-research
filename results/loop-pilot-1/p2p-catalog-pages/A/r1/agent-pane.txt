@@ -1,0 +1,60 @@
+
+ 2. Fix: The skip now uses the full (title, eid) keyset, matching the AVET index's ordering: drop when title < cursor-title, or when title == cursor-title AND eid <= cursor-eid. The (long ...) coercion keeps the eid     
+    comparison primitive (strict compile gate).        
+
+ 3. Verification:                                      
+     - Previously failing browse-page-tiebreaks-equal-titles test → now passes (that test was already committed to capture exactly this bug).                                                                               
+     - Full unit suite: 174 tests / 583 assertions, 0 failures.                                               
+     - ./reformat && ./lint: 0 warnings.               
+     - compile-strict from a fresh target/: OK, zero myapp warnings.                                          
+     - Live dev server (hot-reloaded, no restart): page 1 ends with Alice's Zuppa Toscana + Next cursor; page 2 now shows "Zuppa Toscana by Bob"; full crawl = 13 unique cards, no duplicates or missing items; Bob's       
+       detail page also renders.                       
+     - e2e: 10 pass, 3 fail — the same 3 fail even with untouched code (pre-existing issue, unrelated: observability beacon + 2 form/preview tests).                                                                        
+     - Persists after restart too: the fix is in source; a fresh startup loads it (strict compile proves it compiles cleanly from a clean target).                                                                          
+
+ 4. Notes to report:                                   
+     - ./reformat also normalized two dev/ files that had been committed unformatted (zprint output; kept since the gate's first command produces them).                                                                    
+     - Dev DB is datomic:mem — a JVM restart wipes it and reseeds demo data, so Alice's/Bob's recipes themselves don't survive a restart in this environment (that's the dev setup, not the fix). The fix itself persists.  
+     - Installed @playwright/test via npm i --no-save (node_modules is gitignored) to run the e2e gate.       
+
+ Now I'll write the final summary. Concise and complete.                                                      
+
+ Done. Everything is verified. Summary:                
+
+ The bug                                               
+
+ src/myapp/recipe/core.clj — browse-page paginates by the keyset (title, eid), but the skip logic only compared the title:                                                                                                  
+
+ ```clojure                                            
+   (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))                            
+ ```                                                   
+
+ When a datom's title equals the cursor's title, compare returns 0 and the row is dropped — including rows whose eid sorts after the cursor's. Alice's Zuppa Toscana was the 12th (last) recipe on page 1, so the cursor    
+ sat on her row; the skip then dropped Bob's row too, because it shared the title. Page 2 rendered empty. The AVET index itself was correct ([["Zuppa Toscana" ...456] ["Zuppa Toscana" ...458]] — Bob's comes right after  
+ the cursor); only the skip predicate was wrong.       
+
+ The repo even had a committed test for this exact case — browse-page-tiebreaks-equal-titles — and it was failing in the WIP state.                                                                                         
+
+ The fix                                               
+
+ The skip now uses the same keyset the cursor carries, matching the index's (value, eid) order: drop while title < cursor-title, or title == cursor-title && eid <= cursor-eid. The (long ...) coercions keep the eid       
+ comparison primitive so the strict-AOT gate passes.   
+
+ Verification (drilled, not claimed)                   
+
+ - Unit: the previously-failing tiebreak test passes; full suite 174 tests / 583 assertions, 0 failures       
+ - ./reformat && ./lint: 0 warnings; compile-strict from a fresh target/: OK, zero myapp warnings             
+ - Live, no restart (watcher hot-reloaded the file): page 1 unchanged (ends with Alice's, Next cursor intact); page 2 now shows "Zuppa Toscana by Bob"; full crawl = 13 distinct cards, no dupes, no gaps; Bob's detail     
+   page renders                                        
+ - Persists across restart: the fix is in source, not a runtime patch (strict compile proves it builds clean from scratch)                                                                                                  
+ - e2e: 10 passed, 3 failed — I re-ran the suite against stashed (pristine) code and got the identical 3 failures, so they're pre-existing and unrelated (observability beacon + two form/preview specs). Playwright wasn't 
+   installed here; I added @playwright/test via npm i --no-save (node_modules is gitignored).                 
+
+ Two notes: ./reformat also normalized two dev/ files that were committed unformatted (formatter output; I kept them since the gate's first command produces exactly that). And the dev database is datomic:mem:// — a JVM  
+ restart wipes and reseeds it, so the demo recipes themselves won't survive a restart in this environment; the fix will.                                                                                                    
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑109k ↓41k R3.7M CH98.7% 38.2%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

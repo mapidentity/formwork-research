@@ -1,0 +1,1 @@
+Quantities are bare numbers everywhere ("5"). Please show them with their unit on the pantry page (stock and minimum), on the order page and in the digest, like "5 kg", "1 litre", "2 litres", "1 piece", "6 pieces", "1 bunch", "2 bunches".

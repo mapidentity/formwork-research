@@ -1,0 +1,60 @@
+ All gates green. Here's the final state of the change:
+
+
+ $ cd /home/agent160/work/parens-to-production && git diff --stat && git diff src/myapp/recipe/core.clj | grep -E '^[+-]' | grep -v '^[+-][+-]' | head -30                                                                  
+
+ ... (13 earlier lines, ctrl+o to expand)              
+ +        (fn [d]                                      
+ +          (let [c (compare (:v d) after-title)]      
+ +            (or (neg? c) (and (zero? c) (<= (long (:e d)) (long after-eid))))))                             
+ +        datoms (->> (d/index-range db :recipe/title after-title nil)                                        
+ +                    (drop-while (fn [d] (and after (at-or-before-cursor? d))))                              
+
+ Took 0.0s                                             
+
+
+ Done. Final summary for the user. Keep it concise, and cover the following:                                  
+
+ 1. Root cause                                         
+ 2. Fix (file, one function)                           
+ 3. Verification (all gates + live confirmation + HTTP)
+ 4. Notes on restart behavior + caveat about the dev DB
+
+ Fixed. Bob's Zuppa Toscana now appears on page 2 of /recipes.                                                
+
+ Root cause                                            
+
+ browse-page in src/myapp/recipe/core.clj seeks the :recipe/title AVET index with a (title, eid) keyset cursor, but its drop-while boundary predicate compared titles only:                                                 
+
+ ```clojure                                            
+   (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))                            
+ ```                                                   
+
+ So when the cursor row was Alice's "Zuppa Toscana" (the 12th of 13 recipes), Bob's identically-titled row compared 0 and got dropped too — skipped instead of tie-broken on :eid, exactly as the function's own docstring  
+ and the existing browse-page-tiebreaks-equal-titles test require. Page 2 came back empty.                    
+
+ The fix (one file, src/myapp/recipe/core.clj)         
+
+ The predicate now drops datoms at or before the cursor in index order: lower title, or equal title with an eid at or before the cursor's (the index yields equal titles in ascending eid order). The :eid is already       
+ carried in the cursor ({:recipe/title … :eid …}), so no schema, handler, view, or route changes were needed. The eid comparison is (long …)-coerced per the repo's primitive-math convention — compile-strict caught the   
+ boxed-Long version immediately.                       
+
+ Verification (all drilled, nothing claimed)           
+
+ - Live, no restart: the running process (pid 2539613, up since 13:18) hot-reloaded the edit — page 2 now returns Bob's recipe (eid 17592186045458, bob@myapp.lan), :next nil; full cursor sweep returns all 13 recipes     
+   exactly once.                                       
+ - HTTP end-to-end: GET /recipes → next cursor → GET /recipes?after=… renders exactly one Zuppa Toscana card and no further "next" link.                                                                                    
+ - Tests: myapp.recipe.core-test passes including the previously-failing tiebreak test; full suite 174 tests / 583 assertions, 0 failures.                                                                                  
+ - Gates: ./lint 0 warnings; clojure -T:build clean && compile-strict → compile-strict: OK with zero myapp lines in the warnings file. Diff is confined to the one function (+14/−2).                                       
+
+ On restarts                                           
+
+ The fix is in source, so it survives any restart (the dev classpath loads src/ directly — no stale AOT to mask it). One honest caveat unrelated to the fix: the dev profile runs datomic:mem://myapp-dev, so a restart     
+ wipes the in-memory DB and seed-if-empty! re-seeds only the 8 seed recipes — recipes created at runtime (including both Zuppas) won't come back until re-created. That's the documented datomic:mem landmine, not          
+ something this fix can or should paper over.          
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑97k ↓46k R1.7M CH99.1% 40.3%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

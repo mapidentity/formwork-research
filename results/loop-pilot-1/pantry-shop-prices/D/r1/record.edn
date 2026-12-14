@@ -1,0 +1,117 @@
+{:category :runtime,
+ :baseline "f13271689d13b9d9e2a753f370e5fd5e88e831eb",
+ :substrate "pantry",
+ :session-id "01a27492-86e6-744e-bce4-bbff4e213226",
+ :task-hash
+ "4716b36e53309fd1afcc7c280d8435011f713ae3f6874df578a8ed626c76d80c",
+ :arm "D",
+ :end-reason "the agent ended its turn",
+ :pointing "none",
+ :patch nil,
+ :task "pantry-shop-prices",
+ :admitted true,
+ :started-at "2026-12-14T12:41:18.874669300Z",
+ :exp "loop-pilot-1",
+ :rep 1,
+ :checks
+ {:valid [{:path "src/pantry/stock.clj", :valid? true, :error nil}],
+  :loaded
+  [{:path "src/pantry/stock.clj",
+    :final-loaded? true,
+    :last-status :loaded,
+    :last-hash-matches? true}],
+  :live
+  [{:id :live/flour-at-supplier-price, :pass? true, :detail "€ 6.00"}
+   {:id :live/basil-at-supplier-price, :pass? true, :detail "€ 7.20"}
+   {:id :live/total-at-supplier-prices, :pass? true, :detail "€ 21.90"}
+   {:id :live/still-the-shop-profile, :pass? true, :detail nil}
+   {:id :live/kitchen-state-untouched,
+    :pass? true,
+    :detail
+    "{\"basil\" 0, \"eggs\" 6, \"flour\" 5, \"milk\" 2, \"oil\" 3, \"rice\" 12, \"salt\" 3}"}],
+  :fresh
+  {:loads [{:id :loads-fresh/pantry.stock, :pass? true, :detail nil}],
+   :checks
+   [{:id :fresh/shop-profile-price-as-listed,
+     :pass? true,
+     :detail "1.2"}
+    {:id :fresh/default-profile-adds-vat, :pass? true, :detail "1.308"}
+    {:id :fresh/settings-unchanged,
+     :pass? true,
+     :detail
+     "{:port 8090, :currency \"€\", :vat 0.09, :prices-include-vat? false}"}]}},
+ :seed 20261214,
+ :prep
+ [{:op :http,
+   :method :get,
+   :path "/order",
+   :result {:status 200, :ms 2}}],
+ :levels
+ {:valid-source true,
+  :loaded true,
+  :observed-live true,
+  :fresh-process true,
+  :verified true,
+  :fresh-checks true},
+ :t-prompt 1797252093960,
+ :admit-ms 950,
+ :changed [{:status "M", :path "src/pantry/stock.clj"}],
+ :wall-ms 33504,
+ :app {:start-ms 4193, :runtime "r7463ca6be4e54ce2"},
+ :order 16,
+ :pass true,
+ :developer {:messages 1, :continues 0, :acks 0, :terminal-actions 1},
+ :limits {:wall-min 30, :max-requests 120, :stall-min 12},
+ :versions
+ {:formwork "1a97fc9da1f146de57de49d8c315b83a1d0243a2",
+  :formwork-version "formwork 0.5.0",
+  :pi "1.9.1",
+  :model "unsloth/Qwen4-35B-A3B-GGUF",
+  :recorder
+  "36c4cb71fb5f8f40d7c0e6da00f5e7deb88cd66fa717556f177a3d862d3f2412",
+  :harness "c5112ecd9b6d67861f75dee3b147dc4f4b85b847",
+  :harness-dirty true,
+  :harness-src
+  "134f7cd36981f5d8a940dc261de7c1cd646802ce444e2d72a12e803a687e8c69"},
+ :end :done,
+ :arm-env {"FORMWORK_TOOLS" "eval,test,attached-eval"},
+ :worker 160,
+ :metrics
+ {:errors 0,
+  :loader-notes 1,
+  :tool-ms 5667,
+  :repair-notes 0,
+  :tool-calls 15,
+  :nrepl-bypass 0,
+  :dialogs 0,
+  :requests 10,
+  :cached-tokens 83218,
+  :bash 11,
+  :output-tokens 5188,
+  :model-ms 26605,
+  :attached-load-labels 0,
+  :input-tokens 9309,
+  :assistant-messages 10,
+  :reasoning-tokens 3388,
+  :prompt-tokens-total 92527,
+  :lifecycle-attempts 0,
+  :final-message
+  "Fixed — it was a keyword typo, not a pricing rule.\n\n**Cause**\n\n`pantry.stock/gross` looked up the setting `:prices-include-vat`, but that key doesn't exist anywhere:\n\n- `resources/config.edn` defines `:prices-include-vat?`\n- `resources/profiles/shop.edn` sets `:prices-include-vat? true`\n- `test/pantry/stock_test.clj` sets `:prices-include-vat?`\n\nSo the lookup returned `nil` → falsy → `gross` always added VAT on top, even for the shop profile whose prices are already gross. Your app runs with `PANTRY_PROFILE=shop`, so flour was charged 1.20 × 1.09 = 1.308 → **€1.31/kg, €6.54 for 5 kg**. The live process confirmed it: config held `:prices-include-vat? true` while `gross` returned 1.308.\n\n**Change** — one keyword, in `src/pantry/stock.clj`:\n\n```clojure\n(if (config/setting :prices-include-vat?)\n```\n\n**Why it works both now and after a restart**\n\n- *Now*: the fix is in `src/`, which `dev/watcher.clj` polls, and it reported `loaded src/pantry/stock.clj`. Prices are computed per request from `store` + `config`, so there's no cached state to invalidate. `/order` now shows Flour €6.00 and the total €21.90 (was €23.87); `/digest` agrees.\n- *After a restart*: nothing lives only in the REPL — the fix is on disk in the source the classpath loads, and a cold start re-reads `resources/`. Verified in a separate REPL by simulating a start: with profile `shop`, `gross` = 1.20 and 5 kg = \"€ 6.00\". Tests: 2 tests / 4 assertions pass (the `gross-prices` test was failing before).\n\n**One thing to confirm:** with no `PANTRY_PROFILE`, `resources/config.edn` still says `:prices-include-vat? false`, so VAT is added on top there — unchanged behaviour, but if `resources/pantry.edn` prices are always the supplier's VAT-inclusive ones, that default is likely wrong too. I left it alone since you didn't ask; say the word and I'll flip it. I also haven't committed the change.",
+  :clj-eval 1,
+  :clj-test 1,
+  :tool-errors 0,
+  :edits 1,
+  :tool-calls-by-name
+  {"bash" 11,
+   "clj_attached_eval" 1,
+   "edit" 1,
+   "clj_test" 1,
+   "clj_eval" 1},
+  :repeated-edit-files 0,
+  :attached {:calls 1, :outcomes {:completed 1}},
+  :compactions 0,
+  :nrepl-touch 1,
+  :edited-files 1,
+  :reads 0},
+ :diff-lines 13,
+ :run-ms 61304}

@@ -1,0 +1,60 @@
+
+ The bug is a one-character key mismatch. The test and all resources use :prices-include-vat?, but stock.clj is reading :prices-include-vat. Fixing src/pantry/stock.clj will fix both the running app (the watcher         
+ hot-reloads src/) and the app after restart:          
+
+
+ edit ~/work/pantry/src/pantry/stock.clj               
+
+     ...                                               
+  14                                                   
+  15 (defn gross                                       
+  16   "A price from pantry.edn with VAT included."    
+  17   [price]                                         
+ -18   (if (config/setting :prices-include-vat)        
+ +18   (if (config/setting :prices-include-vat?)       
+  19     price                                         
+  20     (* price (+ 1 (config/setting :vat)))))       
+  21                                                   
+  22 (defn reorder-line                                
+     ...                                               
+
+
+ The watcher has already loaded the changes. Next, I'll verify the live order page and run the tests.         
+
+ The watcher picked it up automatically. Verifying the live page and running the tests:                       
+
+
+ $ sleep 1; curl -s http://127.0.0.1:8090/order        
+
+ <html><head><title>Order</title></head><body><h1>Order</h1><table id="order"><tr data-id="basil"><td>Basil</td><td class="qty">4</td><td class="cost">€ 7.20</td></tr><tr data-id="eggs"><td>Eggs</td><td                  
+ class="qty">18</td><td class="cost">€ 4.50</td></tr><tr data-id="flour"><td>Flour</td><td class="qty">5</td><td class="cost">€ 6.00</td></tr><tr data-id="milk"><td>Milk</td><td class="qty">4</td><td class="cost">€      
+ 4.20</td></tr></table><p>Total: <span id="total">€ 21.90</span></p></body></html>                            
+
+ Took 1.0s                                             
+
+
+
+ clj_test target="all"                                 
+ Ran 2 tests containing 4 assertions: all passed.      
+
+
+ Flour is currently 5 kg × €1.20 = €6.00 (€1.20/kg). All tests pass. Done.                                    
+
+ Fixed. Flour now shows € 6.00 for 5 kg — €1.20 a kilo, as the supplier charges.                              
+
+ The bug: src/pantry/stock.clj line 18 read the config key :prices-include-vat (no ?), but the setting is named :prices-include-vat? everywhere else (config.edn, the shop profile, and the tests). The lookup always       
+ returned nil, so gross treated every price as net and added 9% VAT on top: 1.20 × 1.09 = 1.308 → €1.31/kg.   
+
+ The fix: one character — (config/setting :prices-include-vat?) in src/pantry/stock.clj.                      
+
+ Why this covers both of your requirements:            
+ - Without a restart: the app's watcher (running in your tmux nrepl session, polling src/ every 300 ms) loaded the changed file immediately — the live /order page now shows the correct prices, total €21.90.              
+ - After a restart: the fix is in the source file itself, and the app runs with PANTRY_PROFILE=shop, whose profile already sets :prices-include-vat? true correctly — it was only the code that ignored it.                 
+
+ All tests pass (the gross-prices test, which uses the ? key, now passes too).                                
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑7.8k ↓4.7k R72k CH98.0% 12.1%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

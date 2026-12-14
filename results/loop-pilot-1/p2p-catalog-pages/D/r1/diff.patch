@@ -1,0 +1,28 @@
+diff --git a/src/myapp/recipe/core.clj b/src/myapp/recipe/core.clj
+index 3bd0f77..e8d9d3d 100644
+--- a/src/myapp/recipe/core.clj
++++ b/src/myapp/recipe/core.clj
+@@ -98,10 +98,20 @@
+   because that is exactly the order the AVET index yields datoms in. Tie-breaking
+   on the uuid would disagree with the index and skip a row whose uuid happened to
+   sort before its same-title predecessor's. `eid` is the datom's own entity id,
+-  so it never disagrees. Callers keep the cursor opaque (see the handler)."
++  so it never disagrees. The seek itself is title-only (the index ranges on the
++  title), so the re-read tie group is filtered here on the composite key: a datom
++  is skipped only when it sorts strictly BEFORE the cursor — same title AND a
++  lower-or-equal eid. A title-only `<=` would drop the whole tie group and skip
++  every same-title recipe after the cursor. Callers keep the cursor opaque
++  (see the handler)."
+   [db after ^long limit]
+-  (let [datoms (->> (d/index-range db :recipe/title (:recipe/title after) nil)
+-                    (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))
++  (let [after-title (:recipe/title after)
++        after-eid ^long (:eid after)
++        datoms (->> (d/index-range db :recipe/title after-title nil)
++                    (drop-while (fn [d]
++                                  (and after
++                                       (let [c (compare (:v d) after-title)]
++                                         (or (neg? c) (and (zero? c) (<= ^long (:e d) ^long after-eid)))))))
+                     (take (inc limit)))
+         page (vec (take limit datoms))]
+     {:recipes (mapv #(db/pull* db pull-pattern (:e %)) page)

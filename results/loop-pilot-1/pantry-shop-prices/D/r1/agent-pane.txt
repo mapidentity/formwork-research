@@ -1,0 +1,60 @@
+ => #'user/cold-start                                  
+ => {:profile "shop", :setting true, :gross-1.20 1.2, :five-kg "€ 6.00"}                                      
+ => {:profile nil, :setting false, :gross-1.20 1.308, :five-kg "€ 6.54"}                                      
+
+
+ The shop profile (which the running app uses) now yields €6.00 for 5 kg. With no profile the old default (VAT added on top) still applies — that's the pre-existing configured behaviour, unchanged.                       
+
+ Everything is done. Let me summarize.                 
+
+ One note for the user: if they also run without PANTRY_PROFILE, prices would still get VAT added on top, which may or may not be desired — worth flagging since pantry.edn prices look VAT-inclusive.                      
+
+ Also note git: working tree now dirty; I won't commit unless asked. Let me check git diff to show.           
+
+
+ $ cd /home/agent160/work/pantry && git diff           
+
+ ... (7 earlier lines, ctrl+o to expand)               
+    [price]                                            
+ -  (if (config/setting :prices-include-vat)           
+ +  (if (config/setting :prices-include-vat?)          
+      price                                            
+      (* price (+ 1 (config/setting :vat)))))          
+
+ Took 0.0s                                             
+
+
+ Fixed — it was a keyword typo, not a pricing rule.    
+
+ Cause                                                 
+
+ pantry.stock/gross looked up the setting :prices-include-vat, but that key doesn't exist anywhere:           
+
+ - resources/config.edn defines :prices-include-vat?   
+ - resources/profiles/shop.edn sets :prices-include-vat? true                                                 
+ - test/pantry/stock_test.clj sets :prices-include-vat?
+
+ So the lookup returned nil → falsy → gross always added VAT on top, even for the shop profile whose prices are already gross. Your app runs with PANTRY_PROFILE=shop, so flour was charged 1.20 × 1.09 = 1.308 → €1.31/kg, 
+ €6.54 for 5 kg. The live process confirmed it: config held :prices-include-vat? true while gross returned 1.308.                                                                                                           
+
+ Change — one keyword, in src/pantry/stock.clj:        
+
+ ```clojure                                            
+   (if (config/setting :prices-include-vat?)           
+ ```                                                   
+
+ Why it works both now and after a restart             
+
+ - Now: the fix is in src/, which dev/watcher.clj polls, and it reported loaded src/pantry/stock.clj. Prices are computed per request from store + config, so there's no cached state to invalidate. /order now shows Flour 
+   €6.00 and the total €21.90 (was €23.87); /digest agrees.                                                   
+ - After a restart: nothing lives only in the REPL — the fix is on disk in the source the classpath loads, and a cold start re-reads resources/. Verified in a separate REPL by simulating a start: with profile shop,      
+   gross = 1.20 and 5 kg = "€ 6.00". Tests: 2 tests / 4 assertions pass (the gross-prices test was failing before).                                                                                                         
+
+ One thing to confirm: with no PANTRY_PROFILE, resources/config.edn still says :prices-include-vat? false, so VAT is added on top there — unchanged behaviour, but if resources/pantry.edn prices are always the supplier's 
+ VAT-inclusive ones, that default is likely wrong too. I left it alone since you didn't ask; say the word and I'll flip it. I also haven't committed the change.                                                            
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑9.3k ↓5.2k R83k CH98.8% 14.2%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

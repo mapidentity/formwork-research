@@ -1,0 +1,75 @@
+diff --git a/src/pantry/digest.clj b/src/pantry/digest.clj
+index a0df181..44ec224 100644
+--- a/src/pantry/digest.clj
++++ b/src/pantry/digest.clj
+@@ -23,5 +23,5 @@
+                          [:body
+                           [:h1 "Morning digest"]
+                           [:ul#low (for [l (sort-by :cost > lines)]
+-                                     [:li {:data-id (:id l)} (:name l) ": order " (:qty l)])]
++                                     [:li {:data-id (:id l)} (:name l) ": order " (stock/fmt-qty (:unit l) (:qty l))])]
+                           [:p "Reorder total: " [:span#total (money/fmt total)]]]]))}))
+diff --git a/src/pantry/stock.clj b/src/pantry/stock.clj
+index 62d4ca2..92c7947 100644
+--- a/src/pantry/stock.clj
++++ b/src/pantry/stock.clj
+@@ -12,6 +12,15 @@
+   [{:keys [stock min]}]
+   (max 0 (- (* 2 min) stock)))
+ 
++(def ^:private plurals
++  "Unit names that change in the plural."
++  {:piece "pieces" :litre "litres" :bunch "bunches"})
++
++(defn fmt-qty
++  "A quantity spelled out with its unit: 1 litre, 2 litres, 5 kg, 6 pieces."
++  [unit qty]
++  (str qty " " (name (if (= 1 qty) unit (get plurals unit unit)))))
++
+ (defn gross
+   "A price from pantry.edn with VAT included."
+   [price]
+diff --git a/src/pantry/web.clj b/src/pantry/web.clj
+index d8c597c..e86356d 100644
+--- a/src/pantry/web.clj
++++ b/src/pantry/web.clj
+@@ -29,7 +29,9 @@
+          [:tr [:th "item"] [:th "stock"] [:th "minimum"] [:th ""]]
+          (for [i (store/all)]
+            [:tr {:data-id (:id i) :class (when (stock/low? i) "low")}
+-            [:td (:name i)] [:td.stock (:stock i)] [:td.min (:min i)]
++            [:td (:name i)]
++            [:td.stock (stock/fmt-qty (:unit i) (:stock i))]
++            [:td.min (stock/fmt-qty (:unit i) (:min i))]
+             [:td (when (stock/low? i) "low")]])]))
+ 
+ (defn order
+@@ -40,7 +42,7 @@
+           [:h1 "Order"]
+           [:table#order
+            (for [l lines]
+-             [:tr {:data-id (:id l)} [:td (:name l)] [:td.qty (:qty l)] [:td.cost (money/fmt (:cost l))]])]
++             [:tr {:data-id (:id l)} [:td (:name l)] [:td.qty (stock/fmt-qty (:unit l) (:qty l))] [:td.cost (money/fmt (:cost l))]])]
+           [:p "Total: " [:span#total (money/fmt (reduce + 0 (map :cost lines)))]])))
+ 
+ (defn- kitchen-action
+diff --git a/test/pantry/stock_test.clj b/test/pantry/stock_test.clj
+index a446dda..efbcbae 100644
+--- a/test/pantry/stock_test.clj
++++ b/test/pantry/stock_test.clj
+@@ -7,6 +7,15 @@
+   (is (= 4 (stock/reorder-qty {:stock 0 :min 2})))
+   (is (= 0 (stock/reorder-qty {:stock 12 :min 4}))))
+ 
++(deftest formatted-quantities
++  (is (= "1 litre" (stock/fmt-qty :litre 1)))
++  (is (= "2 litres" (stock/fmt-qty :litre 2)))
++  (is (= "5 kg" (stock/fmt-qty :kg 5)))
++  (is (= "1 piece" (stock/fmt-qty :piece 1)))
++  (is (= "6 pieces" (stock/fmt-qty :piece 6)))
++  (is (= "1 bunch" (stock/fmt-qty :bunch 1)))
++  (is (= "2 bunches" (stock/fmt-qty :bunch 2))))
++
+ (deftest gross-prices
+   (reset! config/current {:vat 0.1 :prices-include-vat? false})
+   (is (< (abs (- 2.2 (stock/gross 2.0))) 1e-9))

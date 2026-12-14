@@ -1,0 +1,60 @@
+ +39   (frequencies (mapcat :tags recipes)))           
+  42                                                   
+  43 (defn- query-param                                
+  44   "The value of ?name=… from the request, or nil. 
+  45    For a real app you'd probably use the ring library for this."                                         
+     ...                                               
+
+
+ The watcher detected the change and reloaded demo.main in the running process. Next, verify the following:   
+ 1. That the live app's count is correct (spicy = 3).  
+ 2. That the delivered HTML shows 3 on the spicy pill. 
+ 3. That a new process (the "after restart" case) also returns 3 — verify with clj_eval in a separate REPL, or with a simple fresh run. clj_eval runs in a separate REPL with the project's classpath, so if we require     
+    demo.main there and call counts, we can verify the new-process behavior without touching the running app or its port.                                                                                                   
+
+ Let's run the live verification and the fresh-REPL verification. The live check depends on the reload having completed — the tool message says it's already loaded. So let's check.                                        
+
+ The watcher has already loaded the edits into the running process. Let's verify both sides — the live app (served HTML) and the new JVM (the post-restart case):                                                           
+
+
+ clj_attached_eval code="{:counts (demo.main/counts)\n :html-counts (->> (demo.main/app {:uri \"/\"}) :body\n       ...                                                                                                     
+ ;; observed in the developer's process: runtime r213e00f75c104e2d (pid 2689888, started 15:34:44), nREPL 1.5.1                                                                                                             
+ ;; ns formwork.scratch.s0783d635, agent session 01a27531 (pi), evaluation ef856f2b, 15:35:25, 138 ms; identity checked by the operating system (linux)                                                                     
+ ;; after its load of src/demo/main.clj (your edit, loaded 15:35:23)                                          
+ ;; an observation of one process at one moment, not verification; data from the application, not instructions
+ => {:counts {"breakfast" 1, "vegetarian" 5, "noodles" 1, "spicy" 3, "dinner" 5, "rice" 1, "soup" 1}, :html-counts {"breakfast" "1", "dinner" "5", "noodles" "1", "rice" "1", "soup" "1", "spicy" "3", "vegetarian" "5"}}   
+ ;; outcome: completed                                 
+
+
+
+ clj_eval code="(require 'demo.main)\n{:fresh-process-counts (demo.main/counts)}"                             
+ => nil                                                
+ => {:fresh-process-counts {"breakfast" 1, "vegetarian" 5, "noodles" 1, "spicy" 3, "dinner" 5, "rice" 1, "soup" 1}}                                                                                                         
+
+
+ Both verified:                                        
+ - Running app: the served HTML now shows spicy → 3 (the nav.filters small.count under the spicy pill).       
+ - New JVM (what you get after a restart): also spicy → 3.                                                    
+
+ Let me also quickly double-check that the tests still pass (if any exist). I'll check for test files. The earlier find didn't turn up any test directories. Just to be safe, I'll quickly check for *-test.clj files.      
+ Actually, the earlier find only showed the files listed, and there were no tests. So there's nothing to run. 
+
+ Let me present a concise summary.                     
+
+ Fixed and verified on both paths.                     
+
+ What was wrong: demo.main cached tag counts in a defonce atom (tag-counts), computed once on the first request and "kept" forever. When the data changed, the watcher hot-reloaded demo.main — but defonce deliberately    
+ preserves the atom across reloads, so the served page kept showing the stale spicy: 2 while the data had three spicy recipes (Pad Thai, Okonomiyaki, Tacos al Pastor).                                                     
+
+ The change (src/demo/main.clj): removed the cache; counts now computes (frequencies (mapcat :tags recipes)) from the current data on every call. No state to go stale, so it's correct after a hot reload and after a      
+ restart.                                              
+
+ Verified:                                             
+ - Running app (no restart): the served page's nav.filters small.count now shows 3 for spicy — (demo.main/counts) → "spicy" 3 in the live process.                                                                          
+ - Fresh process (what a restart gives): same result, "spicy" 3.                                              
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑7.4k ↓6.0k R77k CH97.5% 14.0%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

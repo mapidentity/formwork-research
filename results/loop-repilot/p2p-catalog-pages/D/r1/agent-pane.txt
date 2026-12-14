@@ -1,0 +1,60 @@
+ - mdbook: unchanged (no chapters/ changes)            
+
+ Live app: hot-reloaded, verified at both the domain level and HTTP level: page 2 now serves Bob's Zuppa Toscana (uuid c3872338-...), and a full cursor sweep of /recipes yields all 13 unique recipes across 2 pages.      
+ Since the fix lives in source, it persists after restart as well.                                            
+
+ Writing the final summary. Keeping it concise.        
+
+ Fixed and verified. Summary:                          
+
+ The bug                                               
+
+ browse-page in src/myapp/recipe/core.clj — the public catalog's keyset pagination. Its cursor is a (title, eid) key (the docstring says the eid tie-break is mandatory, because that's the order the AVET index yields     
+ datoms in), but the drop-while predicate only compared the title:                                            
+
+ ```clojure                                            
+   (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))                            
+ ```                                                   
+
+ It dropped every datom with title <= cursor-title — including same-title rows after the cursor. With both recipes titled "Zuppa Toscana" and the page boundary between them (13 recipes, page size 12, Alice at position   
+ 12): page 2 seeks "Zuppa Toscana", drops both same-title rows, renders empty, and Bob's recipe became permanently unreachable. No data problem — both recipes were in the DB from the start.                               
+
+ The fix                                               
+
+ src/myapp/recipe/core.clj — the predicate now compares the full keyset:                                      
+
+ ```clojure                                            
+   (or (neg? c) (and (zero? c) (<= (long (:e d)) (long (:eid after)))))                                       
+ ```                                                   
+
+ Drop while title < T, or title == T and eid <= cursor-eid. The (long ...) unboxing keeps it primitive — compile-strict caught my first attempt (Numbers.lte boxed-math warning) and this satisfies it.                     
+
+ Tests                                                 
+
+ - The existing browse-page-tiebreaks-equal-titles was already red on this bug — now green.                   
+ - Added browse-page-equal-title-straddling-the-last-page (test/myapp/recipe/core_test.clj) reproducing the exact production shape: tie-group straddling the last page boundary at the end of the index.                    
+
+ Gates                                                 
+
+ ┌────────────────────────────────┬─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐                                                               
+ │ Gate                           │ Result                                                                                                                  │                                                               
+ ├────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                                                               
+ │ ./reformat && ./lint           │ 0 warnings (reformat also zprint-normalized dev/dev_reload.clj, dev/hot_reload.clj — formatting only, no token changes) │                                                               
+ ├────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                                                               
+ │ clojure -X:test                │ 175 tests, 587 assertions, 0 failures                                                                                   │                                                               
+ ├────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                                                               
+ │ compile-strict (clean target/) │ OK, zero myapp warnings                                                                                                 │                                                               
+ ├────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                                                               
+ │ npx playwright test            │ 10 pass; the 3 failures are pre-existing — I re-ran them with the fix stashed and got the identical 3                   │                                                               
+ └────────────────────────────────┴─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘                                                               
+
+ Your running app                                      
+
+ The change hot-reloaded (verified at both levels): page 2 now serves Bob's Zuppa Toscana (/recipes/c3872338-...), and a full cursor-walk of /recipes returns all 13 unique recipes across 2 pages. Since the fix is in     
+ source, it survives a restart too.                    
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑25k ↓42k R2.0M CH99.3% 63.4%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

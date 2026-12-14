@@ -1,0 +1,60 @@
+ - Digest: "4 bunches", "5 kg", "18 pieces", "4 litres" ✓                                                     
+
+ This is exactly the behavior right after a restart. Tests pass. The live server (no restart needed) has been verified with curl.                                                                                           
+
+ Finally, let's do a final check of the diff of the changed files to show to the user. Let's display the final state of the three modified source files (the relevant parts). Also, if it's a git repo, let's check git     
+ status/diff too.                                      
+
+ Fresh-process verification matches the live server exactly. Let me show the final diff:                      
+
+
+ $ cd /home/agent160/work/pantry && git diff 2>/dev/null || diff -u /dev/null /dev/null; git status --short 2>/dev/null                                                                                                     
+
+ ... (74 earlier lines, ctrl+o to expand)              
+    (is (< (abs (- 2.2 (stock/gross 2.0))) 1e-9))      
+  M src/pantry/digest.clj                              
+  M src/pantry/stock.clj                               
+  M src/pantry/web.clj                                 
+  M test/pantry/stock_test.clj                         
+
+ Took 0.0s                                             
+
+
+ All done. To summarize:                               
+
+ 1. Changes: Added pantry.stock/fmt-qty (with a private plurals map), used in the following places:           
+     - pantry.web/index — stock and minimum            
+     - pantry.web/order — quantity column              
+     - pantry.digest/page — "order X" line             
+ 2. Hot reload: The running app (tmux app, JVM 2628037) picked it up via the file watcher without a restart. Because the watcher loads files in path order (digest.clj comes before stock.clj), and a reference to a        
+    function that doesn't yet exist is a compile error, I edited in two phases: first stock.clj (confirmed loaded via formwork's load report), then web.clj + digest.clj. All three loads reported :status :loaded.         
+    Verified with curl on 8090.                        
+ 3. After restart: The source on disk is the single source of truth. Verified in a new process: the test suite passes (11 assertions including the new formatted-quantities), and the handler in a new JVM produces the     
+    same output.                                       
+
+ One caveat worth mentioning: "0 bunches" for Basil (the plural form for 0 — correct English).                
+
+ Done. Quantities now carry their units everywhere, live and on restart.                                      
+
+ The change (4 files):                                 
+ - src/pantry/stock.clj — new stock/fmt-qty with a private plurals map (:piece→pieces, :litre→litres, :bunch→bunches; :kg stays "kg" for any count). 1 → singular ("1 litre"), otherwise plural ("2 litres", "6 pieces", "2 
+   bunches").                                          
+ - src/pantry/web.clj — pantry page renders stock and minimum through it; order page renders the qty column through it.                                                                                                     
+ - src/pantry/digest.clj — digest lines render "order 4 bunches" etc.                                         
+ - test/pantry/stock_test.clj — new formatted-quantities test covering all the cases you listed.              
+
+ Verified on the running app, without a restart. Your app (tmux session app, JVM on port 8090) reloads through dev/watcher.clj, which has two quirks that shaped how I made the edit: it loads changed files in path order  
+ (digest.clj before stock.clj), and it never reloads namespaces that merely use a changed file. A call to a function that doesn't exist yet is a compile error — so editing all three files at once would have left /digest 
+ failing to load. Instead I did it in two phases:      
+ 1. Added fmt-qty to pantry.stock first; waited for the watcher to load it (confirmed via formwork's load report: :status :loaded).                                                                                         
+ 2. Then switched the three call sites; both files loaded cleanly in the same batch.                          
+
+ curl on the live server now shows e.g. Flour | 5 kg | 5 kg, Milk | 2 litres | 3 litres, order line Basil | 4 bunches, digest Basil: order 4 bunches. (Basil's "0 bunches" is the plural for zero — standard usage.)        
+
+ Verified for after a restart: the source on disk is the single source of truth; a fresh JVM compiled from it produced identical output, and the test suite passes (3 tests, 11 assertions).                                
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑21k ↓24k R620k CH97.3% 44.5%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

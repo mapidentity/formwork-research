@@ -1,0 +1,60 @@
+  17 (deftest reorder-quantity                         
+  18   (is (= 4 (stock/reorder-qty {:stock 0 :min 2})))
+  19   (is (= 0 (stock/reorder-qty {:stock 12 :min 4}))))                                                     
+     ...                                               
+
+
+ Wait, that auto-fix might have broken the parenthesis balance. Let me read the test file and check.          
+
+
+ read ~/work/pantry/test/pantry/stock_test.clj         
+
+
+ The file looks fine — the let form closes with )))): (is ...) ) closes the let, ) closes the deftest. Let me count: (deftest ... (let [...] (is ...)))) — the line ends with )))): the first ) closes is, the second       
+ closes let… wait, (is (= ...) (map ...)) — the closing parens are: ) for map, ) for is… let me count the end of line 14: (stock/reorder-list [item])))))) — hmm, there are 5 closing parens at the end: item] closes the   
+ vector, then ) closes the map call… actually (map #(select-keys % [:id :qty]) (stock/reorder-list [item])) — the ) after [item] closes the (stock/reorder-list call… no wait: (stock/reorder-list [item]) — the ) after    
+ [item] closes that call. Then ) closes map. Then ) closes is. Then ) closes let. Then ) closes deftest. So ])))))) — the text is [item])))))) = after [item]: ) reorder-list, ) map, ) is, ) let, ) deftest. That's 5. The 
+ line reads as ...reorder-list [item])))))) — yeah, 5 closing parens. Correct.                                
+
+ Running the tests.                                    
+
+ The file is balanced and correct. Running the tests:  
+
+
+ clj_test target="pantry.stock-test"                   
+ Ran 4 tests containing 8 assertions: all passed.      
+
+
+ All tests pass. Next, about "after restart": the app loads from src/ on the classpath (confirmed with ps: -classpath dev:src:resources:...), and there are no compiled artifacts or jars involved, so a restart will pick  
+ up the same source. The watcher has already confirmed the live reload ("loaded src/pantry/stock.clj as you left it"), and I've verified the running HTTP endpoint too.                                                     
+
+ One more sanity check: verify that the index page marks flour as low (already confirmed above: <td>low</td>). Also confirm that the running process still reflects the fix after the watcher reload — the edit tool        
+ reported that the watcher loaded it, and curl confirmed it.                                                  
+
+ Just to be safe, should I also run the full test suite? The only tests are stock_test. No problem.           
+
+ Let me summarize.                                     
+
+ All done. Summary:                                    
+
+ The bug: low? in src/pantry/stock.clj used (< stock min), so an item exactly at its minimum wasn't considered low. Since /order and /digest are both built on low? (via reorder-list), that one predicate caused all three 
+ symptoms.                                             
+
+ The fix: changed it to (<= stock min) (and updated the docstring). Flour (5 kg stock, 5 kg min) is now low everywhere:                                                                                                     
+
+ - / — Flour's row now has the low class and "low" marker (verified with curl on the running app)             
+ - /order — Flour now appears with qty 5, €6.54        
+ - /digest — Flour now appears in the low list         
+
+ Tests: added low-at-minimum and at-minimum-is-ordered to test/pantry/stock_test.clj; all 4 tests / 8 assertions pass.                                                                                                      
+
+ Live without restart: confirmed — the project's file watcher (running inside the app, pid 2456669) picked up the change immediately ("loaded src/pantry/stock.clj as you left it"), and the HTTP endpoints above show the  
+ new behavior on the already-running server.           
+
+ After restart: nothing else needed — the app's classpath is dev:src:resources (no compiled jars or cached copies of the code), so a restart loads the same fixed source from src/pantry/stock.clj.                         
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑18k ↓5.6k R148k CH99.9% 23.0%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

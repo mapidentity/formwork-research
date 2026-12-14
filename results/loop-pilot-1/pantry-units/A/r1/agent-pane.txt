@@ -1,0 +1,60 @@
+ Let me run the full tests and the final curl.         
+
+ The digest is currently displayed as "4 bunches", "5 kg", "18 pieces", "4 litres". Diagnosis confirmed: the watcher had missed the initial write to digest.clj, and since routes in web.clj captures function objects at   
+ definition time, reloading only digest.clj updates the var but doesn't update the already-built routes map — touching web.clj caused the routes to be rebuilt.                                                             
+
+ Final confirmation — full test suite and all three pages:                                                    
+
+
+ clj_test target="all"                                 
+ Ran 3 tests containing 13 assertions: all passed.     
+
+
+
+ $ rm -f /tmp/nrepl_probe.py; for p in / /order /digest; do echo "== $p"; curl -s "http://127.0.0.1:8090$p" | grep -oE '(stock|min|qty)">[^<]*|order [0-9]+[^<]*|[0-9]+ (kg|litre|litres|piece|pieces|bunch|bunches))' |    
+ sort -u; done                                         
+
+ ... (20 earlier lines, ctrl+o to expand)              
+ == /digest                                            
+ order 18 pieces                                       
+ order 4 bunches                                       
+ order 4 litres                                        
+ order 5 kg                                            
+
+ Took 0.0s                                             
+
+
+ Everything is working:                                
+ - All 13 assertions pass (including the new quantities-with-units test).                                     
+ - The pantry page shows stock and minimum with units ("5 kg", "2 bunches", "1 litre", "6 pieces", etc.).     
+ - The order page shows quantities with units.         
+ - The digest shows "order N unit".                    
+
+ Running app: updated live (via the watcher, no restart needed). After restart: since all changes are plain source files under src/, they'll be loaded fresh at startup.                                                    
+
+ Let me write the final summary. Concisely: what was changed, where, the pluralization rules, how the running app picked it up, and a note about the watcher's gotcha (digest.clj alone doesn't rebuild routes — I touched  
+ web.clj; future edits that affect only digest.clj will also need a touch of web.clj, or a note about restarting).                                                                                                          
+
+ Actually — should I make routes robust so this doesn't happen? The user's requirement is met. I'll mention it as a note. Keep the summary concise with file paths.                                                         
+
+ All done. Quantities now render with their units everywhere:                                                 
+
+ Changes (all plain source under src/, so they survive a restart):                                            
+
+ - src/pantry/stock.clj — new with-unit helper: (stock/with-unit 5 :kg) → "5 kg". Plural for quantities ≠ 1 (litre→litres, piece→pieces, bunch→bunches), with kg invariable and ch/sh/s/x/z endings taking -es.             
+ - src/pantry/web.clj — pantry page td.stock/td.min and order page td.qty now use it.                         
+ - src/pantry/digest.clj — digest list items use it.   
+ - test/pantry/stock_test.clj — new quantities-with-units test covering all the cases you listed (13/13 assertions pass).                                                                                                   
+
+ Verified live (no restart): / shows 5 kg, 2 bunches, 1 litre, 6 pieces, 0 bunches…; /order shows 4 bunches, 18 pieces, 5 kg, 4 litres; /digest shows order 4 bunches, etc. After a restart the same code loads fresh from  
+ disk — nothing depends on runtime state.              
+
+ One gotcha I hit along the way, worth knowing: the watcher (dev/watcher.clj) loads only changed files, and routes in web.clj captures the digest/page function object when the map is built. My first batch of edits left  
+ digest.clj unreloaded in the running app, and touching just digest.clj updated the var but not the already-built routes map — I had to touch web.clj as well to rebuild it. If you later edit only digest.clj and the      
+ change doesn't show, touch src/pantry/web.clj too (or restart).                                              
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑23k ↓28k R736k CH99.6% 41.9%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

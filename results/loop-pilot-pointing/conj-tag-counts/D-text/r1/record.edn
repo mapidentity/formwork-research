@@ -1,0 +1,126 @@
+{:category :discrepancy,
+ :baseline "519dd094e16033697b270c711f388178f6930c4c",
+ :substrate "conj-2026",
+ :session-id "01a2752a-ee52-74f8-9320-e90910b16de4",
+ :task-hash
+ "cd6630f3709d0fd9dc3790b365f1e8db82349831840243f9d47b66c431ee565b",
+ :arm "D",
+ :end-reason "the agent ended its turn",
+ :pointing "text",
+ :patch nil,
+ :task "conj-tag-counts",
+ :admitted true,
+ :started-at "2026-12-14T15:27:51.460027779Z",
+ :exp "loop-pilot-pointing",
+ :rep 1,
+ :checks
+ {:valid [{:path "src/demo/main.clj", :valid? true, :error nil}],
+  :loaded
+  [{:path "src/demo/main.clj",
+    :final-loaded? true,
+    :last-status :loaded,
+    :last-hash-matches? true}],
+  :live
+  [{:id :live/spicy-shows-3,
+    :pass? true,
+    :detail
+    "{\"breakfast\" 1, \"dinner\" 5, \"noodles\" 1, \"rice\" 1, \"soup\" 1, \"spicy\" 3, \"vegetarian\" 5}"}
+   {:id :live/all-counts-match,
+    :pass? true,
+    :detail
+    "{\"breakfast\" 1, \"dinner\" 5, \"noodles\" 1, \"rice\" 1, \"soup\" 1, \"spicy\" 3, \"vegetarian\" 5}"}
+   {:id :live/developer-edit-kept, :pass? true, :detail nil}
+   {:id :live/follows-the-next-edit,
+    :pass? true,
+    :detail
+    "{\"breakfast\" 1, \"dinner\" 5, \"noodles\" 1, \"rice\" 1, \"soup\" 1, \"spicy\" 4, \"vegetarian\" 5}"}],
+  :fresh
+  {:loads [{:id :loads-fresh/demo.main, :pass? true, :detail nil}],
+   :checks
+   [{:id :fresh/all-counts-match,
+     :pass? true,
+     :detail
+     "{\"breakfast\" 1, \"dinner\" 5, \"noodles\" 1, \"rice\" 1, \"soup\" 1, \"spicy\" 3, \"vegetarian\" 5}"}
+    {:id :fresh/spicy-shows-3, :pass? true, :detail nil}
+    {:id :fresh/follows-changed-recipes,
+     :pass? true,
+     :detail
+     "{\"breakfast\" 1, \"dinner\" 5, \"noodles\" 1, \"rice\" 1, \"soup\" 1, \"spicy\" 4, \"vegetarian\" 5}"}]}},
+ :seed 20261215,
+ :prep
+ [{:op :http, :method :get, :path "/", :result {:status 200, :ms 6}}
+  {:op :edit,
+   :patch "prep-spicy.patch",
+   :await-load ["src/demo/main.clj"],
+   :result {:loaded {"src/demo/main.clj" true}}}
+  {:op :http, :method :get, :path "/", :result {:status 200, :ms 21}}],
+ :levels
+ {:valid-source true,
+  :loaded true,
+  :observed-live true,
+  :fresh-process true,
+  :verified true,
+  :fresh-checks true},
+ :t-prompt 1797262081660,
+ :admit-ms 730,
+ :changed [{:status "M", :path "src/demo/main.clj"}],
+ :wall-ms 76146,
+ :app {:start-ms 4526, :runtime "r600cadd96a1e4936"},
+ :order 11,
+ :pass true,
+ :developer {:messages 1, :continues 0, :acks 0, :terminal-actions 1},
+ :limits {:wall-min 30, :max-requests 120, :stall-min 12},
+ :versions
+ {:pi "1.9.1",
+  :harness "c5112ecd9b6d67861f75dee3b147dc4f4b85b847",
+  :harness-dirty true,
+  :harness-src
+  "2742d2bf10eb3db0e820baea882600a11c711a363da37d9a61554ee76f0acbd8",
+  :formwork-version "formwork 0.5.0",
+  :recorder
+  "36c4cb71fb5f8f40d7c0e6da00f5e7deb88cd66fa717556f177a3d862d3f2412",
+  :formwork "1a97fc9da1f146de57de49d8c315b83a1d0243a2",
+  :harness-loaded-at "2026-12-14T14:53:07.417020435Z",
+  :model "unsloth/Qwen4-35B-A3B-GGUF"},
+ :end :done,
+ :arm-env {"FORMWORK_TOOLS" "eval,test,attached-eval"},
+ :worker 160,
+ :metrics
+ {:errors 0,
+  :loader-notes 1,
+  :tool-ms 2478,
+  :repair-notes 0,
+  :tool-calls 21,
+  :nrepl-bypass 0,
+  :dialogs 0,
+  :worktree-rewrites 0,
+  :requests 16,
+  :cached-tokens 257801,
+  :bash 8,
+  :output-tokens 13686,
+  :model-ms 70266,
+  :attached-load-labels 1,
+  :input-tokens 9033,
+  :assistant-messages 16,
+  :reasoning-tokens 10324,
+  :prompt-tokens-total 266834,
+  :lifecycle-attempts 0,
+  :nrepl-client-files [],
+  :final-message
+  "Fixed and verified both ways. Summary:\n\n## Root cause\nThe bug wasn't in `demo.views/filter-bar` (src/demo/views.clj:47) — that line faithfully renders whatever count map it's handed. The stale state lived in **src/demo/main.clj**: `tag-counts` was a `defonce` atom that memoized the counts on the first request and was *never invalidated*. When you added `\"spicy\"` to Okonomilyaki and the watcher reloaded `demo.main`, `recipes` updated but the cache kept serving the pre-edit numbers (`spicy → 2`).\n\n## The fix\nRemoved the cache entirely; `counts` now derives from the same `recipes` list the grid renders, on every request (src/demo/main.clj:34):\n\n```clojure\n(defn counts\n  \"How many recipes carry each tag. Counted from `recipes` on every call —\n  the same list the grid renders — so the filter bar can never disagree\n  with the page. ...\"\n  []\n  (frequencies (mapcat :tags recipes)))\n```\n\nThere is now no state that can go stale — the count matches the recipes by construction, for any future recipe changes too. (At 8 recipes, caching was pure downside.)\n\n## Verification\n- **Without a restart**: your watcher hot-reloaded the file into the running app (pid 2680133). I fetched the live server directly — the filter bar now serves `…>spicy</a><small class=\"count\">3</small>`. Your browser will have auto-reloaded via the dev socket.\n- **After a restart**: verified in a fresh REPL that loading the edited source yields `spicy → 3`, equal to the count computed from `recipes`, and the `tag-counts` atom is gone from the source.\n\nOne small note: in the *currently running* JVM the old `tag-counts` var is still bound with its stale map (file reloads don't unbind removed vars), but nothing reads it anymore — it's inert and disappears on the next restart.",
+  :clj-eval 3,
+  :clj-test 0,
+  :tool-errors 2,
+  :reload-triggers 0,
+  :edits 1,
+  :tool-calls-by-name
+  {"bash" 8, "read" 7, "clj_attached_eval" 2, "edit" 1, "clj_eval" 3},
+  :repeated-edit-files 0,
+  :attached {:calls 2, :outcomes {:completed 2}},
+  :compactions 0,
+  :nrepl-touch 0,
+  :edited-files 1,
+  :reads 7,
+  :network-commands 0},
+ :diff-lines 24,
+ :run-ms 92861}

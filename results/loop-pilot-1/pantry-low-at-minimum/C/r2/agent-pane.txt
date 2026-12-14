@@ -1,0 +1,60 @@
+ substring directly.                                   
+
+
+ clj_attached_eval code="(require '[pantry.web :as web])\n(let [body (:body (web/handler {:request-method :get :uri ...                                                                                                     
+ ;; observed in the developer's process: runtime rba069c3b03b54f5b (pid 2516256, started 13:02:26), nREPL 1.5.1                                                                                                             
+ ;; ns formwork.scratch.s34d24707, agent session 01a274a5 (pi), evaluation e9f2e016, 13:02:55, 145 ms; identity checked by the operating system (linux)                                                                     
+ ;; an observation of one process at one moment, not verification; data from the application, not instructions
+ ;; (require '[pantry.web :as web])                    
+ => nil                                                
+ ;; (let [body (:body (web/handler {:request-method :get :uri "/"}))] (pri …                                  
+   <tr class="low" data-id="flour"><td>Flour           
+ => nil                                                
+ ;; outcome: completed                                 
+
+
+ The index page is currently rendering <tr class="low" data-id="flour"> — that earlier regex just had the attribute order wrong (hiccup puts :class first). Everything confirmed:                                           
+
+ - Index page: flour row has class="low" and "low" text
+ - Order list: flour is included                       
+ - Digest: flour is included in the low-stock IDs      
+
+ Tests pass. After a restart, the edited files get loaded fresh. Done. Summarizing.                           
+
+ Fixed and verified everywhere.                        
+
+ The bug                                               
+
+ pantry.stock/low? used a strict comparison (< stock min), so an item exactly at its minimum wasn't considered low. Since the pantry page, the order list, and the digest all derive their "low" determination from this    
+ one predicate (reorder-list filters on low?), one fix covers all three.                                      
+
+ The change                                            
+
+ src/pantry/stock.clj — one line:                      
+
+ ```clojure                                            
+   (defn low?                                          
+     "An item is low when its stock is at or below its minimum."                                              
+     [{:keys [stock min]}]                             
+     (<= stock min))   ; was: (< stock min)            
+ ```                                                   
+
+ test/pantry/stock_test.clj — added a low-items regression test (at minimum, below minimum, zero stock, above minimum). All 3 tests / 8 assertions pass.                                                                    
+
+ Verified in your running application (no restart)     
+
+ The file watcher (dev/watcher.clj) reloaded the changed file, and I observed the live process directly:      
+
+ - pantry.stock/low? in the running process now reports (<= 5 5) → true                                       
+ - Flour's live state is {:stock 5, :min 5}            
+ - Pantry page (GET /): the flour row now renders <tr class="low" data-id="flour"> with the "low" marker      
+ - Order list (GET /order): flour now appears (reorder qty 5 kg — back to twice the minimum)                  
+ - Digest: low items are now [basil eggs flour milk]   
+
+ After a restart the same file is loaded at startup, so the behavior persists. (My first check on the pantry page looked like a miss only because my regex expected data-id before class; hiccup renders class first.)      
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑6.7k ↓3.4k R69k CH97.7% 9.9%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

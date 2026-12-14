@@ -1,0 +1,60 @@
+ 8. Chana Masala: dinner, vegetarian ✓                 
+
+ That's 5 vegetarian ones. Plus featured (Pad Thai) — but that's not filtered by tag... wait, is featured always shown regardless of the active tag? Looking at page: (featured (first (filter :new? recipes))) — yes,      
+ featured is always rendered, not filtered by active-tag. So for tag=vegetarian: 5 cards + 1 featured = 6 articles. ✓                                                                                                       
+
+ And for tag=spicy: 2 spicy recipes (Pad Thai, Tacos) + featured Pad Thai = 3. ✓                              
+
+ Everything checks out. Filtering works, and the new ordering is reflected in production.                     
+
+ Now let me summarize for the user:                    
+ - What I changed: src/demo/views.clj — added a private tags-by-popularity helper and used it in page.        
+ - Why it works both live and after restart: the running app loads source directly from src/ (classpath dev:src:resources, no AOT/compiled artifacts), and its watcher reloads changed namespaces within 200ms. Already     
+   verified against the running server.                
+
+ Let me show the final diff.                           
+
+ All good — ?tag=spicy shows 3 cards (2 matching recipes + the featured Pad Thai card, which is always shown), and ?tag=vegetarian shows 6 (5 + featured). The counts line up.                                              
+
+ Here's the final change in src/demo/views.clj:        
+
+
+ $ cd /home/agent160/work/conj-2026 && git diff        
+
+ ... (25 earlier lines, ctrl+o to expand)              
+ -  (let [tags (->> recipes (mapcat :tags) distinct sort)                                                     
+ +  (let [tags (tags-by-popularity recipes)            
+          shown (if active-tag                         
+                  (filter #(some #{active-tag} (:tags %)) recipes)                                            
+                  recipes)]                            
+
+ Took 0.0s                                             
+
+
+ Done. Summarizing concisely:                          
+
+ 1. Change details: Added a new private helper tags-by-popularity to demo.views, and made it so that page uses it instead of distinct sort. Sorts by count descending, then alphabetically (by using [(- n) tag] as the     
+    sort key).                                         
+
+ 2. Why it works without restarting: The running app (the clojure -M:dev:nrepl process in the tmux "app" session) loads code directly from src/ — there's no AOT/compiled artifacts — and its dev.watcher polls every 200ms 
+    and reloads changed namespaces. Already verified against the running server: the filter bar now renders in the order dinner, vegetarian, spicy, breakfast, noodles, rice, soup.                                         
+
+ 3. Why it also works after restarting: The source file is the single source of truth, and on restart it gets freshly loaded from src/. There's nothing stale that could override it (confirmed that no target/ or          
+    .class/.jar artifacts exist).                      
+
+ Done. The change is in src/demo/views.clj:            
+
+ - New private helper tags-by-popularity: counts tags with frequencies, then sorts by [(- n) tag] — most recipes first, ties broken alphabetically.                                                                         
+ - page now uses it instead of the old distinct sort when building the tag list for the filter bar.           
+
+ With the demo data the bar now renders: all → dinner (5) → vegetarian (5) → spicy (2) → breakfast → noodles → rice → soup.                                                                                                 
+
+ Why it works both live and after a restart: the running app (the clojure -M:dev:nrepl process in your app tmux session) loads code straight from src/ — there are no AOT-compiled classes or jars anywhere that could      
+ shadow the source — and its dev.watcher polls every 200 ms and reloads changed namespaces in dependency order. I verified against the live server (not just a test REPL): curl http://localhost:8080/ already returns the  
+ new pill order, and ?tag=spicy / ?tag=vegetarian filtering still works. A restart reads the same source files, so the change persists.                                                                                     
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑16k ↓9.4k R215k CH98.6% 25.0%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

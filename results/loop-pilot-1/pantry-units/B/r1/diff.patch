@@ -1,0 +1,99 @@
+diff --git a/src/pantry/digest.clj b/src/pantry/digest.clj
+index a0df181..bf664cf 100644
+--- a/src/pantry/digest.clj
++++ b/src/pantry/digest.clj
+@@ -3,7 +3,8 @@
+   (:require [hiccup2.core :as h]
+             [pantry.money :as money]
+             [pantry.stock :as stock]
+-            [pantry.store :as store]))
++            [pantry.store :as store]
++            [pantry.units :as units]))
+ 
+ (defn build
+   "The digest of `items`: the low ones, and the reorder total with VAT."
+@@ -23,5 +24,5 @@
+                          [:body
+                           [:h1 "Morning digest"]
+                           [:ul#low (for [l (sort-by :cost > lines)]
+-                                     [:li {:data-id (:id l)} (:name l) ": order " (:qty l)])]
++                                     [:li {:data-id (:id l)} (:name l) ": order " (units/fmt (:qty l) (:unit l))])]
+                           [:p "Reorder total: " [:span#total (money/fmt total)]]]]))}))
+diff --git a/src/pantry/units.clj b/src/pantry/units.clj
+new file mode 100644
+index 0000000..97e5ce4
+--- /dev/null
++++ b/src/pantry/units.clj
+@@ -0,0 +1,16 @@
++(ns pantry.units
++  "Quantities with their unit, the way the kitchen reads them: \"5 kg\", \"1 litre\", \"2 bunches\".")
++
++(defn- plural
++  "The unit's name when there is more than one."
++  [unit]
++  (let [n (name unit)]
++    (case n
++      "kg" n            ; the same in both
++      "bunch" "bunches" ; -ch takes -es
++      (str n "s"))))    ; piece -> pieces, litre -> litres, …
++
++(defn fmt
++  "A quantity with its unit: 5 :kg → \"5 kg\", 1 :litre → \"1 litre\", 2 :litre → \"2 litres\"."
++  [qty unit]
++  (format "%s %s" qty (if (= 1 qty) (name unit) (plural unit))))
+\ No newline at end of file
+diff --git a/src/pantry/web.clj b/src/pantry/web.clj
+index d8c597c..e5dce46 100644
+--- a/src/pantry/web.clj
++++ b/src/pantry/web.clj
+@@ -5,7 +5,8 @@
+             [pantry.digest :as digest]
+             [pantry.money :as money]
+             [pantry.stock :as stock]
+-            [pantry.store :as store]))
++            [pantry.store :as store]
++            [pantry.units :as units]))
+ 
+ (defn- html [title & body]
+   {:status 200
+@@ -29,7 +30,9 @@
+          [:tr [:th "item"] [:th "stock"] [:th "minimum"] [:th ""]]
+          (for [i (store/all)]
+            [:tr {:data-id (:id i) :class (when (stock/low? i) "low")}
+-            [:td (:name i)] [:td.stock (:stock i)] [:td.min (:min i)]
++            [:td (:name i)]
++            [:td.stock (units/fmt (:stock i) (:unit i))]
++            [:td.min (units/fmt (:min i) (:unit i))]
+             [:td (when (stock/low? i) "low")]])]))
+ 
+ (defn order
+@@ -40,7 +43,7 @@
+           [:h1 "Order"]
+           [:table#order
+            (for [l lines]
+-             [:tr {:data-id (:id l)} [:td (:name l)] [:td.qty (:qty l)] [:td.cost (money/fmt (:cost l))]])]
++             [:tr {:data-id (:id l)} [:td (:name l)] [:td.qty (units/fmt (:qty l) (:unit l))] [:td.cost (money/fmt (:cost l))]])]
+           [:p "Total: " [:span#total (money/fmt (reduce + 0 (map :cost lines)))]])))
+ 
+ (defn- kitchen-action
+diff --git a/test/pantry/units_test.clj b/test/pantry/units_test.clj
+new file mode 100644
+index 0000000..56e93b1
+--- /dev/null
++++ b/test/pantry/units_test.clj
+@@ -0,0 +1,14 @@
++(ns pantry.units-test
++  (:require [clojure.test :refer [deftest is]]
++            [pantry.units :as units]))
++
++(deftest quantities-with-units
++  (is (= "5 kg" (units/fmt 5 :kg)))
++  (is (= "1 kg" (units/fmt 1 :kg)))
++  (is (= "1 litre" (units/fmt 1 :litre)))
++  (is (= "2 litres" (units/fmt 2 :litre)))
++  (is (= "1 piece" (units/fmt 1 :piece)))
++  (is (= "6 pieces" (units/fmt 6 :piece)))
++  (is (= "1 bunch" (units/fmt 1 :bunch)))
++  (is (= "2 bunches" (units/fmt 2 :bunch)))
++  (is (= "0 bunches" (units/fmt 0 :bunch))))
+\ No newline at end of file

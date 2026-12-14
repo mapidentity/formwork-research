@@ -1,0 +1,60 @@
+  19     price                                         
+  20     (* price (+ 1 (config/setting :vat)))))       
+  21                                                   
+  22 (defn reorder-line                                
+     ...                                               
+
+
+ The watcher polls every 300ms, so the running app should reload src/pantry/stock.clj. Let me wait a bit and then check the live page at 127.0.0.1:8090/order. First, let me confirm that the server is listening.          
+
+ The watcher reloads src/ within 300 ms, so the running app picks this up without a restart. Let me verify the live page:                                                                                                   
+
+
+ $ sleep 2; curl -s http://127.0.0.1:8090/order | grep -o 'data-id="flour"[^<]*<[^>]*>[^<]*<[^>]*>[^<]*' ; echo; curl -s http://127.0.0.1:8090/order                                                                        
+
+ data-id="flour"><td>Flour</td>                        
+
+ <html><head><title>Order</title></head><body><h1>Order</h1><table id="order"><tr data-id="basil"><td>Basil</td><td class="qty">4</td><td class="cost">€ 7.20</td></tr><tr data-id="eggs"><td>Eggs</td><td                  
+ class="qty">18</td><td class="cost">€ 4.50</td></tr><tr data-id="flour"><td>Flour</td><td class="qty">5</td><td class="cost">€ 6.00</td></tr><tr data-id="milk"><td>Milk</td><td class="qty">4</td><td class="cost">€      
+ 4.20</td></tr></table><p>Total: <span id="total">€ 21.90</span></p></body></html>                            
+
+ Took 2.1s                                             
+
+
+ The live page currently displays flour 5 kg = €6.00, i.e., €1.20/kg. The fix has been reflected live (no restart needed) and is persistent (since it's a source file).                                                     
+
+ Running the full test suite to make sure nothing else is broken.                                             
+
+ Flour now shows € 6.00 for 5 kg (€ 1.20/kg) on the live page. Running the full test suite to be sure:        
+
+
+ clj_test target="all"                                 
+ Ran 2 tests containing 4 assertions: all passed.      
+
+
+ All done. Summary:                                    
+
+ - Root cause: In src/pantry/stock.clj, gross was looking up :prices-include-vat (without the ?), but the config uses :prices-include-vat?. So the VAT-included check never matched, and 9% VAT was being added on top of   
+   the supplier price: 1.20 × 1.09 = 1.308 → €1.31/kg, €6.54 for 5 kg.                                        
+ - Fix: Changed the key to :prices-include-vat?. Since the app is running with PANTRY_PROFILE=shop (where :prices-include-vat? true is set), the price is now 1.20 as-is.                                                   
+ - Live: The watcher reloads src/*.clj within 300ms — verified with curl.                                     
+ - Persistent: The fix is in source code, so it's retained after restart.                                     
+ - The existing test gross-prices was failing, but now passes.                                                
+
+ Fixed. Summary:                                       
+
+ Root cause — In src/pantry/stock.clj, gross looked up the setting :prices-include-vat (without the ?), but the config key is :prices-include-vat?. The lookup always returned nil, so the VAT branch always fired and 9%   
+ was added on top of the supplier's VAT-inclusive price: € 1.20 × 1.09 = € 1.308 ≈ € 1.31/kg, hence € 6.54 for 5 kg.                                                                                                        
+
+ Fix — one character: :prices-include-vat → :prices-include-vat? in src/pantry/stock.clj. Your app runs with PANTRY_PROFILE=shop, whose profile sets :prices-include-vat? true, so the supplier price is now used as-is.    
+
+ Verification                                          
+ - The file watcher reloads src/ within ~300 ms, and the live page now shows Flour: 5 kg → € 6.00 (€ 1.20/kg), total € 21.90 — no restart needed.                                                                           
+ - The fix is in source code, so it also survives a restart.                                                  
+ - The existing test pantry.stock-test/gross-prices was failing on this exact bug and now passes; the full suite is green.                                                                                                  
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑5.9k ↓3.6k R83k CH99.8% 11.7%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

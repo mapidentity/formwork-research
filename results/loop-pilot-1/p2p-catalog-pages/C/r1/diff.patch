@@ -1,0 +1,34 @@
+diff --git a/src/myapp/recipe/core.clj b/src/myapp/recipe/core.clj
+index 3bd0f77..2e65d1d 100644
+--- a/src/myapp/recipe/core.clj
++++ b/src/myapp/recipe/core.clj
+@@ -98,10 +98,26 @@
+   because that is exactly the order the AVET index yields datoms in. Tie-breaking
+   on the uuid would disagree with the index and skip a row whose uuid happened to
+   sort before its same-title predecessor's. `eid` is the datom's own entity id,
+-  so it never disagrees. Callers keep the cursor opaque (see the handler)."
++  so it never disagrees. Callers keep the cursor opaque (see the handler).
++
++  Same-title rows are the reason the eid half exists at all: the index orders
++  equal values by entity, so a row sharing the cursor's title but with a larger
++  eid sorts AFTER it and must survive the seek. A title-only predicate would
++  drop it with the cursor's own row and silently swallow every recipe created
++  under a title that lands on a page boundary."
+   [db after ^long limit]
+-  (let [datoms (->> (d/index-range db :recipe/title (:recipe/title after) nil)
+-                    (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))
++  (let [after-title (:recipe/title after)
++        after-eid (:eid after)
++        datoms (->> (d/index-range db :recipe/title after-title nil)
++                    ;; Drop the prefix that sorts at or before the cursor in
++                    ;; (title, eid) order — the index's own ordering. Comparing
++                    ;; eids only matters when titles tie; `compare` on the two
++                    ;; longs keeps the arithmetic primitive.
++                    (drop-while (fn [d]
++                                  (and after
++                                       (let [c (compare (:v d) after-title)]
++                                         (or (< c 0)
++                                             (and (zero? c) (<= (compare (:e d) after-eid) 0)))))))
+                     (take (inc limit)))
+         page (vec (take limit datoms))]
+     {:recipes (mapv #(db/pull* db pull-pattern (:e %)) page)

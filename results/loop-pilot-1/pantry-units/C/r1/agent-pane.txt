@@ -1,0 +1,60 @@
+
+
+ read ~/work/pantry/src/pantry/stock.clj:20-39         
+
+
+ Everything is working:                                
+
+ 1. Live app (no restart needed): All three pages now display quantities with units — verified via curl against http://127.0.0.1:8090.                                                                                      
+ 2. After restart: Verified in a new process (fresh compile from disk + config init + store seed) — all three handler outputs include units. Also, on restart the require chain loads everything from disk, and routes      
+    picks up the new digest/page.                      
+ 3. Tests: Added quantity-with-unit covering all requested formats; all 3 tests / 12 assertions pass.         
+
+ Changes made:                                         
+ - src/pantry/stock.clj: Added private unit-word + public fmt-qty.                                            
+ - src/pantry/web.clj: / (stock + min cells), /order (qty cell).                                              
+ - src/pantry/digest.clj: digest rows.                 
+ - test/pantry/stock_test.clj: new tests.              
+
+ One thing worth telling the user: the reason the digest page initially lagged — the watcher reloaded digest.clj, but web.clj's routes map was holding on to the old digest/page function object that had been captured at  
+ the time web.clj was reloaded; touching web.clj updated routes. This is a subtle point of their watcher setup ("only changed files are loaded"), and it's worth a brief mention. It could happen again in the future when  
+ a page handler in one file calls a function defined in another file that's also changed — in that case, the file holding the map that captured the function (here, web.clj) needs to be reloaded too.                      
+
+ Also worth noting: unit-word handles "kg" specially (no pluralization), and adds "-es" for words ending in s/x/z/ch/sh ("bunches"), otherwise "-s".                                                                        
+
+ Keep the summary concise.                             
+
+ Done — quantities now show their units everywhere, verified live and after a simulated restart.              
+
+ Changes                                               
+
+ src/pantry/stock.clj — the formatter (new):           
+
+ ```clojure                                            
+   (defn- unit-word [unit n]   ; 1 → 'litre', 2 → 'litres', 'bunch' → 'bunches', 'kg' never changes           
+     ...)                                              
+   (defn fmt-qty [qty unit] (str qty " " (unit-word unit qty)))                                               
+ ```                                                   
+
+ src/pantry/web.clj — pantry page stock/min cells and order page qty cell now use stock/fmt-qty; src/pantry/digest.clj — same for the digest lines. test/pantry/stock_test.clj — new test covering all the requested forms  
+ ("5 kg", "1 litre", "2 litres", "1 piece", "6 pieces", "1 bunch", "2 bunches", plus 0).                      
+
+ Live app (no restart)                                 
+
+ The watcher picked up the edits within ~300 ms; all three pages now serve e.g. stock">5 kg, qty">18 pieces, Basil: order 4 bunches (curl-verified above). One hiccup along the way, worth knowing about: the digest        
+ initially lagged because web.clj's routes map captures the digest/page function object when web.clj loads — the watcher reloaded digest.clj (rebinding the var), but the already-captured old function kept being served.  
+ Touching web.clj made it re-capture and fixed it. If you ever add a function to one file and call it from a page in another, the file holding the captured reference may need a touch too — this is inherent to the        
+ watcher's "only changed files are loaded" design.     
+
+ After restart                                         
+
+ Verified in a fresh process (all namespaces compiled from disk, config initialized, store seeded): all three pages render with units. On a real restart the require chain loads everything from source and routes captures 
+ the new functions naturally — nothing else needed.    
+
+ Tests: 3 tests, 12 assertions, all passed.            
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑26k ↓36k R773k CH99.2% 52.9%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

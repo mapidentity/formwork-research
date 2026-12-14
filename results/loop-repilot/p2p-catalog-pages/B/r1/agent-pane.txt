@@ -1,0 +1,60 @@
+ - The repo's existing failing test browse-page-tiebreaks-equal-titles now passes.                            
+ - Live app (hot-reloaded, no restart needed): 2 pages, 13 unique recipes, no duplicates; Alice is #12 (end of page 1), Bob is #13 (the only entry on page 2).                                                              
+ - ./reformat, ./lint (0/0), clojure -X:test (174 tests / 583 assertions, 0 failures), compile-strict (OK; the initial <= on boxed Longs was flagged and rewritten into the compare form that passes).                      
+ - e2e: 3 failures are pre-existing (confirmed by A/B testing against untouched code); the other 10 pass.     
+
+ Restart persistence: the fix is in the source; restart-server! is an in-JVM stop/start, and the datomic:mem://myapp-dev data + schema are preserved (create-database! is idempotent), so restarts will load the same fixed 
+ code. (The mem DB is only lost on a full JVM exit — that's a dev-environment-specific issue, unrelated to this change.)                                                                                                    
+
+ Note: I did not commit — the repo has other uncommitted work-in-progress changes (dev/ files, pre-existing e2e failures). The user didn't ask for a commit; I'll leave the judgment to them. I'll mention this point.      
+
+ Done. The bug is fixed, verified live, and all gates pass.                                                   
+
+ The bug                                               
+
+ Page 1 ends on Alice's "Zuppa Toscana" (eid …45456) as recipe #12 of 13. The cursor to page 2 is the keyset (title, eid), but browse-page's drop-while compared only the title — so it dropped every row titled "Zuppa     
+ Toscana", including Bob's (eid …45458), which sorts after the cursor in the :recipe/title AVET index. Page 2 came back empty. The repo even carried the failing test for exactly this: browse-page-tiebreaks-equal-titles. 
+
+ The fix — src/myapp/recipe/core.clj, browse-page      
+
+ ```clojure                                            
+   (drop-while                                         
+     (fn [d]                                           
+       (and after (<= (compare [(:v d) (:e d)] [(:recipe/title after) (:eid after)]) 0))))                    
+ ```                                                   
+
+ The keyset is now the (title, eid) pair — the order the index itself yields for equal titles (by entity id, not by the recipe's random UUID, which would disagree with the index and fail like a coin flip). This is the   
+ exact form chapter 48 of the book documents, and the docstring now spells out why title-alone is not the keyset. No handler, view, or schema changes needed — the cursor already carried the eid.                          
+
+ Verification (all drilled)                            
+
+ ┌─────────────────────────────────────┬─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐                      
+ │ Gate                                │ Result                                                                                                                                                      │                      
+ ├─────────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                      
+ │ Live app (hot-reloaded, no restart) │ 2 pages, 13 unique recipes, no dupes — Alice #12 (end of page 1), Bob #13 on page 2                                                                         │                      
+ ├─────────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                      
+ │ browse-page-tiebreaks-equal-titles  │ passes (was failing)                                                                                                                                        │                      
+ ├─────────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                      
+ │ clojure -X:test                     │ 174 tests / 583 assertions, 0 failures                                                                                                                      │                      
+ ├─────────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                      
+ │ ./lint                              │ 0 errors, 0 warnings                                                                                                                                        │                      
+ ├─────────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                      
+ │ ./reformat                          │ clean                                                                                                                                                       │                      
+ ├─────────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                      
+ │ compile-strict                      │ OK — first attempt's <= on two boxed Longs was flagged; rewritten to the compare-form, now clean                                                            │                      
+ ├─────────────────────────────────────┼─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                      
+ │ e2e                                 │ 10 pass; the 3 failures (preview pane / form re-render / error beacon) are pre-existing — confirmed by A/B running them against pristine code via git stash │                      
+ └─────────────────────────────────────┴─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘                      
+
+ Restart persistence                                   
+
+ The fix lives in source, so any restart loads it. restart-server! is an in-JVM stop/start and db/create-database! is idempotent, so the datomic:mem://myapp-dev data (including both Zuppa Tuscas) survives it. (A full    
+ JVM exit wipes the dev mem DB — a dev-environment property, unrelated to this change.)                       
+
+ One note: I left everything uncommitted — the tree also carries the pre-existing "work in progress" changes (dev/dev_reload.clj, dev/hot_reload.clj reformatting), so commit whenever you're ready.                        
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑96k ↓48k R2.6M CH99.9% 41.3%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

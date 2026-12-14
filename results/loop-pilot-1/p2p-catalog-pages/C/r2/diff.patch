@@ -1,0 +1,65 @@
+diff --git a/src/myapp/recipe/core.clj b/src/myapp/recipe/core.clj
+index 3bd0f77..7b5626e 100644
+--- a/src/myapp/recipe/core.clj
++++ b/src/myapp/recipe/core.clj
+@@ -100,8 +100,21 @@
+   sort before its same-title predecessor's. `eid` is the datom's own entity id,
+   so it never disagrees. Callers keep the cursor opaque (see the handler)."
+   [db after ^long limit]
+-  (let [datoms (->> (d/index-range db :recipe/title (:recipe/title after) nil)
+-                    (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))
++  (let [cur-title (:recipe/title after)
++        ;; Skip the cursor row and everything before it in (title, eid) order —
++        ;; the order the AVET index yields. Comparing title ALONE would drop
++        ;; every same-title row, including the tied rows that come AFTER the
++        ;; cursor (the one that was just shown), silently losing them.
++        ;; The eids are hinted to primitives: boxed Long math fails the strict
++        ;; compile gate. `and` short-circuits, so the let (and its unboxings)
++        ;; only run when `after` — and with it the cursor's eid — is present.
++        datoms (->> (d/index-range db :recipe/title cur-title nil)
++                    (drop-while (fn [d]
++                                  (and after
++                                       (let [c (compare (:v d) cur-title)
++                                             ^long e (:e d)
++                                             ^long cur-eid (:eid after)]
++                                         (or (neg? c) (and (zero? c) (<= e cur-eid)))))))
+                     (take (inc limit)))
+         page (vec (take limit datoms))]
+     {:recipes (mapv #(db/pull* db pull-pattern (:e %)) page)
+diff --git a/test/myapp/recipe/core_test.clj b/test/myapp/recipe/core_test.clj
+index 64687e7..c56b484 100644
+--- a/test/myapp/recipe/core_test.clj
++++ b/test/myapp/recipe/core_test.clj
+@@ -158,6 +158,32 @@
+       (is (= 2 (count (filter #(= "Same" (:recipe/title %)) all))) "both Sames present")
+       (is (apply distinct? (map :recipe/id all)) "no recipe repeated"))))
+ 
++(deftest browse-page-tie-at-end-of-catalog
++  ;; The reported shape of the tiebreak bug: the tied row is the LAST recipe in
++  ;; the catalog, so the page after the boundary is empty and the later twin is
++  ;; silently lost. The walk must still surface both.
++  (let [u (mk-user! "cook@x.lan")]
++    (recipe/create!
++      h/*conn*
++      u
++      {:title "Zuppa Toscana"
++       :servings 1})
++    (recipe/create!
++      h/*conn*
++      u
++      {:title "Zuppa Toscana"
++       :servings 1})
++    (let [db (d/db h/*conn*)
++          all (loop [after nil
++                     acc []] ; page size 1 forces the boundary
++                (let [{:keys [recipes]
++                       nxt :next}
++                      (recipe/browse-page db after 1)
++                      acc (into acc recipes)]
++                  (if nxt (recur nxt acc) acc)))]
++      (is (= 2 (count all)) "both Zuppa Toscas surface when the tie is the catalog tail")
++      (is (apply distinct? (map :recipe/id all)) "no recipe repeated"))))
++
+ ;; --- create / read ---
+ 
+ (deftest create-and-read

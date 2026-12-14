@@ -1,0 +1,60 @@
+
+
+ Everything confirmed:                                 
+
+ 1. Bug: The drop-while in browse-page was only comparing the title half of the (title, eid) keyset. Since the AVET index emits rows in (title, eid) order, rows with the same title as the cursor that come after the      
+    cursor were also being dropped — Alice's "Zuppa Toscana" (eid ...456, last on page 1) was swallowing Bob's "Zuppa Toscana" (eid ...458, first on page 2).                                                               
+
+ 2. Fix: The predicate now compares both halves — drop while title < cursor-title, or (title == cursor-title and eid <= cursor-eid). The ^long binding keeps <= as Numbers.lte(long,long), so the STRICT AOT gate stays     
+    clean.                                             
+
+ 3. Live, no restart needed: The dev hot-reload watcher (dev/hot_reload.clj) reloaded the edited file into the running process (confirmed by the eval header "after its load of src/myapp/recipe/core.clj (your edit,       
+    loaded 15:32:43)"). Verified in the live DB: page 2 = Bob's Zuppa Toscana. Full sweep = 13/13 distinct, in order. Also verified end-to-end via HTTP (page 1 → cursor → page 2 shows the card, and the cursor decodes to 
+    Alice's eid + title).                              
+
+ 4. After restart: The fix is in src/myapp/recipe/core.clj — the source of truth for a fresh boot. The full unit suite (174 tests / 583 assertions) ran in a fresh process and passed, including                            
+    browse-page-tiebreaks-equal-titles which was previously failing. Gates: ./reformat + ./lint (0 warnings), clojure -X:test all pass, compile-strict OK with zero myapp warnings.                                         
+
+ Note: I didn't add any new tests — the repo already had a regression test that encoded this exact contract, and it was failing before the fix.                                                                             
+
+ One more thing worth mentioning: the existing test browse-page-tiebreaks-equal-titles was the drilled evidence, and now it passes.                                                                                         
+
+ Keep the summary concise.                             
+
+ Fixed, verified live, and all gates green.            
+
+ The bug                                               
+
+ src/myapp/recipe/core.clj — browse-page keyset-paginates over the :recipe/title AVET index, which yields rows in (title, eid) order. The seek predicate only compared the title half of the cursor:                        
+
+ ```clojure                                            
+   (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))                            
+ ```                                                   
+
+ With 13 recipes at 12/page, page 1 ends with Alice's "Zuppa Toscana" (eid …456). The next datom in the index is Bob's "Zuppa Toscana" (eid …458) — same title, so compare returns 0 and <= 0 drops it. Every same-titled   
+ row after a page boundary got swallowed. The docstring (and recipe/AGENTS.md) already documented the (title, eid) contract; the implementation just didn't honor it. The existing test browse-page-tiebreaks-equal-titles  
+ encoded the contract and was failing:                 
+
+ ```                                                   
+   FAIL in (browse-page-tiebreaks-equal-titles): expected (= 3 (count all)) actual: 2                         
+ ```                                                   
+
+ The fix                                               
+
+ The predicate now drops only while title < cursor-title, or (title == cursor-title and eid <= cursor-eid). The eids are bound ^long so <= resolves to Numbers.lte(long, long) — required, since the boxed (Object,Object)  
+ form trips the compile-strict boxed-math gate (the old code slipped through via the partially-primitive lte(Object,long) overload). Docstring updated to name the both-halves rule.                                        
+
+ Verified                                              
+
+ - Live, no restart: the dev/hot_reload.clj watcher reloaded the edit into the running process (pid 2682083). Against its DB: page 2 now returns exactly ["Zuppa Toscana" "Bob"]; a full cursor sweep yields 13/13 distinct 
+   recipes in exact index order; curl of /recipes?after=… renders Bob's card (cursor decodes to Alice's eid + title, confirming continuity).                                                                                
+ - After restart: the fix is in the source tree, and the suite ran in a fresh process — 174 tests / 583 assertions, all passing.                                                                                            
+ - Gates: ./reformat + ./lint → 0 warnings; clojure -X:test → all pass; clojure -T:build compile-strict → OK, zero myapp lines in target/compile-warnings.txt.                                                              
+
+ No new test needed — the repo's existing tiebreak test was the regression test for this, and it now passes.  
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑32k ↓31k R1.5M CH99.3% 59.4%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

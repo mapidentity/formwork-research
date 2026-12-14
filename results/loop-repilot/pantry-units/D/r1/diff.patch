@@ -1,0 +1,83 @@
+diff --git a/src/pantry/digest.clj b/src/pantry/digest.clj
+index a0df181..c548079 100644
+--- a/src/pantry/digest.clj
++++ b/src/pantry/digest.clj
+@@ -23,5 +23,6 @@
+                          [:body
+                           [:h1 "Morning digest"]
+                           [:ul#low (for [l (sort-by :cost > lines)]
+-                                     [:li {:data-id (:id l)} (:name l) ": order " (:qty l)])]
++                                     [:li {:data-id (:id l)}
++                                      (:name l) ": order " (stock/fmt-qty (:qty l) (:unit l))])]
+                           [:p "Reorder total: " [:span#total (money/fmt total)]]]]))}))
+diff --git a/src/pantry/stock.clj b/src/pantry/stock.clj
+index 62d4ca2..29140bd 100644
+--- a/src/pantry/stock.clj
++++ b/src/pantry/stock.clj
+@@ -19,6 +19,18 @@
+     price
+     (* price (+ 1 (config/setting :vat)))))
+ 
++(def ^:private plural-suffix
++  "How a unit's name pluralises. Units that never pluralise (kg) map to the empty
++  string; everything else gets an 's', except words that take 'es' (bunch)."
++  {"kg" "" "bunch" "es"})
++
++(defn fmt-qty
++  "A quantity with its unit, spelled out: \"5 kg\", \"1 litre\", \"2 litres\",
++  \"1 piece\", \"6 pieces\", \"1 bunch\", \"2 bunches\"."
++  [n unit]
++  (let [u (name unit)]
++    (str n " " u (when (not= 1 n) (get plural-suffix u "s")))))
++
+ (defn reorder-line
+   "One line of the reorder list: the item, the quantity, and the cost with VAT."
+   [item]
+diff --git a/src/pantry/web.clj b/src/pantry/web.clj
+index d8c597c..517d799 100644
+--- a/src/pantry/web.clj
++++ b/src/pantry/web.clj
+@@ -29,7 +29,9 @@
+          [:tr [:th "item"] [:th "stock"] [:th "minimum"] [:th ""]]
+          (for [i (store/all)]
+            [:tr {:data-id (:id i) :class (when (stock/low? i) "low")}
+-            [:td (:name i)] [:td.stock (:stock i)] [:td.min (:min i)]
++            [:td (:name i)]
++            [:td.stock (stock/fmt-qty (:stock i) (:unit i))]
++            [:td.min (stock/fmt-qty (:min i) (:unit i))]
+             [:td (when (stock/low? i) "low")]])]))
+ 
+ (defn order
+@@ -40,7 +42,10 @@
+           [:h1 "Order"]
+           [:table#order
+            (for [l lines]
+-             [:tr {:data-id (:id l)} [:td (:name l)] [:td.qty (:qty l)] [:td.cost (money/fmt (:cost l))]])]
++             [:tr {:data-id (:id l)}
++              [:td (:name l)]
++              [:td.qty (stock/fmt-qty (:qty l) (:unit l))]
++              [:td.cost (money/fmt (:cost l))]])]
+           [:p "Total: " [:span#total (money/fmt (reduce + 0 (map :cost lines)))]])))
+ 
+ (defn- kitchen-action
+diff --git a/test/pantry/stock_test.clj b/test/pantry/stock_test.clj
+index a446dda..33a10dc 100644
+--- a/test/pantry/stock_test.clj
++++ b/test/pantry/stock_test.clj
+@@ -7,6 +7,16 @@
+   (is (= 4 (stock/reorder-qty {:stock 0 :min 2})))
+   (is (= 0 (stock/reorder-qty {:stock 12 :min 4}))))
+ 
++(deftest fmt-qty
++  (is (= "1 kg" (stock/fmt-qty 1 :kg)))
++  (is (= "5 kg" (stock/fmt-qty 5 :kg)))
++  (is (= "1 litre" (stock/fmt-qty 1 :litre)))
++  (is (= "2 litres" (stock/fmt-qty 2 :litre)))
++  (is (= "1 piece" (stock/fmt-qty 1 :piece)))
++  (is (= "6 pieces" (stock/fmt-qty 6 :piece)))
++  (is (= "1 bunch" (stock/fmt-qty 1 :bunch)))
++  (is (= "2 bunches" (stock/fmt-qty 2 :bunch))))
++
+ (deftest gross-prices
+   (reset! config/current {:vat 0.1 :prices-include-vat? false})
+   (is (< (abs (- 2.2 (stock/gross 2.0))) 1e-9))

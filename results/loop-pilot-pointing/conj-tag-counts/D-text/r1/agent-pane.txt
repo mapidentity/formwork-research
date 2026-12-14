@@ -1,0 +1,60 @@
+
+ All verified:                                         
+
+ 1. Live app, no restart needed: The watcher hot-reloaded src/demo/main.clj (formwork reported "loaded src/demo/main.clj as you left it" at 15:28:47), and the running server is now serving <a ...>spicy</a><small         
+    class="count">3</small> — confirmed via actual HTTP GET.                                                  
+ 2. After restart: In a fresh REPL load, demo.main computes spicy → 3, matches the recipes, and the old tag-counts atom is completely gone from the source.                                                                 
+
+ One remaining artifact to note: in the running process, the old tag-counts variable is still bound (because load-file doesn't unbind variables that have been removed from the reloaded file), but nothing references it — 
+ counts no longer reads it. It'll disappear on restart. Should I mention this? It's an honest detail, and if the user pokes at demo.main/tag-counts in their own REPL they'll see the old map still there. A brief note is  
+ worth it — with the caveat that it's inert (nothing reads it) and will be gone after a restart.              
+
+ Also, should I run the tests? There's no test directory (the earlier find turned up nothing). clj_test all would probably report no tests. Skip — no tests exist. Actually, should I quickly run clj_test just to be safe? 
+ It might error out with "no tests found". The project has no test directory (confirmed: ls test returned nothing, find returned nothing). Skip.                                                                            
+
+ Let me write the final summary:                       
+
+ - Root cause: demo.main was caching the tag counts in a defonce atom tag-counts, computed on the first request and never invalidated. The view at views.clj:47 is correct — it just renders the map it's handed. Adding    
+   spicy to Okonomiyaki updated recipes on reload, but the cache kept serving the pre-addition counts.        
+ - Fix: removed the cache; counts now derives from recipes on every request (src/demo/main.clj:34-40). Always matches the grid; at this size the cost is nil.                                                               
+ - Why it works in both modes: the watcher hot-reloaded the namespace in the running app (verified via live HTTP response: spicy → 3); since the fix is in the source, a restart loads the same code (verified in a fresh   
+   REPL).                                              
+ - Note: the reason I didn't touch views.clj is that it wasn't the bug.                                       
+ - Small note about the old variable still being bound in the running process (inert, gone after restart).    
+
+ Fixed and verified both ways. Summary:                
+
+ Root cause                                            
+
+ The bug wasn't in demo.views/filter-bar (src/demo/views.clj:47) — that line faithfully renders whatever count map it's handed. The stale state lived in src/demo/main.clj: tag-counts was a defonce atom that memoized the 
+ counts on the first request and was never invalidated. When you added "spicy" to Okonomilyaki and the watcher reloaded demo.main, recipes updated but the cache kept serving the pre-edit numbers (spicy → 2).             
+
+ The fix                                               
+
+ Removed the cache entirely; counts now derives from the same recipes list the grid renders, on every request (src/demo/main.clj:34):                                                                                       
+
+ ```clojure                                            
+   (defn counts                                        
+     "How many recipes carry each tag. Counted from `recipes` on every call —                                 
+     the same list the grid renders — so the filter bar can never disagree                                    
+     with the page. ..."                               
+     []                                                
+     (frequencies (mapcat :tags recipes)))             
+ ```                                                   
+
+ There is now no state that can go stale — the count matches the recipes by construction, for any future recipe changes too. (At 8 recipes, caching was pure downside.)                                                     
+
+ Verification                                          
+
+ - Without a restart: your watcher hot-reloaded the file into the running app (pid 2680133). I fetched the live server directly — the filter bar now serves …>spicy</a><small class="count">3</small>. Your browser will    
+   have auto-reloaded via the dev socket.              
+ - After a restart: verified in a fresh REPL that loading the edited source yields spicy → 3, equal to the count computed from recipes, and the tag-counts atom is gone from the source.                                    
+
+ One small note: in the currently running JVM the old tag-counts var is still bound with its stale map (file reloads don't unbind removed vars), but nothing reads it anymore — it's inert and disappears on the next       
+ restart.                                              
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑9.0k ↓14k R258k CH99.6% 24.1%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

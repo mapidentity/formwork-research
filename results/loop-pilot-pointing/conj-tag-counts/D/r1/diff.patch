@@ -1,0 +1,35 @@
+diff --git a/src/demo/main.clj b/src/demo/main.clj
+index 9487126..dc87ca1 100644
+--- a/src/demo/main.clj
++++ b/src/demo/main.clj
+@@ -31,14 +31,27 @@
+     :description "Chickpeas simmered in a deeply spiced tomato gravy."
+     :tags ["dinner" "vegetarian"] :minutes 40 :serves 4 :level 1 :stars 4}])
+ 
+-(defonce ^{:doc "Recipes per tag, for the filter bar: counted on the first request, then kept."}
++(defonce ^{:doc "Recipes per tag, for the filter bar: the `recipes` the counts
++  were computed from, paired with the counts themselves. The pairing keeps
++  the cache honest: when the data changes — a file reloaded, an edit in the
++  REPL — the pair no longer matches the current `recipes`, and the counts
++  are recomputed."}
+   tag-counts
+   (atom nil))
+ 
+ (defn counts
+-  "How many recipes carry each tag (cached)."
++  "How many recipes carry each tag. Cached, but revalidated against the
++  current `recipes` on every call, so the filter bar's counts always match
++  the data."
+   []
+-  (or @tag-counts (reset! tag-counts (frequencies (mapcat :tags recipes)))))
++  (let [{:keys [seen counts]} @tag-counts]
++    (if (= seen recipes)
++      counts
++      ;; reset! returns the value it stored, so name the fresh pair and
++      ;; return its :counts — the cache map itself must never leak out.
++      (let [fresh {:seen recipes :counts (frequencies (mapcat :tags recipes))}]
++        (reset! tag-counts fresh)
++        (:counts fresh)))))
+ 
+ (defn- query-param
+   "The value of ?name=… from the request, or nil.

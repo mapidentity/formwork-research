@@ -1,0 +1,60 @@
+ Let me do a final check of the file and one last curl.
+
+ clj_eval runs in its own isolated REPL (no app state there), so the NPE just means config/current was nil in that fresh context — not an app issue. The authoritative check is the running server itself. Let me do a      
+ final verification:                                   
+
+
+ read ~/work/pantry/src/pantry/stock.clj:15-21         
+
+
+
+ $ curl -s http://127.0.0.1:8090/order | grep -o 'flour.*\?</tr>' ; echo; curl -s -o /dev/null -w "index: %{http_code}\n" http://127.0.0.1:8090/                                                                            
+
+ flour"><td>Flour</td><td class="qty">5</td><td class="cost">€ 6.00</td></tr><tr data-id="milk"><td>Milk</td><td class="qty">4</td><td class="cost">€ 4.20</td></tr>                                                        
+
+ index: 200                                            
+
+ Took 0.0s                                             
+
+
+ Everything checked out with no issues:                
+
+ 1. Root cause: src/pantry/stock.clj was referencing :prices-include-vat, but the actual config key (in resources/config.edn, resources/profiles/shop.edn, and the tests) is :prices-include-vat?. The lookup returned nil  
+    → treated as "prices do not include VAT" → a 9% VAT was being added: 1.20 × 1.09 = 1.308 → €1.31/kg, 5 kg = €6.54.                                                                                                      
+
+ 2. Fix: one-line change in src/pantry/stock.clj — (config/setting :prices-include-vat?).                     
+
+ 3. No restart needed: the dev watcher polls src/ every 300ms and load-files changed files. Verified live: /order now shows Flour 5 × €1.20 = €6.00, and all other lines are also at face value (the running app uses       
+    PANTRY_PROFILE=shop, and shop.edn sets :prices-include-vat? true).                                        
+
+ 4. After restart: the fix is in the source, and the shop profile still sets the flag to true — verified that the tests pass (gross-prices explicitly tests both branches with the ? key).                                  
+
+ Done. Writing a concise summary.                      
+
+ Fixed. Summary:                                       
+
+ Root cause — a key-name mismatch. src/pantry/stock.clj looked up :prices-include-vat, but the real setting is :prices-include-vat? (as in resources/config.edn, resources/profiles/shop.edn, and the test suite). The      
+ lookup returned nil, so gross treated prices as VAT-exclusive and added 9%: €1.20 × 1.09 = €1.308 → €1.31/kg, 5 kg = €6.54.                                                                                                
+
+ Fix — one line in src/pantry/stock.clj:               
+
+ ```clojure                                            
+   (if (config/setting :prices-include-vat?)   ; was :prices-include-vat                                      
+ ```                                                   
+
+ Why this works both ways you asked for:               
+ - Without a restart: the dev watcher polls src/ every 300 ms and load-files changed files; gross is called per request, so the fix went live immediately. Verified against the running server: /order now shows Flour 5 ×  
+   €1.20 = €6.00, and every line at face value (Basil €7.20, Eggs €4.50, Milk €4.20, total €21.90). Your app runs with PANTRY_PROFILE=shop, and resources/profiles/shop.edn sets :prices-include-vat? true, so supplier     
+   prices (VAT included) are used as-is.               
+ - After a restart: the fix is in the source, which is compiled fresh at startup; the shop profile keeps the flag true.                                                                                                     
+
+ Verification: full test suite passes (2 tests, 4 assertions), including gross-prices, which exercises both branches with the correct :prices-include-vat? key.                                                             
+
+ One note: the default profile (resources/config.edn, no PANTRY_PROFILE) still has :prices-include-vat? false, meaning a 9% markup. That's only relevant if you ever run without the shop profile; say the word if you want 
+ the default changed to match.                         
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑8.7k ↓12k R134k CH99.2% 20.7%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

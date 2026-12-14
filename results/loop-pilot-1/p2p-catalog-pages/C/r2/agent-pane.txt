@@ -1,0 +1,60 @@
+ Root cause: browse-page in src/myapp/recipe/core.clj implements keyset pagination with a (title, eid) cursor (documented in its own docstring), but the drop-while skip predicate was comparing only the title against the 
+ cursor and discarding every row whose title was less than or equal to the cursor title — including same-title rows after the cursor. Bob's "Zuppa Toscana" (created 2ms after Alice's, same title, larger eid) was being   
+ silently dropped at the page boundary, leaving page 2 empty.                                                 
+
+ Fix: The skip predicate now compares (title, eid) lexicographically — it drops rows strictly before the cursor in AVET index order, and keeps same-title rows with eid greater than the cursor's eid. The eid is bound as  
+ a primitive ^long inside the and guard (strict AOT's boxed-math gate; and short-circuits so the unbox only happens when the cursor exists).                                                                                
+
+ Tests: The existing browse-page-tiebreaks-equal-titles test was already failing (reproduced the bug: 2 vs. 3 recipes). Added browse-page-tie-at-end-of-catalog for the exact reported shape (a tie at the tail of the      
+ catalog → trailing page empty). Both pass. Full suite: 175 tests / 585 assertions, 0 failures.               
+
+ Gates: ./reformat (clean, reverted unrelated dev/ reformatting churn), ./lint 0 warnings, full unit suite green, compile-strict OK (0 warnings in myapp), e2e: 10 passing; the 3 failures are pre-existing (verified       
+ identical failures on unmodified code via stash baseline).                                                   
+
+ Live app: The file watcher hot-reloaded the fix without a restart; verified end-to-end over HTTP — page 1 ends with Alice's Zuppa, page 2 (cursor MTc1OTIxODYwNDU0NTYJWnVwcGEgVG9zY2FuYQ) now shows exactly Bob's Zuppa    
+ Toscana (/recipes/11b43378-7ac6-4279-9d63-8e367ee5aa54), and there's no next-page link. After a restart, the same source is loaded fresh — the fix is in the source file, and the unit suite + strict AOT compile both run 
+ from source in fresh processes, so restart behavior is covered (I did not restart the app itself).           
+
+ Let me write the final summary. Should I show the final diff? Yes, briefly. Keep it concise.                 
+
+ Everything is green. Here's the summary:              
+
+ Root cause                                            
+
+ browse-page in src/myapp/recipe/core.clj — the keyset-paginated catalog read — documents a (title, eid) keyset cursor, but its drop-while skip predicate compared title only and dropped every row with title <=           
+ cursor-title. That discarded all same-title rows, including the tied row(s) after the cursor.                
+
+ Your data (verified against the live DB): Alice's "Zuppa Toscana" is eid …45456 (created 13:11:22.129), Bob's is …45458 (created .131 — same title, larger eid). With 13 recipes and a page size of 12, page 1 ended on    
+ Alice's row; page 2 sought "Zuppa Toscana", then the predicate threw away both Zuppa datoms — Bob's was silently lost and the page came back empty.                                                                        
+
+ The fix (src/myapp/recipe/core.clj)                   
+
+ The skip predicate now compares (title, eid) lexicographically — the exact order the AVET index yields — so same-title rows with eid > the cursor's eid are kept:                                                          
+
+ ```clojure                                            
+   (drop-while (fn [d]                                 
+                 (and after                            
+                      (let [c (compare (:v d) cur-title)                                                      
+                            ^long e (:e d)             
+                            ^long cur-eid (:eid after)]
+                        (or (neg? c) (and (zero? c) (<= e cur-eid)))))))                                      
+ ```                                                   
+
+ The ^long bindings satisfy the strict-AOT boxed-math gate (and short-circuits, so the unboxings only run when a cursor exists). The existing browse-page-tiebreaks-equal-titles test was already failing and reproduced    
+ this exact bug; I added browse-page-tie-at-end-of-catalog for the reported shape (tie at the catalog tail → empty trailing page).                                                                                          
+
+ Verified                                              
+
+ - Live, no restart: the file watcher hot-reloaded the fix; end-to-end over HTTP, /recipes?after=MTc1OTIxODYwNDU0NTYJWnVwcGEgVG9zY2FuYQ now returns exactly one card — /recipes/11b43378-7ac6-4279-9d63-8e367ee5aa54, Bob's 
+   Zuppa Toscana — with no next-page link.             
+ - After restart: the fix is in source; the unit suite (fresh JVM, datomic:mem) and compile-strict (fresh AOT from source) both exercise it from a cold start. I didn't restart your running app itself.                    
+ - Gates: ./lint 0 warnings · full suite 175 tests / 585 assertions, 0 failures · compile-strict: OK (0 myapp warnings) · e2e 10 passed, 3 failed — those 3 fail identically on the unmodified code (verified via a stash   
+   baseline; they're pre-existing environment issues around the client beacon / preview pane, unrelated to this change).                                                                                                    
+
+ Changed files: src/myapp/recipe/core.clj (the fix) and test/myapp/recipe/core_test.clj (regression test). Nothing in the database needed repair — both recipes were always there; the read path was hiding one.            
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑41k ↓36k R2.6M CH99.9% 72.0%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

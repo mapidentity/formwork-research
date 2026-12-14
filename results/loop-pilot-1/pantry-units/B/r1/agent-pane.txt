@@ -1,0 +1,60 @@
+ proof. But let me quickly confirm via clj_eval that the running system's routes/handler are consistent — for example, calling pantry.web/order with a fake request. Actually, that's exactly what curl did.                
+
+ Hmm, one more consideration: should I double-check that the watcher didn't log a load failure? The tool message said "loaded src/pantry/web.clj as left" and "loaded src/pantry/digest.clj" — success. And the earlier     
+ units.clj load also succeeded.                        
+
+ Also, let me verify the final state of the files I changed for the summary. Let me quickly display the diffs. Actually, I know what I changed. Let me do a final review of the three files to make sure they're clean.     
+
+ All 13 assertions pass. Let me do a final review of the changed files:                                       
+
+
+ $ cd /home/agent160/work/pantry && sed -n '1,15p' src/pantry/web.clj && echo ... && sed -n '25,35p' src/pantry/web.clj && echo === && sed -n '1,8p' src/pantry/digest.clj && sed -n '20,24p' src/pantry/digest.clj         
+
+ ... (36 earlier lines, ctrl+o to expand)              
+   (let [{:keys [lines total]} (build (store/all))]    
+     {:status 200                                      
+      :headers {"Content-Type" "text/html; charset=utf-8"}                                                    
+      :body (str (h/html [:html [:head [:title "Digest"]]                                                     
+                          [:body                       
+
+ Took 0.0s                                             
+
+
+ Everything is ready. Summary:                         
+
+ Changes:                                              
+ 1. New src/pantry/units.clj — units/fmt formats quantities with units and handles pluralization (kg stays as-is, bunch→bunches, piece→pieces, litre→litres, singular form when it's 1).                                    
+ 2. src/pantry/web.clj — the pantry page's inventory and minimum columns, and the order page's quantity column use units/fmt.                                                                                               
+ 3. src/pantry/digest.clj — the digest rows use units/fmt.                                                    
+ 4. New test/pantry/units_test.clj.                    
+
+ Verified live (the running app loaded the files via the watcher within 300ms, and curl shows the new output on all three pages, and the kitchen actions still work). The tests pass in a fresh process = the post-restart  
+ path works. The changes are source-only, so they persist after a restart.                                    
+
+ One noteworthy point: the watcher's "don't reload dependents" behavior — the routes map captures digest/page when web.clj is loaded, so changing only digest.clj wouldn't have updated the running /digest page. However,  
+ since web.clj was also changed, it got reloaded after digest.clj, and the routes were rebuilt with the new digest function. Worth briefly mentioning since the user cares about live behavior.                             
+
+ Done. Quantities now show with their unit everywhere you asked, verified live on the running app.            
+
+ What changed (all in source, so it works now via the watcher and persists across restarts):                  
+
+ - src/pantry/units.clj (new) — units/fmt prints a quantity with its unit, pluralised: 1 keeps the singular ("1 litre", "1 piece", "1 bunch"), anything else plural ("2 litres", "6 pieces", "2 bunches"); kg is the same   
+   in both ("5 kg", "0 kg" → "0 bunches" style handled per unit: kg, bunches for -ch, -s otherwise).          
+ - src/pantry/web.clj — the pantry page's stock and minimum columns and the order page's qty column now render via units/fmt (each item/reorder line already carries :unit from pantry.edn / stock/reorder-line).           
+ - src/pantry/digest.clj — the "…: order N" lines now say e.g. "Basil: order 4 bunches".                      
+ - test/pantry/units_test.clj (new) — covers all the examples you gave.                                       
+
+ Verified:                                             
+ - The watcher (300 ms poll) loaded all three files without errors, and curl against the running server on :8090 shows e.g. 5 kg / 5 kg for Flour, 6 pieces / 12 pieces for Eggs, 2 litres / 3 litres for Milk, 0 bunches / 
+   2 bunches for Basil; order page 4 bunches, 18 pieces, 5 kg, 4 litres; digest likewise.                     
+ - Kitchen actions still work (POST /use / /deliver round-trip on oil, state restored).                       
+ - clj_test all — 3 tests, 13 assertions, all passed in a fresh process, which is exactly the restart path.   
+
+ One subtlety worth knowing: your watcher only reloads the files that changed, not their dependents. web.clj builds its routes map by capturing digest/page at load time, so had I changed only digest.clj, the running app 
+ would have kept serving the old digest page. Because web.clj changed too, it reloaded after digest.clj and the route was rebuilt with the new function — that's why /digest updated live as well.                          
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑24k ↓14k R308k CH98.6% 31.9%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

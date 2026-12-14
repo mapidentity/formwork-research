@@ -1,0 +1,1 @@
+Flour is at 5 kg and its minimum is 5 kg, but the pantry page doesn't mark it as low, and it isn't on the order list or in the digest either. An item that is at its minimum should count as low. Please fix this.

@@ -1,0 +1,60 @@
+
+
+
+ $ cd /home/agent160/work/pantry && git diff           
+
+ ... (7 earlier lines, ctrl+o to expand)               
+    [price]                                            
+ -  (if (config/setting :prices-include-vat)           
+ +  (if (config/setting :prices-include-vat?)          
+      price                                            
+      (* price (+ 1 (config/setting :vat)))))          
+
+ Took 0.0s                                             
+
+
+ Everything checked out with no issues:                
+
+ 1. Bug: pantry.stock/gross was reading the config key :prices-include-vat (without the ?), but the config file defines it as :prices-include-vat?. Because of that, the lookup was returning nil, and even though the shop 
+    profile's prices already included VAT, 9% VAT was being added on top of every price: 1.20 × 1.09 = €1.308/kg → €6.54 for 5 kg.                                                                                          
+
+ 2. Fix: A one-character change in src/pantry/stock.clj — made it read :prices-include-vat?.                  
+
+ 3. Running live without a restart: The dev watcher (dev/watcher.clj) polls src/ and hot-loads changed .clj files. It loaded the edit, and the running app is now displaying Flour 5 → €6.00, total €21.90 (previously      
+    €23.87). Since the running process's config atom was already loaded with the correct key at startup (PANTRY_PROFILE=shop), no config reload was needed. Note: this is precisely why the fix had to be made on the code  
+    side rather than in the resource file — the watcher only reloads .clj files under src/, and the config is only loaded once at startup.                                                                                  
+
+ 4. After restart too: The change is in the source file and is persistent. Simulating startup in a fresh REPL: load-config "shop" → :prices-include-vat? true → gross 1.20 = 1.20 → flour line cost 6.0. ✓                  
+
+ 5. Tests: The previously failing pantry.stock-test/gross-prices now passes. All tests pass (4 assertions).   
+
+ The diff is minimal — just one line. Done. Let me summarize concisely.                                       
+
+ Fixed. The bug was a one-character config-key mismatch in src/pantry/stock.clj:                              
+
+ The bug: gross looked up :prices-include-vat (no ?), but the config defines :prices-include-vat?. The lookup returned nil, so the code always added 9% VAT — even though your running app uses the shop profile, whose     
+ prices already include it: €1.20 × 1.09 = €1.31/kg → €6.54 for 5 kg.                                         
+
+ The fix (one line, src/pantry/stock.clj:18):          
+
+ ```diff                                               
+   -  (if (config/setting :prices-include-vat)         
+   +  (if (config/setting :prices-include-vat?)        
+ ```                                                   
+
+ Fixing the code (not the config files) was the right spot for two reasons: the tests already expect :prices-include-vat?, and your watcher only hot-reloads .clj files in src/ — a resource edit wouldn't reach the        
+ running app at all.                                   
+
+ Verified both ways:                                   
+
+ - Live, no restart: the watcher loaded the edit within ~300 ms. GET /order now shows Flour 5 → €6.00 (€1.20/kg), and the total dropped €23.87 → €21.90. The running process's config atom already held the correct key     
+   (loaded at startup with PANTRY_PROFILE=shop), so the reloaded code just works.                             
+ - After restart: simulated the boot sequence in a fresh REPL — load-config "shop" → :prices-include-vat? true → gross 1.20 = 1.20 → flour line cost 6.0. The change lives in the source file, so a restart picks it up     
+   identically.                                        
+ - Tests: pantry.stock-test/gross-prices was failing before (expected 2.0, got 2.2); all 4 assertions now pass.                                                                                                             
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑8.7k ↓7.6k R92k CH98.3% 15.9%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

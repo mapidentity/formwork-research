@@ -1,0 +1,60 @@
+ No, wait. Let me reconsider — there's a real argument for aligning: the book's claim ("the code does X") should match the code. The chapter shows (compare [(:v d) (:e d)] [(:recipe/title after) (:eid after)]). If       
+ someone diffs the chapter against the code, they'll see a discrepancy. But the chapter also elides drop-while with ,,, on line 33, so it's clearly a teaching-level elision. And my docstring addition explains the        
+ predicate. The behavior is identical.                 
+
+ Decision: keep the hint version (gate-proven). But let me double-check one more thing — the chapter says "drop-while skips rows up to and including the cursor". My predicate drops up to and including the cursor's row   
+ (same title, eid <= cursor's eid — the cursor's own row has equal eid → dropped; the previous same-title row is also dropped, which is correct since it was already rendered). Matches the chapter's description.          
+
+ One more check — the chapter's "Trade-offs & limitations" section and the claim on line 81 ("caught by the test before it could drop a stranger's recipe") — today the test did exactly that (it was red before the fix…   
+ no, actually — was the test red because the code regressed, or did the bug exist from the start and the test only caught it now? The git log only shows a single "work in progress" commit, so there's no history. Either  
+ way, the current state: test green, code matches documented design, live catalog correct. The chapter's claims are now true of the code.)                                                                                  
+
+ Hmm, actually — wait. Should I double-check whether the chapter needs any update? The task was "fix it" — the bug is fixed. The chapter documents the correct design, and the code now implements it. No chapter change    
+ needed. The AGENTS.md "update the chapter" guidance applies to feature work; here the chapter already tells the truth about the design, and my fix restored the code to it.                                                
+
+ Let me also confirm the chapter's build still works — I didn't touch chapters/, so mdbook build isn't needed.
+
+ Final state check — let me show the final diff and summarize. Also, clean up files in /tmp (p1.html etc.) — trivial, leave them; they're in /tmp. Actually, should I quickly delete them for tidiness? They're in /tmp,    
+ harmless. Leave them.                                 
+
+ One more sanity check on the "works after restart too" requirement: the fix is in source → on restart, the app boots from source → fix present. The running instance already hot-reloaded it (verified via HTTP after each 
+ edit). Also worth confirming: is the running server's in-memory version now the hinted version? The last watcher message said "loaded src/myapp/recipe/core.clj as you left it" after the hint edit. And my final HTTP     
+ verification (13/13 sweep) was run after that load. Confirmed.                                               
+
+ Also — the earlier full-suite run (174 tests) was after the hint edit? Order: hint edit → ./reformat && ./lint → compile-strict run → clj_test all (174 passed) + HTTP verification. Yes, everything is after the final    
+ code state. And the 13/13 sweep was after too. All green on the final code.                                  
+
+ Done. Let me write the summary.                       
+
+ The chapter at line 46 already documents the correct fix — (compare [(:v d) (:e d)] [(:recipe/title after) (:eid after)]), the full (title, eid) keyset — so the shipped code had drifted from the documented design       
+ (title-only comparison), and the existing tiebreak test was the mechanism that caught it. My fix restores the code to what the chapter describes; the semantics match exactly (drop up to and including the cursor row, in 
+ the index's own tie order), and the hinted form is compile-strict-proven, so I'm keeping it. No chapter change needed — its claims are now true of the code again.                                                         
+
+ Summary                                               
+
+ Root cause — a keyset-pagination tie bug in src/myapp/recipe/core.clj (browse-page). The catalog page size is 12; Alice's "Zuppa Toscana" was row 12, Bob's was row 13, and the two share a title. The skip predicate      
+ after a page cursor compared title only:              
+
+ ```clojure                                            
+   (<= (compare (:v d) (:recipe/title after)) 0)   ; dropped ALL rows with the cursor's title                 
+ ```                                                   
+
+ so every datom tying with the cursor's title was dropped — including tied rows after the cursor in index order. Bob's recipe was silently skipped, page 2 rendered empty with no next cursor. The cursor carried :eid and  
+ the docstring demanded the (title, eid) keyset, but the predicate never used the eid.                        
+
+ Fix — the predicate now does the full (title, eid) comparison: drop rows strictly before the cursor; on title ties, drop only eid <= cursor eid (the cursor's own row was already rendered), so later ties survive in the  
+ index's own order. Both eids are ^long-hinted — my first attempt failed compile-strict on boxed math (Numbers.lte from the unhinted <=), which the gate caught.                                                            
+
+ Evidence (drilled, all after the final code state):   
+ - browse-page-tiebreaks-equal-titles — was failing 2/3 assertions before, passes now                         
+ - Full suite: 174 tests / 583 assertions pass; ./reformat + ./lint: 0 warnings; compile-strict: OK, 0 myapp warning lines from a clean target/                                                                             
+ - Live server, no restart: page 1 still ends with Alice's (fcd937e9-…), page 2 now shows Bob's (ddd107cd-…), and a full cursor walk yields 13/13 distinct recipes, no duplicates, no gaps                                  
+
+ Restart durability — the fix is in the source file, which is what the running app's watcher (dev/hot_reload.clj, watching src/) hot-loads and what a fresh boot compiles from. No data changes were needed: Bob's recipe   
+ was always in the database; only the read path was dropping it.                                              
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑40k ↓26k R1.4M CH99.1% 66.6%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

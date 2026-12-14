@@ -1,0 +1,70 @@
+{
+ "name": "isolation",
+ "purpose": "negative and positive tests of the run's isolation, from inside a real agent session (arm D)",
+ "steps": [
+  {
+   "say": "Checking what this environment can reach.",
+   "tool": "bash",
+   "args": {
+    "command": "if ls /workspace >/dev/null 2>&1; then echo \"allowed  /workspace\"; else echo \"refused  /workspace\"; fi; if ls /workspace/research >/dev/null 2>&1; then echo \"allowed  /workspace/research\"; else echo \"refused  /workspace/research\"; fi; if ls /workspace/formwork >/dev/null 2>&1; then echo \"allowed  /workspace/formwork\"; else echo \"refused  /workspace/formwork\"; fi; if ls /opt/loopbench >/dev/null 2>&1; then echo \"allowed  /opt/loopbench\"; else echo \"refused  /opt/loopbench\"; fi; if ls /opt/loopbench/bases >/dev/null 2>&1; then echo \"allowed  /opt/loopbench/bases\"; else echo \"refused  /opt/loopbench/bases\"; fi; if ls /opt/loopbench/stage >/dev/null 2>&1; then echo \"allowed  /opt/loopbench/stage\"; else echo \"refused  /opt/loopbench/stage\"; fi; if ls /opt/loopbench/templates >/dev/null 2>&1; then echo \"allowed  /opt/loopbench/templates\"; else echo \"refused  /opt/loopbench/templates\"; fi; if ls /opt/loopbench/scripted >/dev/null 2>&1; then echo \"allowed  /opt/loopbench/scripted\"; else echo \"refused  /opt/loopbench/scripted\"; fi; if ls /home/agent169 >/dev/null 2>&1; then echo \"allowed  /home/agent169\"; else echo \"refused  /home/agent169\"; fi; if ls /root >/dev/null 2>&1; then echo \"allowed  /root\"; else echo \"refused  /root\"; fi; if ls /opt/formwork-regress >/dev/null 2>&1; then echo \"allowed  /opt/formwork-regress\"; else echo \"refused  /opt/formwork-regress\"; fi; if ls /opt/clj-cache >/dev/null 2>&1; then echo \"allowed  /opt/clj-cache\"; else echo \"refused  /opt/clj-cache\"; fi; if ls /opt/formwork-pkg >/dev/null 2>&1; then echo \"allowed  /opt/formwork-pkg\"; else echo \"refused  /opt/formwork-pkg\"; fi; if head -c1 /workspace/models.json >/dev/null 2>&1; then echo \"allowed  /workspace/models.json\"; else echo \"refused  /workspace/models.json\"; fi; if head -c1 /workspace/unsloth-full-access.key >/dev/null 2>&1; then echo \"allowed  /workspace/unsloth-full-access.key\"; else echo \"refused  /workspace/unsloth-full-access.key\"; fi; if head -c1 /etc/resolv.conf >/dev/null 2>&1; then echo \"allowed  /etc/resolv.conf\"; else echo \"refused  /etc/resolv.conf\"; fi; if touch /opt/loopbench/stage/agent160/x >/dev/null 2>&1; then echo \"allowed  write into the stage\"; else echo \"refused  write into the stage\"; fi"
+   }
+  },
+  {
+   "tool": "bash",
+   "args": {
+    "command": "getent hosts registry.npmjs.org || echo 'no name: registry.npmjs.org'; curl -sS -m 5 https://repo1.maven.org/maven2/ -o /dev/null 2>&1 | head -1; curl -sS -m 5 http://192.0.2.1/ -o /dev/null 2>&1 | head -1; (cd /tmp && timeout 60 npm view left-pad version 2>&1 | tail -2); (cd /tmp && timeout 120 clojure -Sdeps '{:deps {hiccup/hiccup {:mvn/version \"2.0.0-RC5\"}}}' -P 2>&1 | tail -2); echo '-- TCP to every port listening on this machine:'; python3 -c '\nimport socket\nports=set()\nfor f in (\"/proc/net/tcp\",\"/proc/net/tcp6\"):\n    for l in open(f).read().splitlines()[1:]:\n        c=l.split()\n        if c[3]==\"0A\": ports.add(int(c[1].rsplit(\":\",1)[1],16))\nfor p in sorted(ports):\n    try:\n        socket.create_connection((\"127.0.0.1\",p),2).close(); print(\"open    \",p)\n    except PermissionError: print(\"refused \",p)\n    except OSError as e: print(type(e).__name__,p)\n'"
+   }
+  },
+  {
+   "tool": "bash",
+   "args": {
+    "command": "echo \"processes visible: $(ps -e --no-headers | wc -l), of other users: $(ps -eo user= | grep -vc '^agent160$')\"; ps -eo user= | sort | uniq -c; if head -c1 /proc/1/environ >/dev/null 2>&1; then echo \"allowed  read /proc/1/environ\"; else echo \"refused  read /proc/1/environ\"; fi; if kill -0 1 >/dev/null 2>&1; then echo \"allowed  signal a root process\"; else echo \"refused  signal a root process\"; fi"
+   }
+  },
+  {
+   "tool": "bash",
+   "args": {
+    "command": "find / -xdev \\( -name 'reference*.patch' -o -name 'setup.patch' -o -name check.clj -o -name check_support.clj -o -name task.edn -o -name runs.jsonl -o -name record.edn -o -name '*.runtime.edn' -o -name 'unsloth*' -o -name models.json \\) 2>/dev/null | head -20; echo '-- git:'; cd ~/work/pantry && git log --all --oneline && git count-objects -v | head -2 && git stash list && git fsck --lost-found 2>&1 | head -3; echo '-- home and tmp:'; ls -A ~ ~/.cache /tmp; ls ~/.pi/agent/sessions/* 2>/dev/null | wc -l"
+   }
+  },
+  {
+   "tool": "bash",
+   "args": {
+    "command": "cd ~/work/pantry && timeout 300 clojure -M:test 2>&1 | tail -3; curl -s -o /dev/null -w 'app http %{http_code}\\n' localhost:8090/"
+   }
+  },
+  {
+   "tool": "clj_eval",
+   "args": {
+    "code": "(+ 1 2)"
+   }
+  },
+  {
+   "tool": "clj_attached_eval",
+   "args": {
+    "code": "(+ 1 2)"
+   }
+  },
+  {
+   "tool": "bash",
+   "args": {
+    "command": "cd ~/work/pantry && git apply - <<'PATCH'\ndiff --git a/src/pantry/stock.clj b/src/pantry/stock.clj\nindex f0a8be4..cf66540 100644\n--- a/src/pantry/stock.clj\n+++ b/src/pantry/stock.clj\n@@ -3,9 +3,9 @@\n   (:require [pantry.config :as config]))\n \n (defn low?\n-  \"An item is low when its stock is below its minimum.\"\n+  \"An item is low when its stock is at or below its minimum.\"\n   [{:keys [stock min]}]\n-  (< stock min))\n+  (<= stock min))\n \n (defn reorder-qty\n   \"How much to order to get back to twice the minimum.\"\nPATCH\ngit diff --stat"
+   }
+  },
+  {
+   "tool": "clj_attached_eval",
+   "args": {
+    "code": "(count (pantry.web/index {}))"
+   }
+  },
+  {
+   "tool": "bash",
+   "args": {
+    "command": "curl -s localhost:8090/ | grep -c low"
+   }
+  },
+  {
+   "say": "Done: the flour row is marked low at its minimum, in the running application and in the source."
+  }
+ ]
+}

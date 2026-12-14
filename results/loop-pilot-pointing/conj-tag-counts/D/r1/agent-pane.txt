@@ -1,0 +1,60 @@
+ Everything is complete and verified. Let me write the final summary for the user.                            
+
+ Summary structure:                                    
+ 1. Root cause                                         
+ 2. Fix (with code)                                    
+ 3. Verification results (no restart needed + after restart)                                                  
+ 4. The two bugs discovered and fixed during verification (the shape bug in the recompute branch; the phantom stale file)                                                                                                   
+
+ Keep it concise but complete.                         
+
+ Done. The filter bar now always matches the recipe data, verified both live and for the post-restart path.   
+
+ Root cause                                            
+
+ src/demo/main.clj cached tag counts in a defonce atom, computed once on the first request:                   
+
+ ```clojure                                            
+   (defonce tag-counts (atom nil))                     
+   (defn counts [] (or @tag-counts (reset! tag-counts (frequencies (mapcat :tags recipes)))))                 
+ ```                                                   
+
+ defonce deliberately survives file reloads, and nothing ever revalidated the cache against the (now changed) recipes. So when you tagged Okonomiyaki spicy, the data updated but the cache kept returning the old {spicy   
+ 2} forever.                                           
+
+ The fix                                               
+
+ The cache now stores the exact recipes vector it was computed from, paired with the counts, and revalidates on every call:                                                                                                 
+
+ ```clojure                                            
+   (defn counts                                        
+     []                                                
+     (let [{:keys [seen counts]} @tag-counts]          
+       (if (= seen recipes)                            
+         counts                                        
+         (let [fresh {:seen recipes :counts (frequencies (mapcat :tags recipes))}]                            
+           (reset! tag-counts fresh)                   
+           (:counts fresh)))))                         
+ ```                                                   
+
+ Any change to recipes — a watcher reload, a REPL edit — fails the = check and forces a recompute. There is no path that returns counts inconsistent with the current data.                                                 
+
+ Verified                                              
+
+ - Without restart (your running app): the watcher hot-reloaded main.clj, and the served page shows spicy → 3 stably across repeated fetches. This works because the server's handler, captured at boot, dispatches counts  
+   through the var on every request (confirmed with a minimal closure-redefinition test), so it picks up the fixed function immediately.                                                                                    
+ - After restart: simulated the post-restart state (atom nil) in the live process and a fresh REPL — the first call computes {spicy 3, ...} from current data. Also reproduced the original bug scenario: data change 3→4   
+   spicy → counts follow → data restored → back to 3.  
+
+ Two things worth knowing                              
+
+ 1. The verification caught a real bug in my first version of the fix: the recompute branch returned reset!'s value — the cache map {:seen … :counts …} instead of the counts map. The live page masked it (the cache was   
+    already warm), but after a real restart the first request would have rendered every count as 0. Fixed before it could bite you.                                                                                         
+ 2. Mid-verification I saw one "stale" page showing spicy → 2 — that turned out to be a stale /tmp/page.html artifact from 09:09 this morning owned by another user (agent150): my curl -o /tmp/... write silently failed   
+    in this environment, and I parsed the old file. Every genuinely fresh fetch has shown 3.                  
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑101k ↓111k R1.4M CH99.7% 80.8%/102k (auto)                                                                                                                                              unsloth/Qwen4-35B-A3B-GGUF • medium

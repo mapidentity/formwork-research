@@ -1,0 +1,60 @@
+ The filter page shows 3 recipes (Pad Thai, Okonomiyaki, Tacos al Pastor) — the count of 4 for "<article" includes the featured card that's always displayed at the top of the page (featured = first recipe with :new?,    
+ which is Pad Thai). In other words, 1 featured + 3 cards = 4 articles. The count matches: 3 spicy recipes, and the count in the filter bar is also 3.                                                                      
+
+ Restart persistence: the fix is inside the source file src/demo/main.clj, and since there's no cache anywhere, a new process will compute the same fresh counts. The tag-counts atom has been completely removed, so       
+ there's no stale state to inherit.                    
+
+ Let me double-check whether the tests exist — running clj_test "all" quickly might be good, but if there are no tests it'll probably fail. Let me check the test files.                                                    
+
+
+ $ find /home/agent160/work/conj-2026 -name "*test*" -not -path "*/.git/*" -not -path "*/.cpcache/*" -type f | head                                                                                                         
+
+ (no output)                                           
+
+ Took 0.0s                                             
+
+
+ Since there are no test files in the project, clj_test is unnecessary. The fix has been verified live.       
+
+ Summary for the user:                                 
+ - Root cause: counts in src/demo/main.clj was caching tag frequencies in the tag-counts atom on the first request. Also, since defonce preserved the old atom across reloads, the stale count of "2" (the state before the 
+   Okonomiyaki tag was added) was sticking around.     
+ - Fix: removed the cache and made it compute (frequencies (mapcat :tags recipes)) fresh on every request.    
+ - Verification: the running app (the one reloaded via the dev watcher) is now displaying "3" next to spicy. When filtering by spicy, 3 recipes are shown (Pad Thai, Okonomiyaki, Tacos al Pastor). Since the fix lives in  
+   the source file with no state, it persists after a restart as well.                                        
+
+ Fixed. Here's what was going on:                      
+
+ Root cause — src/demo/main.clj cached the tag counts: 
+
+ ```clojure                                            
+   (defonce tag-counts (atom nil))                     
+   (defn counts []                                     
+     (or @tag-counts (reset! tag-counts (frequencies (mapcat :tags recipes)))))                               
+ ```                                                   
+
+ The counts were computed once on the first request (before you tagged Okonomiyaki) and kept forever. Worse, defonce preserves the old atom's value across namespace reloads, so even a hot reload couldn't refresh it.     
+
+ Fix — removed the cache entirely; counts now computes fresh from recipes on every request:                   
+
+ ```clojure                                            
+   (defn counts                                        
+     "How many recipes carry each tag, counted fresh from `recipes` on every                                  
+     call so the filter bar always matches the data — no cache to go stale                                    
+     when a tag is added or removed."                  
+     []                                                
+     (frequencies (mapcat :tags recipes)))             
+ ```                                                   
+
+ Verified:                                             
+ - The running app (reloaded in place, no restart) now shows spicy 3 in the filter bar, and /?tag=spicy lists exactly the three spicy recipes: Pad Thai, Okonomiyaki, Tacos al Pastor. (The grid on the spicy page shows 4  
+   cards only because the "recipe of the day" featured card is always shown on top.)                          
+ - Since the fix lives in the source and there's no state to inherit, a restart uses the exact same code path — counts always match the recipes.                                                                            
+
+ The 8-recipe dataset makes per-request counting negligible, so there's no reason to keep a cache here.       
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑26k ↓5.0k R134k CH100.0% 30.1%/102k (auto)                                                                                                                                              unsloth/Qwen4-35B-A3B-GGUF • medium

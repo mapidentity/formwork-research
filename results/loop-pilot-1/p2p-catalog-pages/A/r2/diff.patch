@@ -1,0 +1,30 @@
+diff --git a/src/myapp/recipe/core.clj b/src/myapp/recipe/core.clj
+index 3bd0f77..ab3452a 100644
+--- a/src/myapp/recipe/core.clj
++++ b/src/myapp/recipe/core.clj
+@@ -98,10 +98,23 @@
+   because that is exactly the order the AVET index yields datoms in. Tie-breaking
+   on the uuid would disagree with the index and skip a row whose uuid happened to
+   sort before its same-title predecessor's. `eid` is the datom's own entity id,
+-  so it never disagrees. Callers keep the cursor opaque (see the handler)."
++  so it never disagrees. Callers keep the cursor opaque (see the handler).
++
++  The drop predicate is the keyset comparison in full, both components: a row
++  sorts at-or-before the cursor when its title is earlier, OR the titles tie AND
++  its eid is at-or-before the cursor's. A title-only `<=` check is the classic
++  miss: it drops EVERY same-title row, including the ones the cursor has not
++  reached yet — a page boundary landing inside a tie group silently swallows the
++  rest of the group (two recipes sharing a title: one of them becomes
++  unreachable)."
+   [db after ^long limit]
+   (let [datoms (->> (d/index-range db :recipe/title (:recipe/title after) nil)
+-                    (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))
++                    (drop-while (fn [d]
++                                  (and after
++                                       (let [c (compare (:v d) (:recipe/title after))]
++                                         (or (< c 0)
++                                             (and (zero? c)
++                                                  (<= (long (:e d)) (long (:eid after)))))))))
+                     (take (inc limit)))
+         page (vec (take limit datoms))]
+     {:recipes (mapv #(db/pull* db pull-pattern (:e %)) page)

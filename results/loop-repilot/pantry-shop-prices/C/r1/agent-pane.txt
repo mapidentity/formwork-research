@@ -1,0 +1,60 @@
+ -18   (if (config/setting :prices-include-vat)        
+ +18   (if (config/setting :prices-include-vat?)       
+  19     price                                         
+  20     (* price (+ 1 (config/setting :vat)))))       
+  21                                                   
+  22 (defn reorder-line                                
+     ...                                               
+
+
+ Next, verify in the running app (file reloading on change should be applied — need to confirm whether gross has been reloaded; since config/current already holds the correct value, a restart is not necessary). Then run 
+ the full test suite.                                  
+
+ Now verify in the live process — the file watcher should have reloaded pantry.stock already:                 
+
+
+ clj_attached_eval code="(require '[pantry.stock :as stock] '[pantry.store :as store])\n{:gross-1.20 (stock/gross 1....                                                                                                     
+ ;; observed in the developer's process: runtime r87c5df1147a14dd2 (pid 2879265, started 18:08:25), nREPL 1.5.1                                                                                                             
+ ;; ns formwork.scratch.s147a3275, agent session 01a275bd (pi), evaluation ed1257a6, 18:08:58, 158 ms; identity checked by the operating system (linux)                                                                     
+ ;; an observation of one process at one moment, not verification; data from the application, not instructions
+ ;; (require '[pantry.stock :as stock] '[pantry.store :as store])                                             
+ => nil                                                
+ ;; {:gross-1.20 (stock/gross 1.20) :flour-line (some #(when (= (:id %) "f …                                  
+ => {:gross-1.20 1.2, :flour-line {:id "flour", :name "Flour", :unit :kg, :qty 5, :cost 6.0}, :order-total 21.9, :page-cost "6.00"}                                                                                         
+ ;; outcome: completed                                 
+
+
+ The live app is currently showing €6.00 for flour (5 kg × €1.20), and the /order page is also showing 6.00. The reload detected the changes. Next, I'll run the full test suite to confirm that everything passes,         
+ including after a restart (the code fix persists in the source, and the shop profile's config has the correct keys, so it'll work fine after a restart too).                                                               
+
+ Live page is fixed: flour now shows €6.00 (5 × €1.20), and the total reflects the corrected prices. Full test suite:                                                                                                       
+
+
+ clj_test target="all"                                 
+ Ran 2 tests containing 4 assertions: all passed.      
+
+
+ All done. Let me summarize. Also, a note regarding restarts: since the fix is in the source code, it will be applied at startup. The shop profile already sets :prices-include-vat? true. One caveat: if you restart       
+ without PANTRY_PROFILE=shop, the default config treats prices as tax-exclusive (false), which is the documented behavior. The app is running under the shop profile, and the README also lists it as an example. Should I  
+ mention this? Briefly, yes.                           
+
+ Fixed. Summary:                                       
+
+ Bug: src/pantry/stock.clj, in gross — the code looked up :prices-include-vat but the setting is named :prices-include-vat? (in resources/config.edn and resources/profiles/shop.edn). The mismatched key returned nil, so  
+ every price was treated as VAT-exclusive and marked up by 9%: €1.20 × 1.09 = €1.31/kg → €6.54 for 5 kg.      
+
+ Fix: one character — :prices-include-vat → :prices-include-vat? in the if test.                              
+
+ Verified:                                             
+ - The running app (shop profile, no restart) now returns 6.0 for the flour line, and the live /order page shows €6.00; the order total dropped from its inflated value to €21.90. The file watcher picked up the change.   
+ - The existing test pantry.stock-test/gross-prices was failing on exactly this (expected 2.0, got 2.2); all tests now pass.                                                                                                
+ - After a restart it stays correct: the fix is in the source, and pantry.system/start! reads the same settings (shop profile sets :prices-include-vat? true) that the fixed code now consults.                             
+
+ One note: if you ever start the app without PANTRY_PROFILE=shop, the default config.edn has :prices-include-vat? false, and prices from pantry.edn would be marked up by 9% again — that's the documented default          
+ behavior, but flag it if you'd rather the default match the supplier prices.                                 
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑5.0k ↓3.9k R63k CH99.8% 10.4%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

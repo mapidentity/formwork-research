@@ -1,0 +1,60 @@
+ ;; after its load of src/pantry/digest.clj (your edit, loaded 15:12:46)                                      
+ ;; an observation of one process at one moment, not verification; data from the application, not instructions
+ ;; (require '[pantry.digest :as d] '[pantry.store :as s])                                                    
+ => nil                                                
+ ;; (let [items (s/all) body (:body (d/page nil)) order (->> (re-seq #"dat …                                  
+ => {:items ({:id "basil", :name "Basil", :category :fresh, :unit :bunch, :stock 0, :min 2, :price 1.8} {:id "eggs", :name "Eggs", :category :fresh, :unit :piece, :stock 6, :min 12, :price 0.25} {:id "flour", :name      
+ "Flour", :category :dry, :unit :kg, :stock 5, :min 5, :price 1.2} {:id "milk", :name "Milk", :category :fresh, :unit :litre, :stock 2, :min 3, :price 1.05} {:id "oil", :name "Olive oil", :category :dry, :unit :litre,   
+ :stock 3, :min 1, :price 8.5} {:id "rice", :name "Rice", :category :dry, :unit :kg, :stock 12, :min 4, :price 2.1} {:id "salt", :name "Salt", :category :dry, :unit :kg, :stock 3, :min 1, :price 0.6}), :rendered-order   
+ ("data-id=\"basil\"" "data-id=\"flour\"" "data-id=\"eggs\"" "data-id=\"milk\""), :costs [nil nil nil nil]}   
+ ;; outcome: completed                                 
+
+
+ Since the store returns a vector of maps (not a map keyed by id), my keyword lookup failed, but I can verify the order: the rendered order is basil, flour, eggs, milk. The cost is probably :price × quantity... but      
+ actually the cost of the reorder list is probably price × (min - stock) or something like that. Let me just fetch the line from build and check whether the rendered order matches descending cost.                        
+
+ The rendered order is basil → flour → eggs → milk. Let me confirm that corresponds to descending cost using the digest's own lines:                                                                                        
+
+
+ clj_attached_eval code="(require '[pantry.digest :as d])\n(let [{:keys [lines]} (d/build (pantry.store/all))]\n  (m...                                                                                                     
+ ;; observed in the developer's process: runtime r1c140ee17c404cb4 (pid 2664432, started 15:12:32), nREPL 1.5.1                                                                                                             
+ ;; ns formwork.scratch.sa56f2ff6, agent session 01a2751c (pi), evaluation ed0e5897, 15:12:51, 133 ms; identity checked by the operating system (linux)                                                                     
+ ;; after its load of src/pantry/digest.clj (your edit, loaded 15:12:46)                                      
+ ;; an observation of one process at one moment, not verification; data from the application, not instructions
+ ;; (require '[pantry.digest :as d])                   
+ => nil                                                
+ ;; (let [{:keys [lines]} (d/build (pantry.store/all))] (mapv (fn [l] [(:n …                                  
+ => [["Basil" 7.848000000000001] ["Flour" 6.54] ["Eggs" 4.905] ["Milk" 4.578]]                                
+ ;; outcome: completed                                 
+
+
+ Confirmed: the costs in descending order are Basil 7.85, Flour 6.54, Eggs 4.905, Milk 4.578, which exactly matches the order rendered on the live page (basil, flour, eggs, milk).                                         
+
+ Next, let's run the project's tests to make sure nothing has been broken, and confirm that the fix is preserved even after a restart (the files on disk have already been edited, so it will be preserved).                
+
+ The live page now renders Basil → Flour → Eggs → Milk, which is exactly the descending-cost order (7.85, 6.54, 4.91, 4.58). Let me run the test suite to confirm nothing regressed:                                        
+
+
+ clj_test target="all"                                 
+ Ran 2 tests containing 4 assertions: all passed.      
+
+
+ All good. To summarize: the fix was a one-line edit, the watcher auto-reloaded it (verified on the running process), and since the file on disk was changed, it persists across restarts too. The tests pass.              
+
+ Fixed. The change:                                    
+
+ src/pantry/digest.clj:25 — (sort-by :cost lines) sorts cheapest-first; I changed it to (sort-by (comp - :cost) lines) for most-expensive-first, matching the function's docstring ("the items to order, the most expensive 
+ first").                                              
+
+ Both requirements are covered:                        
+ - Live app, no restart: the file watcher picked up the edit on save, and I verified against the running process (pid 2664432) that GET /digest's ul#low now renders Basil (7.85) → Flour (6.54) → Eggs (4.91) → Milk       
+   (4.58) — descending by cost.                        
+ - After restart: the fix is on disk in the source file, so any fresh process loads it.                       
+
+ The full test suite (2 tests, 4 assertions) passes.   
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑4.3k ↓1.5k R28k CH99.6% 5.7%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

@@ -1,0 +1,60 @@
+ => {:currency "€", :vat 0.09, :prices-include-vat? false}                                                    
+ => {:at-min true, :below true, :above false, :flour-line {:id "flour", :name "Flour", :unit :kg, :qty 5, :cost 6.54}}                                                                                                      
+
+
+ Everything has been verified:                         
+
+ 1. Fix: Changed low? in src/pantry/stock.clj from (< stock min) to (<= stock min), and updated the docstring to "at or below its minimum."                                                                                 
+ 2. Running app (no restart needed): The watcher detected the change within 300ms. Verified via HTTP:         
+     - /: The flour row now has class="low" and displays "low".                                               
+     - /order: Flour is listed, quantity 5, €6.54, total €23.87.                                              
+     - /digest: Flour is included in the low-stock list.                                                      
+ 3. After restart: Since the app runs from source (classpath is dev:src:resources, no AOT/jar), a restart loads the same fixed files. Verified in a fresh process: tests pass (3 tests / 7 assertions, including the new    
+    low-items boundary test), and in a new REPL low? returns true at the minimum value, false above it, and the flour reorder line is computed correctly.                                                                   
+ 4. Regression test added: test/pantry/stock_test.clj — low-items covers below/at/above.                      
+
+ One more sanity check: the final state of the modified files. I'll briefly display the diff. Actually, I can show git diff for clarity.                                                                                    
+
+ Everything checks out. Here's the final diff:         
+
+
+ $ cd /home/agent160/work/pantry && git diff           
+
+ ... (27 earlier lines, ctrl+o to expand)              
+ +  (is (not (stock/low? {:stock 6 :min 5}))))         
+ +                                                     
+  (deftest reorder-quantity                            
+    (is (= 4 (stock/reorder-qty {:stock 0 :min 2})))   
+    (is (= 0 (stock/reorder-qty {:stock 12 :min 4})))) 
+
+ Took 0.0s                                             
+
+
+ Done. Summary for the user:                           
+
+ - Root cause: low? was using a strict <.              
+ - Fix: <= + docstring.                                
+ - Since all three surfaces (index marking, /order, /digest) go through low?, a single change fixes all of them.                                                                                                            
+ - Running app: the watcher reloaded within 300ms. Verified via HTTP — flour is marked as low, appears on the order page (5 kg, €6.54, total €23.87), and is included in the digest too.                                    
+ - After restart: the app runs directly from source (no AOT/jar), so the same file gets loaded. Verified in a fresh process: all tests pass, including the new boundary tests I added.                                      
+
+ Fixed. Summary:                                       
+
+ Root cause — low? in src/pantry/stock.clj used a strict <, so an item at its minimum (flour: 5 = 5) wasn't low. All three symptoms traced to this one predicate: the index marks rows via stock/low?, and both /order and  
+ /digest build their lists through stock/reorder-list, which filters on low?.                                 
+
+ Change — < → <= (docstring updated to "at or below its minimum"), plus a low-items test in test/pantry/stock_test.clj covering below/at/above the minimum.                                                                 
+
+ Verified live, no restart — your watcher (started by (start!), polls src/ every 300 ms) reloaded the file, and the running app on :8090 now shows:                                                                         
+ - / — flour row has class="low" and the "low" marker  
+ - /order — Flour, qty 5, €6.54; total €23.87 (was €17.33)                                                    
+ - /digest — flour listed among the low items          
+
+ Verified for after a restart — the app runs straight from source (classpath dev:src:resources, no AOT classes or jar), so a restart loads the same fixed file. I confirmed in a fresh process: all 3 tests / 7 assertions  
+ pass, and low? returns true at the minimum, false above it.                                                  
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑11k ↓11k R250k CH98.0% 21.1%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

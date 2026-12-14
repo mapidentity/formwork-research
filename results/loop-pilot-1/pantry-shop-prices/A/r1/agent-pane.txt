@@ -1,0 +1,60 @@
+ Confirmed: the test gross-prices is failing, and the running app is using PANTRY_PROFILE=shop (which sets :prices-include-vat? true). The fix is to make stock/gross read the correct key:                                 
+
+
+ edit ~/work/pantry/src/pantry/stock.clj               
+
+     ...                                               
+  14                                                   
+  15 (defn gross                                       
+  16   "A price from pantry.edn with VAT included."    
+  17   [price]                                         
+ -18   (if (config/setting :prices-include-vat)        
+ +18   (if (config/setting :prices-include-vat?)       
+  19     price                                         
+  20     (* price (+ 1 (config/setting :vat)))))       
+  21                                                   
+  22 (defn reorder-line                                
+     ...                                               
+
+
+ The watcher reloads the modified files (300ms polling). Wait a bit, then verify with curl against the running server on port 8090. Also, run the tests.                                                                    
+
+ The file watcher polls src/ every 300 ms, so the edit will be picked up live. Let me verify against the running app and the test suite:                                                                                    
+
+
+ $ sleep 2 && curl -s http://127.0.0.1:8090/order      
+
+ <html><head><title>Order</title></head><body><h1>Order</h1><table id="order"><tr data-id="basil"><td>Basil</td><td class="qty">4</td><td class="cost">€ 7.20</td></tr><tr data-id="eggs"><td>Eggs</td><td                  
+ class="qty">18</td><td class="cost">€ 4.50</td></tr><tr data-id="flour"><td>Flour</td><td class="qty">5</td><td class="cost">€ 6.00</td></tr><tr data-id="milk"><td>Milk</td><td class="qty">4</td><td class="cost">€      
+ 4.20</td></tr></table><p>Total: <span id="total">€ 21.90</span></p></body></html>                            
+
+ Took 2.0s                                             
+
+
+
+ clj_test target="all"                                 
+ Ran 2 tests containing 4 assertions: all passed.      
+
+
+ Flour is currently showing €6.00 for 5kg (€1.20/kg), VAT-inclusive as per the shop profile. The running app picked it up via the watcher (no restart needed). And the edit to src/pantry/stock.clj persists across         
+ restarts. All tests pass.                             
+
+ Fixed. The bug was a mismatched config key in src/pantry/stock.clj:                                          
+
+ - stock/gross looked up :prices-include-vat, but the actual key in resources/config.edn / resources/profiles/shop.edn is :prices-include-vat?.                                                                             
+ - The lookup returned nil, so the code always treated prices as VAT-exclusive and added 9% on top: €1.20 × 1.09 = €1.308 ≈ €1.31/kg → €6.54 for 5 kg — exactly what the order page showed.                                 
+
+ The fix: one-line change in src/pantry/stock.clj to read :prices-include-vat?.                               
+
+ Why it works both now and after a restart:            
+ - The running app has the watcher polling src/ every 300 ms and reloading changed .clj files — the edit was picked up live, no restart needed. Verified: GET /order now shows Flour 5 kg at € 6.00 (€ 1.20/kg, VAT         
+   included, per the shop profile).                    
+ - The fix is in the source file itself, so it persists across restarts.                                      
+
+ All tests pass now, including the previously failing gross-prices test (which expected VAT-inclusive prices to stay unchanged).                                                                                            
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑6.2k ↓2.5k R48k CH97.7% 10.5%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

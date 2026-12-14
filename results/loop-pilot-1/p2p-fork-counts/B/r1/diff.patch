@@ -1,0 +1,282 @@
+diff --git a/package-lock.json b/package-lock.json
+new file mode 100644
+index 0000000..bc2f700
+--- /dev/null
++++ b/package-lock.json
+@@ -0,0 +1,54 @@
++{
++  "name": "parens-to-production",
++  "lockfileVersion": 3,
++  "requires": true,
++  "packages": {
++    "": {
++      "dependencies": {
++        "@playwright/test": "^1.66.0"
++      }
++    },
++    "node_modules/@playwright/test": {
++      "version": "1.66.0",
++      "resolved": "https://registry.npmjs.org/@playwright/test/-/test-1.66.0.tgz",
++      "integrity": "sha512-P+EWb/ZNUIcVi5ohPAEZaNk1udV7Q+aW+AuQ4P2QKKOrU90AGjBL4TV0zZKNTON7KkEX6i7OQJisgwIqfozbAw==",
++      "license": "Apache-2.0",
++      "dependencies": {
++        "playwright": "1.66.0"
++      },
++      "bin": {
++        "playwright": "cli.js"
++      },
++      "engines": {
++        "node": ">=20"
++      }
++    },
++    "node_modules/playwright": {
++      "version": "1.66.0",
++      "resolved": "https://registry.npmjs.org/playwright/-/playwright-1.66.0.tgz",
++      "integrity": "sha512-GG19jftmeefQi14e+ovv4xQP+ZSZubqV7ZMcszvP27vE9Ke2SX/RlwmToHvq+IWCTZnidHuEWgdG3j8tqgwTfg==",
++      "license": "Apache-2.0",
++      "dependencies": {
++        "playwright-core": "1.66.0"
++      },
++      "bin": {
++        "playwright": "cli.js"
++      },
++      "engines": {
++        "node": ">=20"
++      }
++    },
++    "node_modules/playwright-core": {
++      "version": "1.66.0",
++      "resolved": "https://registry.npmjs.org/playwright-core/-/playwright-core-1.66.0.tgz",
++      "integrity": "sha512-VjAtmvoI0E5oNYeas7l4sVNybr2Q0fW67YLQGdXQgYvG4YV2DivtSDRaKnVuJuRYhqE6lBs/Mbq7B0FELupSjA==",
++      "license": "Apache-2.0",
++      "bin": {
++        "playwright-core": "cli.js"
++      },
++      "engines": {
++        "node": ">=20"
++      }
++    }
++  }
++}
+diff --git a/package.json b/package.json
+new file mode 100644
+index 0000000..a2b54d4
+--- /dev/null
++++ b/package.json
+@@ -0,0 +1,5 @@
++{
++  "dependencies": {
++    "@playwright/test": "^1.66.0"
++  }
++}
+diff --git a/src/myapp/i18n/en.clj b/src/myapp/i18n/en.clj
+index 6fbeaec..35459a4 100644
+--- a/src/myapp/i18n/en.clj
++++ b/src/myapp/i18n/en.clj
+@@ -131,6 +131,8 @@
+    :recipe/create "Create recipe"
+    :recipe/forks "Forks"
+    :recipe/no-forks "No forks yet — be the first."
++   :recipe/fork-count-one "1 fork"
++   :recipe/fork-count-many "%s forks"
+    :recipe/updated "Updated"
+    :recipe/created "Created"
+    :recipe/version "Version"
+diff --git a/src/myapp/i18n/nl.clj b/src/myapp/i18n/nl.clj
+index 9a3e7f7..c2f103e 100644
+--- a/src/myapp/i18n/nl.clj
++++ b/src/myapp/i18n/nl.clj
+@@ -134,6 +134,8 @@
+    :recipe/create "Recept aanmaken"
+    :recipe/forks "Forks"
+    :recipe/no-forks "Nog geen forks — wees de eerste."
++   :recipe/fork-count-one "1 keer geforkt"
++   :recipe/fork-count-many "%s keer geforkt"
+    :recipe/updated "Bijgewerkt"
+    :recipe/created "Aangemaakt"
+    :recipe/version "Versie"
+diff --git a/src/myapp/recipe/core.clj b/src/myapp/recipe/core.clj
+index f82f251..14042d2 100644
+--- a/src/myapp/recipe/core.clj
++++ b/src/myapp/recipe/core.clj
+@@ -205,6 +205,28 @@
+          vec)
+     []))
+ 
++(defn fork-counts
++  "Direct-fork tallies for `recipes` (pulled maps), as {recipe-uuid count}.
++  ONE aggregate query over the whole set, so the catalog pays O(page) for
++  the tallies — never one count-query per card. Recipes with no direct
++  forks are ABSENT from the map rather than zero: the database simply has
++  no children to count, and the view renders nothing for them. Direct
++  children only — a recipe's tally does not include the forks OF its forks.
++  The graph already knows this: `:recipe/forked-from` is the whole story,
++  nothing is denormalised."
++  [db recipes]
++  (let [eids (keep :db/id recipes)]
++    (when (seq eids)
++      (into
++        {}
++        (d/q
++          '[:find ?id (count ?c)
++            :in $ [?e ...]
++            :where [?e :recipe/id ?id]
++            [?c :recipe/forked-from ?e]]
++          db
++          eids)))))
++
+ ;; ---------------------------------------------------------------------------
+ ;; Activity (notifications as a query — d/since)
+ ;; ---------------------------------------------------------------------------
+diff --git a/src/myapp/web/handler.clj b/src/myapp/web/handler.clj
+index 9b00741..8376790 100644
+--- a/src/myapp/web/handler.clj
++++ b/src/myapp/web/handler.clj
+@@ -410,13 +410,20 @@
+                       decode-cursor)
+         {:keys [recipes]
+          next-cursor :next}
+-        (recipe/browse-page db after recipe/catalog-page-size)]
++        (recipe/browse-page db after recipe/catalog-page-size)
++        fork-counts (recipe/fork-counts db recipes)]
+     (html
+       (views/recipes-index
+         (:locale request)
+         (:user-email request)
+         (:admin? request)
+-        recipes
++        ;; The card reads its tally off the map as :fork-count — one aggregate
++        ;; query covers the whole page; recipes absent from the map (never
++        ;; forked) keep no key and the card renders nothing for them.
++        (mapv
++          #(assoc %
++             :fork-count (get fork-counts (:recipe/id %)))
++          recipes)
+         (some-> next-cursor
+                 encode-cursor)))))
+ 
+diff --git a/src/myapp/web/views.clj b/src/myapp/web/views.clj
+index 0925096..537b9b9 100644
+--- a/src/myapp/web/views.clj
++++ b/src/myapp/web/views.clj
+@@ -394,6 +394,20 @@
+         "M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm0-12a3 3 0 1 0 0-.001M18 9a3 3 0 1 0 0-.001M18 9c0 4-6 3-6 9"}]]
+      (t locale :recipe/forked-from) " " [:span.font-medium (:recipe/title parent)]]))
+ 
++(defn- fork-count-badge
++  "How many times THIS recipe has been forked — the 'N forks' tally.
++  Renders nothing for a recipe nobody forked (absent or zero count): there
++  is no zero-state to show, the database simply has no children to count.
++  The tally rides on the recipe map as :fork-count, attached by the catalog
++  handler (recipe/fork-counts — one aggregate query per page); lists that
++  don't attach it (search, dashboard) show no count."
++  [locale n]
++  (when (and n (pos? (long n)))
++    [:span.text-xs.text-text-secondary.whitespace-nowrap
++     (if (= 1 (long n))
++       (t locale :recipe/fork-count-one)
++       (format (t locale :recipe/fork-count-many) (long n)))]))
++
+ (defn- recipe-card
+   "Summary card for a recipe in a list.
+   The whole card is clickable via a STRETCHED LINK on the title -- its ::after
+@@ -411,7 +425,9 @@
+      (t locale :recipe/servings) ": " (:recipe/servings recipe)]]
+    [:p.mt-1.text-sm.text-text-secondary
+     (t locale :recipe/by) " " (author-name (:recipe/user recipe))]
+-   [:div.mt-3 (fork-badge locale recipe)]])
++   [:div.mt-3.flex.items-center.gap-3
++    (fork-badge locale recipe)
++    (fork-count-badge locale (:fork-count recipe))]])
+ 
+ (defn- text-block
+   "Render a newline-separated text field as an ordered/unordered list."
+diff --git a/test/myapp/recipe/core_test.clj b/test/myapp/recipe/core_test.clj
+index 64687e7..d45ef22 100644
+--- a/test/myapp/recipe/core_test.clj
++++ b/test/myapp/recipe/core_test.clj
+@@ -261,6 +261,29 @@
+         children (recipe/forks (d/db h/*conn*) orig)]
+     (is (= 2 (count children)))))
+ 
++(deftest fork-counts-tallies-direct-children-only
++  (let [a (mk-user! "a@x.lan")
++        orig (recipe/create!
++               h/*conn*
++               a
++               {:title "base"
++                :servings 1})
++        child1 (recipe/fork! h/*conn* a orig)
++        child2 (recipe/fork! h/*conn* a orig)
++        _ (recipe/fork! h/*conn* a child1) ; grandchild: counts for child1, NOT orig
++        _ (recipe/fork! h/*conn* a child2) ; second child, also forked once
++        solo (recipe/create!
++               h/*conn*
++               a
++               {:title "solo"
++                :servings 1})
++        db (d/db h/*conn*)
++        counts (recipe/fork-counts db (mapv #(recipe/recipe-by-id db %) [orig child1 child2 solo]))]
++    (is (= 2 (get counts orig)) "two direct forks of orig")
++    (is (= 1 (get counts child1)) "child1's own fork counts for child1")
++    (is (= 1 (get counts child2)) "child2 counted alongside child1")
++    (is (nil? (get counts solo)) "an unforked recipe is absent from the map, not zero")))
++
+ ;; --- tenant isolation (owner-only mutations) ---
+ 
+ (deftest only-owner-can-update
+diff --git a/test/myapp/web/handler_smoke_test.clj b/test/myapp/web/handler_smoke_test.clj
+index 26fbb8b..26b28bd 100644
+--- a/test/myapp/web/handler_smoke_test.clj
++++ b/test/myapp/web/handler_smoke_test.clj
+@@ -70,6 +70,50 @@
+           (is (str/includes? (:body p2) "recipe-13") "page two shows what page one held back")
+           (is (not (str/includes? (:body p2) "recipe-01")) "and not page one's items"))))))
+ 
++(deftest catalog-cards-carry-fork-counts
++  (let [alice (mk-user! "cook@x.lan")
++        bob (mk-user! "baker@x.lan")
++        pasta (recipe/create!
++                h/*conn*
++                alice
++                {:title "Pasta"
++                 :servings 2})
++        bread (recipe/create!
++                h/*conn*
++                alice
++                {:title "Bread"
++                 :servings 2})
++        _ (recipe/fork! h/*conn* bob pasta)
++        _ (recipe/fork! h/*conn* bob pasta)
++        _ (recipe/fork! h/*conn* bob bread)
++        en (handler/recipes-index (h/request :get "/recipes" :locale :en))
++        nl (handler/recipes-index (h/request :get "/recipes" :locale :nl))]
++    (testing "english: one and many" ; pasta forked twice, bread once
++      (is (ok? en))
++      (is (str/includes? (:body en) "2 forks"))
++      (is (str/includes? (:body en) "1 fork")))
++    (testing "dutch: one and many" ; "1 keer geforkt" / "2 keer geforkt"
++      (is (ok? nl))
++      (is (str/includes? (:body nl) "2 keer geforkt"))
++      (is (str/includes? (:body nl) "1 keer geforkt")))))
++
++(deftest catalog-cards-show-nothing-for-unforked-recipes
++  (let [alice (mk-user! "cook@x.lan")
++        _ (recipe/create!
++            h/*conn*
++            alice
++            {:title "Salad"
++             :servings 2})
++        resp (handler/recipes-index (h/request :get "/recipes" :locale :en))
++        body (:body resp)]
++    (is (ok? resp))
++    (is (str/includes? body "Salad"))
++    ;; The <head> meta description happens to contain the word "fork";
++    ;; the tally strings never appear without a counted recipe.
++    (is
++      (not (re-find #"forks|1 fork|keer geforkt" body))
++      "no fork tally anywhere when nobody has forked anything")))
++
+ (deftest recipe-pages-render
+   (let [u (mk-user! "cook@x.lan")
+         id (recipe/create!

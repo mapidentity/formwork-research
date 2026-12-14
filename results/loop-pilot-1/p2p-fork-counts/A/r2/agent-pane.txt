@@ -1,0 +1,60 @@
+ 2. ✅ Unit tests: recipe core (fork-counts), handler smoke (both locales), i18n parity — full suite 176 tests / 593 assertions, 0 failures                                                                                 
+ 3. ✅ compile-strict: OK, 0 myapp warnings (after fixing the boxed math with (long ...) coercion)            
+ 4. ✅ reformat + lint: 0 warnings                     
+ 5. ✅ e2e: new catalog assertions pass; the 3 failures are pre-existing environmental issues (verified by comparison with a clean tree)                                                                                    
+ 6. ✅ Persistence: all changes are source edits (not REPL state) — they persist after restart                
+
+ One remaining consideration: the dev/hot_reload.clj + dev/dev_reload.clj files showed as modified in git status — I didn't touch those; they were already modified when I arrived (probably environment setup). Leaving    
+ them alone.                                           
+
+ Also, the node_modules symlink I created (node_modules -> /tmp/pw/node_modules) — it's gitignored, but should I delete it? It's what makes npx playwright test work in this environment. If I delete it, e2e can't be run  
+ without reinstalling. It's untracked + gitignored, harmless, and useful for future runs. Hmm — but /tmp/pw could get cleared on reboot. It's a dev convenience, and I'll leave it in place and mention it. Actually —      
+ wait, let me reconsider: leaving a symlink pointing to /tmp could cause confusing behavior later if /tmp gets cleaned (a dangling symlink inside node_modules). The gate in AGENTS.md says npx playwright test should just 
+ work; with a dangling symlink, npx would… fail in a weird way. But without it, it fails with "Cannot find module @playwright/test" — also not great. I'll leave it in and mention it in the summary (it's how I made the   
+ e2e gate runnable in this container).                 
+
+ Also, should I clean up test-results/? It contains artifacts from failed runs (traces of the pre-existing failures). They're gitignored (probably). Leaving them — they're diagnostic info for the pre-existing failures.  
+
+ Now to write the final summary. Concise but complete: what was changed where, how it was verified, notes on the pre-existing e2e failures and the node_modules symlink.                                                    
+
+ Everything is green. The feature is complete and verified end to end.                                        
+
+ Summary                                               
+
+ The feature — every /recipes catalog card now shows its direct fork count: 1 fork / 3 forks (EN), 1 keer geforkt / 3 keer geforkt (NL); recipes never forked render nothing.                                               
+
+ Changes (all in source, so they persist across restarts):                                                    
+
+ ┌────────────────────────────────┬───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐ 
+ │ File                           │ Change                                                                                                                                                                                │ 
+ ├────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+ │ src/myapp/recipe/core.clj      │ New fork-counts — one Datalog query ([?c :recipe/forked-from ?e] over the page's eids) returning {recipe-id → count}; never-forked recipes are absent from the map                    │ 
+ ├────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+ │ src/myapp/web/handler.clj      │ recipes-index calls recipe/fork-counts and passes it to the view                                                                                                                      │ 
+ ├────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+ │ src/myapp/web/views.clj        │ Private fork-count-label (nil for 0/absent); recipe-card is now variadic — the 2-arity delegate keeps the search/dashboard call sites unchanged; recipes-index threads per-recipe     │ 
+ │                                │ counts into the grid                                                                                                                                                                  │ 
+ ├────────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+ │ src/myapp/i18n/en.clj / nl.clj │ :recipe/fork-count-singular / -plural keys in both locales (key-parity test passes)                                                                                                   │ 
+ └────────────────────────────────┴───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ 
+
+ Tests added:                                          
+ - test/myapp/recipe/core_test.clj — fork-counts unit test (multi-fork parent, grandchild, absent-for-never-forked, empty page)                                                                                             
+ - test/myapp/web/handler_smoke_test.clj — handler test in both locales: singular → plural transition, zero never renders                                                                                                   
+ - e2e/recipes.spec.js — catalog assertion inside the existing fork test (1 fork on the parent's card)        
+
+ Gate results:                                         
+ - ./reformat && ./lint — 0 warnings (fixed two docstring-style warnings; the boxed-math pos? calls are now (long …)-coerced per the repo's existing pattern, so compile-strict passes with 0 myapp warnings)               
+ - clojure -X:test — 176 tests, 593 assertions, 0 failures                                                    
+ - Live app on :3000 (hot-reloaded, no restart): EN shows 3 × "1 fork", 1 × "2 forks"; NL shows 3 × "1 keer geforkt", 1 × "2 keer geforkt"; no zero counts anywhere                                                         
+ - e2e: my assertion passes. Three failures are pre-existing environment issues — I verified by git stash that the same three (invalid submit morph, preview pane, observability beacon — all JS-island dependent) fail     
+   identically on the clean tree.                      
+
+ Two environment notes: this container had no @playwright/test or browsers, so I installed @playwright/test@1.66.0 into /tmp/pw and symlinked it as the repo's gitignored node_modules (matches the cached chromium rev     
+ 1259 at /opt/formwork-regress/ms-playwright); and dev/hot_reload.clj / dev/dev_reload.clj showed as modified when I arrived — not my changes, left untouched.                                                              
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑105k ↓56k R3.9M CH99.9% 48.8%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

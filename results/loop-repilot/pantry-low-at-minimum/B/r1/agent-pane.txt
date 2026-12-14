@@ -1,0 +1,60 @@
+
+ Flour currently shows up in all three places. Let me check whether the flour row on the index page is actually being rendered as low (class="low" appears once — since flour was the only item exactly at its minimum,     
+ that's correct. The others were already low: rice 12/4 is not low, eggs 6<12 is low, milk 2<3 is low, oil 3>1 is not, salt 3>1 is not, basil 0<2 is low. Wait — eggs, milk, basil are below their minimum, so they should  
+ already be low, and class="low" should appear on 4 rows... but grep -c 'class="low"' returned 1. Hmm, is that because each row has class="low" in its attributes? grep -c counts the number of lines containing the match, 
+ and the entire HTML is on one line. So the count is 1 line, not 1 occurrence. Let me check properly with grep -o | wc -l.                                                                                                  
+
+ Also, let me verify the contents of the flour row, and check the flour quantity on the order list (it should be 5) and its cost too.                                                                                       
+
+ Flour now appears in all three places. Let me verify the counts and the flour line details properly (the page is one line, so grep -c only counts lines):                                                                  
+
+
+ $ echo "low rows on /: $(curl -s http://127.0.0.1:8090/ | grep -o 'class="low"' | wc -l)"; curl -s http://127.0.0.1:8090/ | grep -o '<tr data-id="flour".*</tr>' | head -c 400; echo; echo "--- order flour line:"; curl   
+ -s http://127.0.0.1:8090/order | grep -o '<tr data-id="flour">.*</tr>' | head -c 300; echo; echo "--- total:"; curl -s http://127.0.0.1:8090/order | grep -o '<span id="total">[^<]*</span>'                               
+
+ ... (2 earlier lines, ctrl+o to expand)               
+ --- order flour line:                                 
+ <tr data-id="flour"><td>Flour</td><td class="qty">5</td><td class="cost">€ 6.54</td></tr><tr data-id="milk"><td>Milk</td><td class="qty">4</td><td class="cost">€ 4.58</td></tr>                                           
+
+ --- total:                                            
+ <span id="total">€ 23.87</span>                       
+
+ Took 0.1s                                             
+
+
+ All verified:                                         
+ - Index: 4 low-stock rows (flour, eggs, milk, basil) — flour is now included.                                
+ - /order: flour quantity 5 (2×5 − 5 = 5), cost €6.54 = 5 × 1.20 × 1.09. Correct.                             
+ - /digest: flour is included.                         
+ - Tests: all 8 assertions passed, including the new low test.                                                
+
+ Restart durability: since the fix is in the source file, it will be applied on restart too. Done. Summarize concisely.                                                                                                     
+
+ Fixed and verified live. The change is in the source, so it survives restarts too.                           
+
+ The bug: pantry.stock/low? in src/pantry/stock.clj used (< stock min) — strictly below. An item at its minimum wasn't low.                                                                                                 
+
+ The fix:                                              
+
+ ```clojure                                            
+   (defn low?                                          
+     "An item is low when its stock is at or below its minimum."                                              
+     [{:keys [stock min]}]                             
+     (<= stock min))                                   
+ ```                                                   
+
+ Since the index page, the order list, and the digest all route through this one predicate (directly or via reorder-list), this single change fixes all three symptoms. I also added a low test in                          
+ test/pantry/stock_test.clj covering the at-minimum case — all tests pass (8 assertions).                     
+
+ Live verification (the watcher hot-loaded the file, no restart needed):                                      
+ - / — 4 rows now marked low: flour, eggs, milk, basil (flour was missing before)                             
+ - /order — flour now listed: qty 5 (2×5 − 5), cost €6.54 (5 × 1.20 + 9% VAT)                                 
+ - /digest — flour now listed among the low items      
+
+ Because the fix is committed to the source file, a restart will load the same behavior.                      
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑6.8k ↓3.5k R55k CH98.8% 10.1%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

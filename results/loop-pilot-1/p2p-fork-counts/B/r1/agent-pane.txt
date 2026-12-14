@@ -1,0 +1,60 @@
+
+ All gates:                                            
+ 1. ✅ ./reformat && ./lint — 0 warnings               
+ 2. ✅ clojure -X:test (full suite via clj_test: 177 tests / 596 assertions) — all pass                       
+ 3. ✅ clojure -T:build compile-strict — OK, no myapp warnings                                                
+ 4. ✅ mdbook — not needed (chapters/ unchanged)       
+ 5. ⚠️ npx playwright test — 10 pass, 3 fail; confirmed the same 3 fail on HEAD too (pre-existing issue, unrelated — beacon/preview/form tests, none of which touch the catalog cards)                                      
+
+ Restart resilience: changes are source-only (no schema migration, no runtime state); a fresh e2e JVM compiled from source during the playwright run, and the catalog flow worked correctly.                                
+
+ One more sanity check I could do: verify that unforked recipes display nothing on the live page — already confirmed earlier (Margherita Pizza, No-Knead Focaccia, Smoky Bacon Carbonara have no count). And the "1         
+ fork"/"2 forks" counts match the seed lineage (carbonara → peas + bacon = 2; vegan/cashew/peas → 1 each).    
+
+ Also worth noting: the unit test asserts the unforked case (Salad → no tally anywhere), and the domain test asserts absence rather than zero.                                                                              
+
+ Now I'll write the final summary. Keep it concise: what was changed (files), how it works, evidence (tests/gates/live), and notes (pre-existing e2e failures, untracked package.json from npm install, dev/ reformat       
+ revert).                                              
+
+ All gates pass. The feature is complete and verified. Summary of what was done:                              
+
+ Change: fork counts on /recipes catalog cards         
+
+ How it works — no schema change, no denormalization: the count is derived from :recipe/forked-from, which already holds the whole story.                                                                                   
+
+ ┌────────────────────────────┬───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐ 
+ │ File                       │ Change                                                                                                                                                                                    │ 
+ ├────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+ │ src/myapp/recipe/core.clj  │ New fork-counts: one aggregate query ([:find ?id (count ?c) ...]) over the whole page's eids → {recipe-uuid count}. Unforked recipes are absent from the map, never zero. Direct children │ 
+ │                            │ only.                                                                                                                                                                                     │ 
+ ├────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+ │ src/myapp/web/handler.clj  │ recipes-index attaches :fork-count per card via the map — one query per page, not per card.                                                                                               │ 
+ ├────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+ │ src/myapp/web/views.clj    │ New fork-count-badge next to the "Forked from" pill in recipe-card: "1 fork" / "2 forks", renders nothing when count is absent/zero. Search & dashboard lists don't attach the key, so    │ 
+ │                            │ they show no count.                                                                                                                                                                       │ 
+ ├────────────────────────────┼───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤ 
+ │ src/myapp/i18n/{en,nl}.clj │ :recipe/fork-count-one / :recipe/fork-count-many — "1 fork"/"%s forks", "1 keer geforkt"/"%s keer geforkt" (both files, parity kept).                                                     │ 
+ └────────────────────────────┴───────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘ 
+
+ Tests added                                           
+ - recipe/core_test: fork-counts-tallies-direct-children-only — grandchild counts toward its parent only; unforked recipe absent (nil), not zero.                                                                           
+ - handler_smoke_test: catalog-cards-carry-fork-counts (EN + NL, one & many) and catalog-cards-show-nothing-for-unforked-recipes.                                                                                           
+
+ Gates                                                 
+ - ./lint: 0 warnings (fixed a docstring-style finding — :docstring-no-summary requires the first line to end with punctuation).                                                                                            
+ - Full unit suite: 177 tests / 596 assertions, all pass.                                                     
+ - compile-strict: OK, zero myapp warnings (only pre-existing third-party ring/crypto entries).               
+ - Live running server (hot-reloaded, source-only change so it survives restart): EN shows 1 fork ×3, 2 forks ×1; NL shows 1 keer geforkt ×3, 2 keer geforkt ×1 — matching the seed lineage (Carbonara → peas + bacon = 2); 
+   Margherita Pizza / Focaccia / Smoky Bacon Carbonara render no count.                                       
+ - A fresh e2e JVM (Playwright's auto-started server) compiled the same source and served the catalog flows correctly.                                                                                                      
+
+ Notes                                                 
+ - npx playwright test: 10 passed, 3 failed — I verified the same 3 fail on unmodified HEAD (beacon, form-rerender, preview-pane tests; none touch catalog cards), so they're pre-existing environment issues, not from     
+   this change. Running the gate required npm install @playwright/test (node_modules is gitignored; package.json/package-lock.json are now untracked in the repo root — remove them if you don't want them).                
+ - ./reformat also reflowed two untouched dev/ files; I reverted those to keep the diff scoped to the feature.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑104k ↓73k R4.9M CH99.9% 71.0%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

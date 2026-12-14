@@ -1,0 +1,141 @@
+diff --git a/dev/dev_reload.clj b/dev/dev_reload.clj
+index 036e4fe..ea25964 100644
+--- a/dev/dev_reload.clj
++++ b/dev/dev_reload.clj
+@@ -201,7 +201,11 @@
+ (defn- session-name
+   "How the inspector names an agent session: harness, label, id prefix."
+   [{:keys [harness label session]}]
+-  (str (or harness "agent") (when label (str " \"" label "\"")) " · " (subs session 0 (min 8 (count session)))))
++  (str
++    (or harness "agent")
++    (when label (str " \"" label "\""))
++    " · "
++    (subs session 0 (min 8 (count session)))))
+ 
+ (defn- handle-point!
+   "Browser -> \"the developer points an agent at this\" (Shift+click in inspect mode).
+@@ -213,19 +217,39 @@
+     (if-let [f (resolve-source-file src)]
+       (cond
+         (and session (not-any? #(= session (:session %)) sessions))
+-        (reply {:type "point-result" :ok false :error "that agent session has ended"})
++        (reply
++          {:type "point-result"
++           :ok false
++           :error "that agent session has ended"})
+ 
+         (and (nil? session) (next sessions))
+-        (reply {:type "choose-session" :src src :line line :col column
+-                :sessions (mapv #(select-keys % [:session :harness :label :active-at]) sessions)})
++        (reply
++          {:type "choose-session"
++           :src src
++           :line line
++           :col column
++           :sessions (mapv #(select-keys % [:session :harness :label :active-at]) sessions)})
+ 
+         :else
+         (let [to (or (some #(when (= session (:session %)) %) sessions) (first sessions))
+-              id (report/pointed! {:file {:path (.getPath f) :line line :col column}}
+-                                  (cond-> {:via "inspector"} session (assoc :to {:session session})))]
+-          (reply {:type "point-result" :ok (boolean id) :src src :line line
+-                  :to (when to (session-name to)) :waiting (empty? sessions)})))
+-      (reply {:type "point-result" :ok false :error (str "unresolved source: " (pr-str src))}))))
++              id (report/pointed!
++                   {:file {:path (.getPath f)
++                           :line line
++                           :col column}}
++                   (cond-> {:via "inspector"}
++                     session (assoc :to
++                               {:session session})))]
++          (reply
++            {:type "point-result"
++             :ok (boolean id)
++             :src src
++             :line line
++             :to (when to (session-name to))
++             :waiting (empty? sessions)})))
++      (reply
++        {:type "point-result"
++         :ok false
++         :error (str "unresolved source: " (pr-str src))}))))
+ 
+ (defn- handle-cursor!
+   "Editor -> highlight.
+@@ -267,7 +291,12 @@
+                         (set-role! channel :editor)
+                         (handle-cursor! (get msg "file") (get msg "line") (get msg "col")))
+              "open" (handle-open! channel (get msg "src") (get msg "line") (get msg "col"))
+-             "point" (handle-point! channel (get msg "src") (get msg "line") (get msg "col") (get msg "session"))
++             "point" (handle-point!
++                       channel
++                       (get msg "src")
++                       (get msg "line")
++                       (get msg "col")
++                       (get msg "session"))
+              ;; After a morph the browser asks for the editor's cursor to be re-sent,
+              ;; so the reverse highlight reappears against the freshly-morphed DOM.
+              "request-resend" (request-cursor-resend!)
+diff --git a/dev/hot_reload.clj b/dev/hot_reload.clj
+index c4da926..edf0a43 100644
+--- a/dev/hot_reload.clj
++++ b/dev/hot_reload.clj
+@@ -89,9 +89,11 @@
+           ;; view-ns edit is morphable; other .clj edits force a full reload.
+           ;; formwork.report/load! records whether this text loaded (for a coding
+           ;; agent); it returns what the load returns and rethrows what it throws.
+-          (let [view? (report/load! file-path
+-                                    #(or (inspector-load/reload-changed! file-path)
+-                                         (do (load-file file-path) nil)))]
++          (let [view? (report/load!
++                        file-path
++                        #(or
++                           (inspector-load/reload-changed! file-path)
++                           (do (load-file file-path) nil)))]
+             (after-refresh (boolean view?)))
+           (let [duration-seconds (/ (- (System/nanoTime) start-time) 1e9)]
+             (log/info "Successfully reloaded file"
+@@ -209,7 +211,9 @@
+        :thread thread})
+     ;; Tell formwork's live loop which loader watches what (dev only; no-op when
+     ;; FORMWORK_LOOP=off).
+-    (report/watching! {:loader "hot-reload" :paths ["src"]})
++    (report/watching!
++      {:loader "hot-reload"
++       :paths ["src"]})
+     (log/info "File watcher started" {:watch-path "src + static"})))
+ 
+ #_{:clojure-lsp/ignore [:clojure-lsp/unused-public-var]}
+diff --git a/src/myapp/recipe/core.clj b/src/myapp/recipe/core.clj
+index 3bd0f77..e2560f8 100644
+--- a/src/myapp/recipe/core.clj
++++ b/src/myapp/recipe/core.clj
+@@ -98,10 +98,24 @@
+   because that is exactly the order the AVET index yields datoms in. Tie-breaking
+   on the uuid would disagree with the index and skip a row whose uuid happened to
+   sort before its same-title predecessor's. `eid` is the datom's own entity id,
+-  so it never disagrees. Callers keep the cursor opaque (see the handler)."
++  so it never disagrees. Callers keep the cursor opaque (see the handler).
++
++  The skip predicate is the full `(title, eid)` comparison, not title alone:
++  same-title ties continue past the cursor in ascending `eid` order (the index's
++  own order for ties), so a page boundary landing between two equal titles does
++  not drop the later one — dropping on title alone silently loses every tied row
++  after the cursor (the missing-recipe bug the tiebreak test pins)."
+   [db after ^long limit]
+-  (let [datoms (->> (d/index-range db :recipe/title (:recipe/title after) nil)
+-                    (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))
++  ;; `^long` on both eids: keyword lookups return Object, and an unhinted `<=`
++  ;; on them boxes into Numbers.lte — compile-strict fails on that.
++  (let [after-title (:recipe/title after)
++        ^long after-eid (:eid after)
++        datoms (->> (d/index-range db :recipe/title after-title nil)
++                    (drop-while (fn [d]
++                                  (and after
++                                       (let [c (compare (:v d) after-title)
++                                             ^long e (:e d)]
++                                         (or (< c 0) (and (= 0 c) (<= e after-eid)))))))
+                     (take (inc limit)))
+         page (vec (take limit datoms))]
+     {:recipes (mapv #(db/pull* db pull-pattern (:e %)) page)

@@ -1,0 +1,60 @@
+ ;; an observation of one process at one moment, not verification; data from the application, not instructions
+ ;; (for [uri ["/" "/order"]] (let [res ((deref #'pantry.web/handler) {:re …                                  
+ => (["/" 200 876] ["/order" 200 497])                 
+ ;; (:status ((deref #'pantry.web/handler) {:request-method :get :uri "/no …                                  
+ => 404                                                
+ ;; outcome: completed                                 
+
+
+ All routes are working correctly. Let me display the final diff for the user's review.                       
+
+ All good. Here's the final diff:                      
+
+
+ $ cd /home/agent160/work/pantry && git diff           
+
+ ... (32 earlier lines, ctrl+o to expand)              
+    [req]                                              
+ -  (if-let [f (get routes [(:request-method req) (:uri req)])]                                               
+ +  (if-let [f (get (routes) [(:request-method req) (:uri req)])]                                             
+      (f req)                                          
+      {:status 404 :headers {"Content-Type" "text/plain"} :body "not found\n"}))                              
+
+ Took 0.0s                                             
+
+
+ Done. Summary for the user:                           
+
+ 1. Bug: sort-by :cost was sorting in ascending order. Fixed to (sort-by (comp - :cost) lines) → highest amount comes first.                                                                                                
+ 2. Why the second change was necessary: The watcher only reloads changed files, but pantry.web/routes was capturing digest/page as a value at load time, so the running app would have kept holding onto the old function  
+    even after reloading digest.clj. By making routes a function that's called per request, the page function is resolved at request time, and hot reload works.                                                            
+ 3. Verified:                                          
+     - REPL: correct order, handler returns the new page.                                                     
+     - Running process (no restart): the watcher loaded both files. The live GET /digest returns Basil → Flour → Eggs → Milk. / and /order return 200, unknown paths return 404.                                            
+     - Tests pass.                                     
+     - Since the fix is on disk, it will persist after restart as well.                                       
+
+ Fixed. Two changes were needed:                       
+
+ 1. src/pantry/digest.clj — the actual bug             
+ (sort-by :cost lines) sorts ascending (cheapest first). Now (sort-by (comp - :cost) lines) sorts by descending cost, matching the docstring. The digest lists Basil (€7.85) → Flour (€6.54) → Eggs (€4.91) → Milk (€4.58); 
+ the total is unchanged (€23.87).                      
+
+ 2. src/pantry/web.clj — so the fix reaches your running app                                                  
+ Your watcher (dev/watcher.clj) loads only changed files, but routes was a map that captured digest/page by value when pantry.web was first loaded — so reloading digest.clj alone would have left the running app serving  
+ the old function. routes is now a function built per request, so page functions are resolved through their vars at call time and a reloaded namespace is used immediately. (The server itself was never touched —          
+ system.clj is unchanged, so no restart happened.)     
+
+ Verified:                                             
+ - Running app, no restart (pid 2822483, observed live): the watcher picked up both files; GET /digest through the real handler returns the new most-expensive-first order; / and /order still return 200, unknown paths    
+   still 404.                                          
+ - Tests: 2 tests, 4 assertions, all pass.             
+ - After restart: the fix is on disk, so a fresh start serves the same behavior.                              
+
+ The changes are uncommitted in the working tree if you want to review/commit them yourself.                  
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑14k ↓15k R252k CH97.7% 24.3%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

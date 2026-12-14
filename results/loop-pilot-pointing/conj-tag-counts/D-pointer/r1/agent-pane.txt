@@ -1,0 +1,60 @@
+ 3. ✅ No references to the deleted counts/tag-counts remain anywhere in src/dev/browser/resources; the running process no longer has those vars mapped.                                                                    
+ 4. No tests exist in the project (there's no test alias in deps.edn, and no test files either), so there's nothing to run there.                                                                                           
+
+ To make sure the code is clean, let me do a final review of the diff of the two files.                       
+
+ Everything checks out — the 4 articles are the featured recipe-of-the-day card plus the 3 spicy grid recipes. Final review of the changed code:                                                                            
+
+
+ $ cd /home/agent160/work/conj-2026 && git diff 2>/dev/null | head -60; echo ===; sed -n '30,45p' src/demo/main.clj; echo ===; sed -n '58,70p' src/demo/views.clj                                                           
+
+ ... (83 earlier lines, ctrl+o to expand)              
+         counts (frequencies (mapcat :tags recipes))   
+         shown (if active-tag                          
+                 (filter #(some #{active-tag} (:tags %)) recipes)                                             
+                 recipes)]                             
+     [:main                                            
+
+ Took 0.0s                                             
+
+
+ Interesting — looking at the git diff, the addition of the "spicy" tag to Okonomiyaki is also included in the diff (the user's change, which was in the working tree). My changes are the removal of the cache and the     
+ derivation of counts. Everything is fine.             
+
+ Summary for the user:                                 
+ - Root cause: demo.main was caching tag counts in a defonce atom on the first request and never invalidating it. The watcher reloads recipes when files change, but defonce keeps the old atom alive, so the count stayed  
+   frozen at 2.                                        
+ - Fix: Removed the cache entirely. views/page now derives the counts from the recipes being rendered (via frequencies), so the filter bar's counts are computed from the same data as the cards on every request —         
+   divergence is now structurally impossible.          
+ - Works without a restart: the watcher has already loaded both files; confirmed the running server shows spicy → 3, and /?tag=spicy displays the 3 spicy recipes. Also unmapped the stale counts/tag-counts variables left 
+   over in the running process.                        
+ - Works after a restart too: no cache/state is involved at all; verified with a fresh render from the on-disk code.                                                                                                        
+ - Note: there was a transient window where main.clj was loaded before views.clj (2-arg call against 3-arg function) — it's resolved now, both are loaded, and the page is working.                                         
+
+ Keep it concise.                                      
+
+ Fixed and verified. Here's what was going on:         
+
+ Root cause — src/demo/main.clj cached the tag counts in a defonce atom (tag-counts), computed once on the first request and never invalidated. When you added the spicy tag, the watcher reloaded the namespace and        
+ recipes was updated, but defonce keeps the atom alive across reloads — so the filter bar kept serving the count from the first request (2) forever. I confirmed this in your running process: recipes had 3 spicy recipes  
+ while the cached atom still said "spicy" 2.           
+
+ The fix — removed the cache entirely and made the counts derive from the recipes being rendered, so they can't diverge:                                                                                                    
+
+ - src/demo/main.clj: deleted the tag-counts atom and the cached counts fn; app now calls (views/page recipes tag) without a separately-cached count.                                                                       
+ - src/demo/views.clj: page takes [recipes active-tag] and computes (frequencies (mapcat :tags recipes)) itself, passing it to filter-bar. The count is now computed from the exact same data as the cards, on every        
+   request.                                            
+
+ Verified both ways you asked for:                     
+ - Without a restart — the watcher loaded both files; the running server now serves spicy → 3 next to the pill, and /?tag=spicy shows exactly the three spicy recipes (Pad Thai, Okonomiyaki, Tacos al Pastor — plus the    
+   featured card, which is Pad Thai as recipe of the day). I also unmapped the now-dead counts/tag-counts vars left in the running process.                                                                                 
+ - After a restart — there's no cache or defonce state in the path anymore; a fresh render from the on-disk code produces the same correct counts (checked in a clean REPL evaluation).                                     
+
+ One note: for a moment between my two edits the watcher had loaded main.clj (2-arg call) while views.clj still expected 3 args — both are loaded now and the page is healthy. The project has no test suite to run; if     
+ you'd like, I can add one for page/filter-bar so this invariant stays covered.                               
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑28k ↓16k R596k CH97.4% 45.1%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

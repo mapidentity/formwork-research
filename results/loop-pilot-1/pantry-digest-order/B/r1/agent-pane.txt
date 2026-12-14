@@ -1,0 +1,60 @@
+
+
+ $ touch /home/agent160/work/pantry/src/pantry/web.clj && sleep 1 && curl -s http://127.0.0.1:8090/digest     
+
+ <html><head><title>Digest</title></head><body><h1>Morning digest</h1><ul id="low"><li data-id="basil">Basil: order 4</li><li data-id="flour">Flour: order 5</li><li data-id="eggs">Eggs: order 18</li><li                  
+ data-id="milk">Milk: order 4</li></ul><p>Reorder total: <span id="total">€ 23.87</span></p></body></html>    
+
+ Took 1.0s                                             
+
+
+ In the running app, it now displays in order of most expensive first (basil, flour, eggs, milk). Let's verify by checking the costs — I'll check the prices in resources/pantry.edn.                                       
+
+ Also, run the tests and verify the post-restart behavior (a new require of the fixed file). Just to be safe, let me quickly run the test suite.                                                                            
+
+ The live app is now showing the digest in descending order of price. Let me check the cost and make sure the tests pass (the file on disk is what gets used on restart):                                                   
+
+
+ $ grep -A2 -E "basil|flour|eggs|milk" /home/agent160/work/pantry/resources/pantry.edn | grep -E "name|price" 
+
+ ... (2 earlier lines, ctrl+o to expand)               
+  {:id "eggs"  :name "Eggs"      :category :fresh :unit :piece  :stock 6  :min 12 :price 0.25}                
+  {:id "milk"  :name "Milk"      :category :fresh :unit :litre  :stock 2  :min 3  :price 1.05}                
+  {:id "oil"   :name "Olive oil" :category :dry   :unit :litre  :stock 3  :min 1  :price 8.50}                
+  {:id "salt"  :name "Salt"      :category :dry   :unit :kg     :stock 3  :min 1  :price 0.60}                
+  {:id "basil" :name "Basil"     :category :fresh :unit :bunch  :stock 0  :min 2  :price 1.80}]               
+
+ Took 0.0s                                             
+
+
+
+ clj_test target="all"                                 
+ Ran 2 tests containing 4 assertions: all passed.      
+
+
+ Verifying the order: cost includes VAT (total). Rough check: basil 4 bunches × 1.80 = 7.20 × VAT; flour 5 × 1.20 = 6.00; eggs 18 × 0.25 = 4.50; milk 4 × 1.05 = 4.20. After VAT: basil 8.78 > flour 7.32 > eggs 5.49 >     
+ milk 5.12 ≈ total 23.87? 8.78+7.32+5.49+5.12 = 26.71, not 23.87. Hmm, VAT rate: 23.87/21.90 ≈ 1.09. 21.90 = 7.20+6.00+4.50+4.20 = 21.90. That's it! VAT 9%. Basil 7.85, flour 6.54, eggs 4.91, milk 4.57 → total 23.87.    
+ Descending order confirmed.                           
+
+ Done. Summarizing.                                    
+
+ Fixed and verified. Summary:                          
+
+ The bug — src/pantry/digest.clj, in page: the list was sorted with (sort-by :cost lines), which is ascending (cheapest first). Changed to (sort-by :cost #(compare %2 %1) lines) for most-expensive-first.                 
+
+ Getting it into the running app without a restart — the watcher in dev/watcher.clj reloads only files whose mtime changed, but pantry.web/routes captures the value of digest/page when web.clj is loaded, so reloading    
+ digest.clj alone would have left the live server on the old function. So I:                                  
+ 1. Edited src/pantry/digest.clj (the watcher picked it up automatically).                                    
+ 2. Touched src/pantry/web.clj to trigger the watcher to reload it too, rebuilding routes against the new digest/page. No other code change was needed.                                                                     
+
+ After a restart — both files on disk contain the fix, and a fresh require loads it normally; no special handling needed.                                                                                                   
+
+ Verified:                                             
+ - Live server (http://127.0.0.1:8090/digest) now returns Basil → Flour → Eggs → Milk, matching costs with VAT (7.20/6.00/4.50/4.20 base × 1.09 → 7.85/6.54/4.91/4.57, total €23.87 unchanged).                             
+ - Full test suite passes (2 tests, 4 assertions).     
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑6.4k ↓5.2k R90k CH97.4% 12.8%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

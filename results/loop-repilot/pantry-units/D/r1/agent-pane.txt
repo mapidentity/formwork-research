@@ -1,0 +1,60 @@
+
+ Took 2.1s                                             
+
+
+ Everything is working correctly:                      
+
+ - Tests: 3 tests, 12 assertions, all passing (including the new fmt-qty test).                               
+ - The running app loaded digest.clj and web.clj successfully this time.                                      
+ - Live pages:                                         
+     - /: "0 bunches"/"2 bunches", "6 pieces"/"12 pieces", "5 kg", "2 litres", "1 litre", "12 kg" — units are displayed in both the stock and min columns.                                                                  
+     - /order: "4 bunches", "18 pieces", "5 kg", "4 litres".                                                  
+     - /digest: "Basil: order 4 bunches", "Flour: order 5 kg", etc.                                           
+
+ Note that the running state has changed since the pantry.edn baseline (eggs are currently 6 with a min of 12 — actually it matches the baseline; basil is 0). No problem.                                                  
+
+ Also, confirming there are no stale issues: after a restart, the files on disk are the source of truth — config/init, store/seed, and require will load the new code. No further action needed.                            
+
+ One more sanity check: is there anything else that displays bare quantities? The body of kitchen-action returns id stock as plain text (API-style response) — the user specified three display locations, so I left it as  
+ is. I can mention that point.                         
+
+ Also, the earlier clj-kondo "Unresolved var" warning was due to a race between the edits; kondo should be clean now. I could run kondo to confirm, but it's probably not installed. Quick check? which clj-kondo — trivial 
+ thing; skip it, or do a quick check. For now let me just do a quick check for completeness… no, it's fine — the compiler resolved the vars successfully (the files loaded), which is a stronger guarantee than kondo.      
+
+ Summary for the user:                                 
+ - Added pantry.stock/fmt-qty with plural handling (kg is invariant, bunch→bunches, default is +s).           
+ - Used it in web/index (stock + min), web/order (qty), and digest/page.                                      
+ - Added tests; all passing.                           
+ - The watcher reloaded it into the running app (the first attempt failed due to load ordering, so I touched the two page files to force a retry) — verified live via curl.                                                 
+ - After a restart: the files on disk are loaded fresh, so it works there too.                                
+ - Note: the POST /use and /deliver text responses still return bare numbers (since they're machine-readable action responses); can be changed if desired.                                                                  
+
+ Done — quantities now show with their units on all three pages, live in your running app and after a restart.
+
+ What changed                                          
+
+ - src/pantry/stock.clj — new fmt-qty, the single place quantities get spelled out. It pluralises the unit: kg stays invariant ("5 kg"), bunch → "bunches", everything else takes "s" ("1 piece"/"6 pieces", "1 litre"/"2   
+   litres").                                           
+ - src/pantry/web.clj — the pantry page's stock and minimum columns, and the order page's qty column, now use it.                                                                                                           
+ - src/pantry/digest.clj — the digest's "order …" lines use it.                                               
+ - test/pantry/stock_test.clj — added a fmt-qty test covering all the cases you listed. All 12 assertions pass.                                                                                                             
+
+ On the running app                                    
+
+ The watcher loaded stock.clj fine, but it had already tried loading web.clj/digest.clj a moment earlier, before fmt-qty existed in the running process, so those two loads failed and the watcher wouldn't retry them on   
+ its own (it only reloads files whose timestamp changed). I touched both files so the watcher reloaded them — both loaded cleanly this time. Verified against the live server:                                              
+
+ - / → 5 kg, 2 litres / 3 litres, 6 pieces / 12 pieces, 0 bunches / 2 bunches …                               
+ - /order → 4 bunches, 18 pieces, 5 kg, 4 litres       
+ - /digest → Basil: order 4 bunches, Flour: order 5 kg, …                                                     
+
+ After a restart nothing extra is needed: a fresh start reads the same source files, and the dependency order (web/digest require stock) guarantees fmt-qty is defined before the pages compile.                            
+
+ One note: the POST /use / POST /deliver responses ("eggs 4\n") still return bare numbers, since they look like machine-readable action results rather than the pages you listed — say the word if you want those unitised  
+ too.                                                  
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑7.2k ↓13k R99k CH96.2% 22.0%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

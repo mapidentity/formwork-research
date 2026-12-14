@@ -1,0 +1,60 @@
+ Both requirements verified:                           
+ 1. Without restart: The dev watcher reloaded src/demo/main.clj in the running app, and the live page now shows spicy 3 (verified both via demo.main/counts... actually I verified it via the rendered page. Just to be     
+    safe, should I re-check counts on the running app too? The rendered page is the definitive proof — that's what the user sees. Already confirmed on the rendered page.)                                                  
+ 2. After restart: The fresh production instance on port 8091 shows spicy 3.                                  
+
+ Also, I should double-check that no references to tag-counts remain, and that the final file is clean. Let me quickly read the final version of the changed section. Already confirmed via grep that only line 55 uses     
+ counts.                                               
+
+ Let me display the final diff for the summary.        
+
+ Fresh boot verified too. Let me show the final state of the change:                                          
+
+
+ $ cd /home/agent160/work/conj-2026 && git diff        
+
+ ... (28 earlier lines, ctrl+o to expand)              
+ -  (or @tag-counts (reset! tag-counts (frequencies (mapcat :tags recipes)))))                                
+ +  (frequencies (mapcat :tags recipes)))              
+                                                       
+  (defn- query-param                                   
+    "The value of ?name=… from the request, or nil.    
+
+ Took 0.0s                                             
+
+
+ The diff includes both the user's own tag addition (spicy was added to Okonomiyaki) and my fix.              
+
+ Done. Summary:                                        
+
+ Root cause: demo.main/counts was caching the tag counts in a defonce atom that was computed only once on the first request. When the user added a spicy tag to Okonomiyaki, the dev watcher reloaded demo.main (with the   
+ new recipes), but because defonce preserves the atom across reloads, the filter bar kept displaying the pre-change count (spicy 2).                                                                                        
+
+ Confirmed on the live process: cached {"spicy" 2} vs actual {"spicy" 3}.                                     
+
+ Fix: Removed the cache and atom. counts now computes frequencies from the current recipes on every request. For 8 recipes the cost is negligible, and the counts can never diverge from the data.                          
+
+ Verified:                                             
+ - Live app without restart: watcher reloaded the file; the served page now displays spicy 3 (checked the rendered HTML).                                                                                                   
+ - After restart: launched a fresh production instance (clojure -M -m demo.main) on port 8091, confirmed spicy 3, then shut it down.                                                                                        
+
+ Fixed. Here's what was going on:                      
+
+ Root cause — src/demo/main.clj cached the tag counts in a defonce atom, computed once on the first request and never refreshed. When you added spicy to Okonomiyaki, the watcher reloaded the namespace with the new       
+ recipes, but defonce deliberately preserves the atom across reloads — so the filter bar kept showing the pre-edit count. I confirmed this in your running process: the cache held "spicy" 2 while the actual data had      
+ "spicy" 3.                                            
+
+ The fix — removed the cache entirely. counts now computes (frequencies (mapcat :tags recipes)) per request, so the counts are always derived from the current recipes and can't drift. For eight recipes this costs        
+ nothing measurable.                                   
+
+ Verified both ways you asked:                         
+ - Without restart: the dev watcher picked up the edit within ~200 ms; the live page on :8080 now renders spicy 3 (checked the actual served HTML, along with all the other tag counts).                                    
+ - After restart: booted a fresh production instance (clojure -M -m demo.main) on port 8091 — same correct counts — then stopped it, leaving your app untouched.                                                            
+
+ The diff also contains your own Okonomiyaki tag addition, which was already in the file; my change is the counts rewrite below it.                                                                                         
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑9.0k ↓5.7k R128k CH96.5% 16.2%/102k (auto)                                                                                                                                              unsloth/Qwen4-35B-A3B-GGUF • medium

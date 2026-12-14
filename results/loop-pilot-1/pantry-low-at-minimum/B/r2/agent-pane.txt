@@ -1,0 +1,60 @@
+ data-id="flour"><td>Flour</td>                        
+ ---digest---                                          
+ data-id="flour">Flour: order 5</li>                   
+
+ Took 0.0s                                             
+
+
+ Flour is currently showing up in the orders and digest. Regarding the class="low" on the index page: grep -o 'data-id="flour"[^>]*' output data-id="flour" and then stopped. So does that mean class comes after the       
+ closing >? The actual HTML is <tr data-id="flour" class="low">. My grep pattern [^>]* should match  data-id="flour" class="low", but... the fact that only data-id="flour" was output means the attribute match stopped at 
+ ". No wait—[^>]* matches anything except >, so it should include quotes too. Hmm, if the output is just data-id="flour" and stops there, does that mean the next character was >? If so, that would mean there's no class. 
+ Wait, the first grep was for the index page. Let me check more carefully.                                    
+
+ No, actually—could it be that class comes before data-id? The Hiccup map is {:data-id (:id i) :class (when ... "low")}, so the attribute order follows the map order, and data-id comes first. So if it were marked, it    
+ should be data-id="flour" class="low". In the grep output it stops at ". Hmm, [^>]*—quotes are allowed... unless there's a newline? No, there isn't. Let me double-check: could grep -o have matched, and the output just  
+ got truncated? No, that can't be it. Let me check the entire index HTML.                                     
+
+ Flour is now on the order list and digest. Let me confirm the index page marks it low:                       
+
+
+ $ curl -s http://127.0.0.1:8090/ | grep -o '<tr[^>]*data-id="flour"[^>]*>.\{0,80\}'                          
+
+ <tr class="low" data-id="flour"><td>Flour</td><td class="stock">5</td><td class="min">5</td><td>low</td></tr><tr                                                                                                           
+
+ Took 0.0s                                             
+
+
+ Everything is running in the live app (the watcher has reloaded stock.clj, and the page is showing flour as low stock). Next, I'll run the tests.                                                                          
+
+ All three pages work live. Now run the tests:         
+
+
+ clj_test target="all"                                 
+ Ran 3 tests containing 7 assertions: all passed.      
+
+
+ Fixed. The problem was a single operator in src/pantry/stock.clj:                                            
+
+ ```clojure                                            
+   (defn low?                                          
+     "An item is low when its stock is at or below its minimum."                                              
+     [{:keys [stock min]}]                             
+     (<= stock min))   ; was (< stock min)             
+ ```                                                   
+
+ Everything else derives from low?:                    
+ - Pantry page (web/index) marks rows with class="low" via (stock/low? i)                                     
+ - Order page and digest filter through stock/reorder-list, which filters by low?                             
+
+ So flour (stock 5, min 5) is now counted as low everywhere.                                                  
+
+ Verified:                                             
+ - The running app hot-reloaded the change via its watcher (no restart needed) — curl of /, /order, and /digest on port 8090 now shows flour marked low, with an order line "Flour: order 5" and included in the digest.    
+ - It will also work after a restart, since the fix is in the source file itself, not in any runtime state.   
+ - Added a regression test low in test/pantry/stock_test.clj (at-minimum, below-minimum, above-minimum); all tests pass (3 tests, 7 assertions).                                                                            
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑7.9k ↓3.0k R77k CH99.8% 10.6%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

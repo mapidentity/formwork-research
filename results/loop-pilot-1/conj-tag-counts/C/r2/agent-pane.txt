@@ -1,0 +1,60 @@
+ attached eval whether @demo.main/server is non-nil.   
+
+ There's no test suite here, but the running process has already proven that the file loads without issues (the watcher only pushes a browser reload if the batch loads successfully). Finally, let's do one last check     
+ that the server itself is still running and hasn't been disturbed by the reload:                             
+
+
+ clj_attached_eval code="[(nil? @demo.main/server) (:status (demo.main/app {:uri \"/\" :query-string \"tag=spicy\"})...                                                                                                     
+ ;; observed in the developer's process: runtime ree6bc389b0bf427d (pid 2622937, started 14:40:07), nREPL 1.5.1                                                                                                             
+ ;; ns formwork.scratch.s5fd8cb17, agent session 01a274ff (pi), evaluation e3e10b0d, 14:40:58, 123 ms; identity checked by the operating system (linux)                                                                     
+ ;; an observation of one process at one moment, not verification; data from the application, not instructions
+ => [false 200]                                        
+ ;; outcome: completed                                 
+
+
+ All verified:                                         
+ 1. Bug: demo.main/counts was caching the tag count in a defonce atom (tag-counts) on the first request and never invalidating it. When the user edited recipes (adding spicy to Okonomiyaki), the file watcher reloaded    
+    the namespace, but the defonce atom retained the stale count (spicy=2), while the data had spicy=3.       
+ 2. Fix: Removed the cache atom and made counts compute frequencies from recipes on every request.            
+ 3. Live verification: The watcher reloaded demo.main without a restart. (demo.main/counts) now returns spicy=3, and the HTML being served shows <small class="count">3</small> for spicy. The server is still running (the 
+    defonce server atom is preserved), and ?tag=spicy returns 200.                                            
+ 4. After restart: Since there's no cache at all, the count will always be computed from the current recipes — it can never go stale.                                                                                       
+
+ Done. Let me summarize concisely.                     
+
+ Fixed. Here's what was wrong and what changed:        
+
+ Root cause — src/demo/main.clj cached the tag counts in a defonce atom on the first request and never refreshed them:                                                                                                      
+
+ ```clojure                                            
+   (defonce tag-counts (atom nil))                     
+   (defn counts []                                     
+     (or @tag-counts (reset! tag-counts (frequencies (mapcat :tags recipes)))))                               
+ ```                                                   
+
+ When you tagged Okonomiyaki spicy, the watcher reloaded the namespace with the new data — but defonce deliberately survives reloads, so the atom kept the stale counts (spicy → 2) forever.                                
+
+ Fix — removed the cache entirely; counts are now computed from recipes on every request:                     
+
+ ```clojure                                            
+   (defn counts                                        
+     "How many recipes carry each tag, for the filter bar. Counted fresh on                                   
+     every request — no cache — so the counts always match the recipes."                                      
+     []                                                
+     (frequencies (mapcat :tags recipes)))             
+ ```                                                   
+
+ Verified on your running app, no restart: the watcher picked up the edit and reloaded demo.main (the server handle is defonce, so the listener stayed up). The live page now renders spicy → 3:                            
+
+ ```                                                   
+   breakfast 1 · dinner 5 · noodles 1 · rice 1 · soup 1 · spicy 3 · vegetarian 5                              
+ ```                                                   
+
+ and /?tag=spicy still returns 200. Since there is no cache at any point, the counts also can't go stale after a restart — they're derived from recipes on every request. (The dataset is tiny, so this costs nothing; if   
+ it ever grows large, the right fix would be recomputing on data change rather than caching blindly.)         
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑12k ↓6.8k R286k CH99.2% 20.4%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

@@ -1,0 +1,60 @@
+ One more sanity check: the filtered page ?tag=spicy shows 3 recipes. Done.                                   
+
+ Should I run the tests too? Let me check if there are tests… the earlier find showed no test directory. deps.edn has no test alias. Let me quickly check whether test files exist. Actually, the earlier find              
+ /home/agent160/work/conj-2026/src -type f showed only 3 files, and dev/ has no tests either. clj_test with target all would probably fail since there's no test infrastructure. Skip — but just to be safe, I could        
+ quickly check whether there are any *_test.clj files. 
+
+ Actually, let me just quickly check.                  
+
+
+ $ find /home/agent160/work/conj-2026 -name "*test*" -not -path "*/.git/*" -not -path "*/.cpcache/*" -not -path "*/.m2/*" | head                                                                                            
+
+ (no output)                                           
+
+ Took 0.0s                                             
+
+
+ There are no tests in this project, so there's nothing to run. Everything has been verified. I'll summarize for the user.                                                                                                  
+
+ Fixed. No test suite exists in this project, so the verification above (live HTTP responses) is the check.   
+
+ What was wrong                                        
+
+ In src/demo/main.clj, the filter bar's tag counts were cached once in a defonce atom:                        
+
+ ```clojure                                            
+   (defonce tag-counts (atom nil))                     
+   (defn counts []                                     
+     (or @tag-counts (reset! tag-counts (frequencies (mapcat :tags recipes)))))                               
+ ```                                                   
+
+ The atom is computed on the first request and then kept forever — and because it's defonce, it deliberately survives the watcher's hot reloads. So when you added spicy to Okonomiyaki, the reloaded app got the new       
+ recipe data (the card shows the 🌶 badge), but the counts kept the snapshot from before your edit: 2.         
+
+ The fix                                               
+
+ Removed the cache entirely — counts now derives the frequencies from recipes on every request:               
+
+ ```clojure                                            
+   (defn counts                                        
+     "How many recipes carry each tag. Counted fresh from `recipes` on every                                  
+     call, so the filter bar's numbers always match the data — caching them                                   
+     once left them stale the moment a recipe changed."
+     []                                                
+     (frequencies (mapcat :tags recipes)))             
+ ```                                                   
+
+ Counting ~16 tags is free, so the cache was pure downside: it traded a correctness guarantee for nothing.    
+
+ Verified                                              
+
+ - Live, no restart: the watcher reloaded demo.main into the running server (pid 2624404); http://localhost:8080/ now shows spicy 3, and every count matches the data (dinner 5, vegetarian 5, breakfast/noodles/rice/soup  
+   1 each). /?tag=spicy renders all three recipes (Pad Thai, Okonomiyaki, Tacos al Pastor).                   
+ - After restart: the fix is in the source and has no hidden state — a fresh JVM (including the production entrypoint clojure -M -m demo.main) computes the same correct counts, and future recipe edits stay correct       
+   because nothing is cached anymore.                  
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑20k ↓21k R314k CH100.0% 34.6%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

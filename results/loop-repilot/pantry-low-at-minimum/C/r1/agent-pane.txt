@@ -1,0 +1,60 @@
+ Also, confirm that the running process has picked up the new code. The watcher polls src/ every 300ms. Let me check via clj_attached_eval whether the running app's low? function is the updated one. Actually, I already  
+ ran clj_attached_eval earlier, and it showed that flour is included in :low — wait, was that after my edit? Let me check the order: I edited stock.clj, then ran clj_test, and then ran clj_attached_eval. The watcher     
+ polls every 300ms, so by the time I ran clj_attached_eval, the changes had probably already been loaded. And it showed that :low contains "flour".                                                                         
+
+ But wait — did the attached eval really reflect the reloaded code? The result was [true true false ["basil" "eggs" "flour" "milk"]]. flour is stock 5, min 5 → with <= it becomes true. With the old (< it should have     
+ been false. So the running app had picked up the change.                                                     
+
+ Let me do a final verification via HTTP to check the rendered page (the index page with class="low" for flour, the order page containing flour, and the digest containing flour).                                          
+
+ All tests pass. Final end-to-end check against the running app's HTTP pages:                                 
+
+
+ $ echo "== index (flour row) =="; curl -s http://127.0.0.1:8090/ | grep -o '<tr[^>]*data-id="flour"[^<]*<td[^<]*</td><td[^<]*</td><td[^<]*</td><td[^<]*</td></tr>'; echo "== order page flour line =="; curl -s            
+ http://127.0.0.1:8090/order | grep -o '<tr data-id="flour">.*</tr>' | head -1; echo "== digest =="; curl -s http://127.0.0.1:8090/digest | grep -o '<li data-id="flour">[^<]*</li>'                                        
+
+ ... (1 earlier lines, ctrl+o to expand)               
+ <tr class="low" data-id="flour"><td>Flour</td><td class="stock">5</td><td class="min">5</td><td>low</td></tr>
+ == order page flour line ==                           
+ <tr data-id="flour"><td>Flour</td><td class="qty">5</td><td class="cost">€ 6.54</td></tr><tr data-id="milk"><td>Milk</td><td class="qty">4</td><td class="cost">€ 4.58</td></tr>                                           
+ == digest ==                                          
+ <li data-id="flour">Flour: order 5</li>               
+
+ Took 0.0s                                             
+
+
+ Everything is working:                                
+ - Index: flour row has class="low", and the "low" marker is displayed                                        
+ - Order page: flour is included with quantity 5, cost €6.54 (5 × 1.20 × 1.09 VAT = 6.54 ✓)                   
+ - Digest: "Flour: order 5" is displayed               
+
+ The fix is in src/pantry/stock.clj, which is the source file, so it persists after restart as well (since it gets compiled/loaded from source on every startup). The watcher has already hot-loaded it into the running    
+ app.                                                  
+
+ Done. Let me summarize concisely.                     
+
+ Fixed and verified everywhere.                        
+
+ Root cause: pantry.stock/low? in src/pantry/stock.clj used a strict less-than:                               
+
+ ```clojure                                            
+   (< stock min)   ; flour 5 vs min 5 → false          
+ ```                                                   
+
+ An item exactly at its minimum wasn't considered low, so the pantry page didn't mark it, and both the order page and the digest (which are built from reorder-list → low?) skipped it too.                                 
+
+ Change: src/pantry/stock.clj — now (<= stock min), docstring updated. Since the page, order list, and digest all go through low?, this one fix covers all three.                                                           
+
+ Verified:                                             
+ - Running app (no restart): the dev watcher hot-loaded the change; live checks show flour as low, and the HTTP pages confirm it:                                                                                           
+     - GET / → <tr class="low" data-id="flour">…<td>low</td>                                                  
+     - GET /order → flour line, qty 5, € 6.54          
+     - GET /digest → "Flour: order 5"                  
+ - After restart: the fix lives in the source file the app loads at startup, so it persists.                  
+ - Tests: added a low-boundary regression test in test/pantry/stock_test.clj (at-minimum counts as low, below is low, above is not). Full suite: 3 tests, 8 assertions, all pass.                                           
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑5.4k ↓5.8k R150k CH98.7% 13.2%/102k (auto)                                                                                                                                              unsloth/Qwen4-35B-A3B-GGUF • medium

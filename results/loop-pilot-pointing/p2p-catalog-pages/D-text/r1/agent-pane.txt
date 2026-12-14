@@ -1,0 +1,60 @@
+ Root cause: myapp.recipe.core/browse-page (src/myapp/recipe/core.clj) — the drop-while that skips past the cursor was comparing only titles, not the documented (title, eid) keyset pair. Both Zuppa Toscana rows have     
+ identical titles, and Alice's is the last row on page 1, so her row becomes the cursor. On page 2, the seek lands on the same title, and the title-only predicate was dropping every row with the same title — including   
+ Bob's — so page 2 rendered empty and the Next link vanished. This is exactly the failure mode that chapter 48 ("the tiebreaker must be the index's own ordering") warns about, and the existing test                       
+ browse-page-tiebreaks-equal-titles was catching it (it was failing before the fix).                          
+
+ Fix: The predicate now compares the pair [(:v d) (:e d)] and [(:recipe/title after) (:eid after)] — precisely the ordering the AVET index produces — exactly as documented in the chapter.                                 
+
+ Verification:                                         
+ - Before fix: browse-page-tiebreaks-equal-titles was failing (2 out of 3 assertions). After fix: passes; full suite 174 tests / 583 assertions green.                                                                      
+ - ./reformat && ./lint: 0 warnings. compile-strict from a clean target: OK, zero myapp warnings.             
+ - Live app (no restart — the file watcher hot-loaded the edit at 15:04:50): page 1 ends with Alice's; following the Next cursor, page 2 shows Bob's Zuppa Toscana (uuid cd9aaa3f-…, owner bob@myapp.lan, confirmed against 
+   the running DB); 13 unique recipes across both pages, no duplicates, no omissions; page 2 correctly has no Next link.                                                                                                    
+ - e2e (npx playwright test) not run: no Playwright browser cache in this environment, and no specs covering the pagination path — noted for the record.                                                                    
+
+ Restart behavior: The fix is in src/myapp/recipe/core.clj — the dev server loads from src at startup, and compile-strict has verified the same source for the prod build. One caveat: the dev database is                  
+ datomic:mem://myapp-dev (in-memory), so restarting the dev server will wipe the catalog and re-seed the 8-recipe demo graph (existing behavior via seed-if-empty! — this morning's 13 recipes only exist in this JVM's     
+ memory). I deliberately did not restart in order to preserve the data. The fix itself will survive any restart.                                                                                                            
+
+ Fixed and verified. Summary:                          
+
+ Root cause                                            
+
+ myapp.recipe.core/browse-page (src/myapp/recipe/core.clj) is keyset-paginated on the (title, eid) pair — but its drop-while compared titles only:                                                                          
+
+ ```clojure                                            
+   (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))                            
+ ```                                                   
+
+ Both "Zuppa Toscana" recipes share a title, and Alice's is the last row of page 1, so her row is the cursor. On page 2 the index seek lands on that same title, and the title-only predicate drops every row with the      
+ equal title — including Bob's — silently excising it from the catalog. This is the exact boundary-leak ch.48 warns about ("the tie-breaker must be the index's own order"), and the existing test                          
+ browse-page-tiebreaks-equal-titles was already catching it (it failed before the fix).                       
+
+ The fix                                               
+
+ src/myapp/recipe/core.clj — the predicate now compares the full pair, the order the AVET index yields (matching ch.48's documented snippet):                                                                               
+
+ ```clojure                                            
+   (and after (<= (compare [(:v d) (:e d)] [(:recipe/title after) (:eid after)]) 0))                          
+ ```                                                   
+
+ plus a docstring note on why title-alone is wrong. That's the whole diff (10 insertions, 4 deletions; I reverted unrelated ./reformat churn in dev/).                                                                      
+
+ Drilled                                               
+
+ - Before: browse-page-tiebreaks-equal-titles failed (2/3 assertions). After: passes; full suite 174 tests / 583 assertions green.                                                                                          
+ - ./reformat && ./lint: 0 warnings. compile-strict from a clean target/: OK, zero myapp warnings.            
+ - Live app, no restart (the file watcher hot-loaded the edit at 15:04:50): /recipes page 1 ends with Alice's; following the real Next cursor, page 2 now shows Bob's Zuppa Toscana (cd9aaa3f-…, owner bob@myapp.lan,       
+   confirmed against the running DB). 13 unique recipes across both pages, no dupes, no gaps; page 2 correctly has no Next link.                                                                                            
+ - e2e not run: no Playwright browser cache here, and no spec exercises the pagination path — noted rather than claimed.                                                                                                    
+
+ Restart                                               
+
+ The fix lives in src/, which both the dev server and the prod build load — it holds after any restart. One caveat I did not change: the dev DB is datomic:mem://myapp-dev, so restarting wipes the catalog and re-seeds    
+ the 8-recipe demo graph (seed-if-empty! — pre-existing behavior; this morning's recipes live only in this JVM's memory). I deliberately didn't restart the server, to preserve the data.                                   
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑33k ↓27k R1.4M CH99.9% 60.6%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

@@ -1,0 +1,236 @@
+diff --git a/src/myapp/i18n/en.clj b/src/myapp/i18n/en.clj
+index 6fbeaec..30cfff2 100644
+--- a/src/myapp/i18n/en.clj
++++ b/src/myapp/i18n/en.clj
+@@ -131,6 +131,8 @@
+    :recipe/create "Create recipe"
+    :recipe/forks "Forks"
+    :recipe/no-forks "No forks yet — be the first."
++   :recipe/fork-count-one "fork"
++   :recipe/fork-count-many "forks"
+    :recipe/updated "Updated"
+    :recipe/created "Created"
+    :recipe/version "Version"
+diff --git a/src/myapp/i18n/nl.clj b/src/myapp/i18n/nl.clj
+index 9a3e7f7..b6f7a89 100644
+--- a/src/myapp/i18n/nl.clj
++++ b/src/myapp/i18n/nl.clj
+@@ -134,6 +134,8 @@
+    :recipe/create "Recept aanmaken"
+    :recipe/forks "Forks"
+    :recipe/no-forks "Nog geen forks — wees de eerste."
++   :recipe/fork-count-one "keer geforkt"
++   :recipe/fork-count-many "keer geforkt"
+    :recipe/updated "Bijgewerkt"
+    :recipe/created "Aangemaakt"
+    :recipe/version "Versie"
+diff --git a/src/myapp/recipe/core.clj b/src/myapp/recipe/core.clj
+index f82f251..09a33b4 100644
+--- a/src/myapp/recipe/core.clj
++++ b/src/myapp/recipe/core.clj
+@@ -82,6 +82,24 @@
+   "Recipes per public catalog page."
+   12)
+ 
++(defn fork-counts
++  "Map of recipe entity-id -> number of direct forks, for the given eids.
++  Counted from the `:recipe/forked-from` datoms themselves — the history
++  already knows, so nothing is hand-maintained (a counter attribute would
++  drift the moment a fork is deleted). Recipes that were never forked are
++  absent from the map; callers default to 0. One query for the whole batch,
++  so a catalog page of N rows does not pay for N counts."
++  [db eids]
++  (frequencies
++    (map
++      second
++      (d/q
++        '[:find ?child ?parent
++          :in $ [?parent ...]
++          :where [?child :recipe/forked-from ?parent]]
++        db
++        (vec eids)))))
++
+ (defn browse-page
+   "One page of the public catalog, alphabetical by title, keyset-paginated.
+ 
+@@ -98,14 +116,22 @@
+   because that is exactly the order the AVET index yields datoms in. Tie-breaking
+   on the uuid would disagree with the index and skip a row whose uuid happened to
+   sort before its same-title predecessor's. `eid` is the datom's own entity id,
+-  so it never disagrees. Callers keep the cursor opaque (see the handler)."
++  so it never disagrees. Callers keep the cursor opaque (see the handler).
++
++  Each row carries a derived `:fork-count` (direct forks, 0 when never forked),
++  counted once for the whole page by `fork-counts` — the catalog card renders
++  it, and nothing else on the page needs it."
+   [db after ^long limit]
+   (let [cursor [(:recipe/title after) (:eid after)]
+         datoms (->> (d/index-range db :recipe/title (:recipe/title after) nil)
+                     (drop-while (fn [d] (and after (<= (compare [(:v d) (:e d)] cursor) 0))))
+                     (take (inc limit)))
+-        page (vec (take limit datoms))]
+-    {:recipes (mapv #(db/pull* db pull-pattern (:e %)) page)
++        page (vec (take limit datoms))
++        counts (fork-counts db (mapv :e page))]
++    {:recipes (mapv
++                #(assoc (db/pull* db pull-pattern (:e %))
++                   :fork-count (get counts (:e %) 0))
++                page)
+      :next (when (> (count datoms) limit)
+              (let [d (peek page)]
+                {:recipe/title (:v d)
+diff --git a/src/myapp/web/views.clj b/src/myapp/web/views.clj
+index 0925096..36be24b 100644
+--- a/src/myapp/web/views.clj
++++ b/src/myapp/web/views.clj
+@@ -394,6 +394,18 @@
+         "M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm0-12a3 3 0 1 0 0-.001M18 9a3 3 0 1 0 0-.001M18 9c0 4-6 3-6 9"}]]
+      (t locale :recipe/forked-from) " " [:span.font-medium (:recipe/title parent)]]))
+ 
++(defn- fork-count-label
++  "Localized label for how many times a recipe has been forked.
++  '1 fork'/'3 forks' in English, '1 keer geforkt'/'3 keer geforkt' in
++  Dutch; nil when the recipe was never forked (the card then says
++  nothing). `:fork-count` is a DERIVED count folded into catalog rows by
++  `recipe/browse-page`; rows from other reads (search, dashboard) lack it
++  and render no label."
++  [locale recipe]
++  (let [n (long (or (:fork-count recipe) 0))]
++    (when (pos? n)
++      (str n " " (t locale (if (= 1 n) :recipe/fork-count-one :recipe/fork-count-many))))))
++
+ (defn- recipe-card
+   "Summary card for a recipe in a list.
+   The whole card is clickable via a STRETCHED LINK on the title -- its ::after
+@@ -408,7 +420,9 @@
+      [:a.card-link.no-underline.text-text-primary
+       {:href (str "/recipes/" (:recipe/id recipe))} (:recipe/title recipe)]]
+     [:span.text-xs.text-text-secondary.whitespace-nowrap
+-     (t locale :recipe/servings) ": " (:recipe/servings recipe)]]
++     (t locale :recipe/servings) ": " (:recipe/servings recipe)
++     (when-let [label (fork-count-label locale recipe)]
++       (str " · " label))]]
+    [:p.mt-1.text-sm.text-text-secondary
+     (t locale :recipe/by) " " (author-name (:recipe/user recipe))]
+    [:div.mt-3 (fork-badge locale recipe)]])
+diff --git a/test/myapp/recipe/core_test.clj b/test/myapp/recipe/core_test.clj
+index 64687e7..1da26e5 100644
+--- a/test/myapp/recipe/core_test.clj
++++ b/test/myapp/recipe/core_test.clj
+@@ -261,6 +261,56 @@
+         children (recipe/forks (d/db h/*conn*) orig)]
+     (is (= 2 (count children)))))
+ 
++(deftest browse-page-carries-fork-counts
++  (let [a (mk-user! "a@x.lan")
++        b (mk-user! "b@x.lan")
++        thrice (recipe/create!
++                 h/*conn*
++                 a
++                 {:title "Thrice"
++                  :servings 1})
++        once (recipe/create!
++               h/*conn*
++               a
++               {:title "Once"
++                :servings 1})
++        never (recipe/create!
++                h/*conn*
++                a
++                {:title "Never"
++                 :servings 1})
++        _ (recipe/fork! h/*conn* b thrice)
++        _ (recipe/fork! h/*conn* b thrice)
++        _ (recipe/fork! h/*conn* b thrice)
++        _ (recipe/fork! h/*conn* b once)
++        {:keys [recipes]} (recipe/browse-page (d/db h/*conn*) nil 12)
++        ;; forks copy the source title, so key by entity id, not title.
++        counts (into {} (map (juxt :db/id :fork-count) recipes))]
++    (is
++      (= 3 (get counts (d/entid (d/db h/*conn*) [:recipe/id thrice])))
++      "three direct forks counted for the source")
++    (is (= 1 (get counts (d/entid (d/db h/*conn*) [:recipe/id once]))) "one direct fork counted")
++    (is
++      (= 0 (get counts (d/entid (d/db h/*conn*) [:recipe/id never])))
++      "a never-forked recipe counts as 0, not absent")))
++
++(deftest fork-counts-only-counts-direct-children
++  ;; A chain r1 <- r2 <- r3: r1's direct fork count is 1 (r2), even though
++  ;; the recipe at r3 descends from it. Grandchildren are not counted.
++  (let [a (mk-user! "a@x.lan")
++        r1 (recipe/create!
++             h/*conn*
++             a
++             {:title "r1"
++              :servings 1})
++        r2 (recipe/fork! h/*conn* a r1)
++        _r3 (recipe/fork! h/*conn* a r2)
++        db (d/db h/*conn*)
++        counts (recipe/fork-counts db [(d/entid db [:recipe/id r1])])]
++    (is
++      (= 1 (get counts (d/entid db [:recipe/id r1])))
++      "only the direct child counts, not the grandchild")))
++
+ ;; --- tenant isolation (owner-only mutations) ---
+ 
+ (deftest only-owner-can-update
+diff --git a/test/myapp/web/handler_smoke_test.clj b/test/myapp/web/handler_smoke_test.clj
+index 26fbb8b..d2a4c57 100644
+--- a/test/myapp/web/handler_smoke_test.clj
++++ b/test/myapp/web/handler_smoke_test.clj
+@@ -70,6 +70,55 @@
+           (is (str/includes? (:body p2) "recipe-13") "page two shows what page one held back")
+           (is (not (str/includes? (:body p2) "recipe-01")) "and not page one's items"))))))
+ 
++(deftest catalog-cards-show-fork-counts
++  (let [alice (mk-user! "cook@x.lan")
++        bob (mk-user! "cooker@x.lan")
++        thrice (recipe/create!
++                 h/*conn*
++                 alice
++                 {:title "Thrice"
++                  :servings 2})
++        once (recipe/create!
++               h/*conn*
++               alice
++               {:title "Once"
++                :servings 2})
++        _never (recipe/create!
++                 h/*conn*
++                 alice
++                 {:title "Untouched"
++                  :servings 2})
++        _ (recipe/fork! h/*conn* bob thrice)
++        _ (recipe/fork! h/*conn* bob thrice)
++        _ (recipe/fork! h/*conn* bob thrice)
++        _ (recipe/fork! h/*conn* bob once)
++        body (fn [locale]
++               (:body (handler/recipes-index (h/request :get "/recipes" :locale locale))))]
++    (testing "English: '1 fork' / '3 forks', nothing for a never-forked recipe"
++      (let [b (body :en)]
++        (is (str/includes? b "1 fork"))
++        (is (str/includes? b "3 forks"))
++        (is (not (str/includes? b "0 forks")) "zero renders no label")))
++    (testing "Dutch: '1 keer geforkt' / '3 keer geforkt'"
++      (let [b (body :nl)]
++        (is (str/includes? b "1 keer geforkt"))
++        (is (str/includes? b "3 keer geforkt"))
++        (is (not (str/includes? b "0 keer geforkt")) "zero renders no label")))
++    (testing "the never-forked card itself carries no fork label"
++      ;; Isolate the Untouched card: from its own card's opening tag to the
++      ;; next card's opening tag — or, since it sorts last, to </main> (the
++      ;; rest of the page is layout + JS, which is not this card). It must
++      ;; contain no fork label at all: the fork badge only renders on
++      ;; recipes that ARE forks, and this one is an original.
++      (let [b (body :en)
++            title-at (str/index-of b "Untouched")
++            start (str/last-index-of b "<div class=\"card" title-at)
++            end (or
++                  (str/index-of b "<div class=\"card" (inc title-at))
++                  (str/index-of b "</main>" title-at))
++            card (subs b start end)]
++        (is (not (str/includes? card "fork")) "an original with no forks shows nothing")))))
++
+ (deftest recipe-pages-render
+   (let [u (mk-user! "cook@x.lan")
+         id (recipe/create!

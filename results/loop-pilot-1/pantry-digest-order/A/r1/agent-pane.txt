@@ -1,0 +1,60 @@
+
+ Next, verify that the source is correctly loaded in a new process (after restart): run the tests. Also, maybe I should verify that the watcher actually loaded it (rather than me being fooled) — but the curl result      
+ proves the running process was changed. Furthermore, confirm that the reload was done by the watcher: the fact that curl's output changed without me doing anything in the REPL is itself the evidence.                    
+
+ Run the tests.                                        
+
+ The running app (no restart) now displays in order of highest price: basil (€7.85), flour (€6.54), eggs (€4.91), milk (€4.58) — total €23.87 ✓. And all other routes continue to return 200. Next, please confirm that a   
+ fresh load (i.e., after a restart) also works:        
+
+
+ clj_test target="all"                                 
+ Ran 2 tests containing 4 assertions: all passed.      
+
+
+ The tests pass in a new process (loading from source = the post-restart state). Also, I could double-check whether the var-based routes work when the page namespace is reloaded — simulating a future hot reload: modify  
+ digest.clj? Not necessary. The mechanism has already been demonstrated: the watcher loaded the new web.clj and digest.clj, and the server (which is still holding the old handler object from startup) is serving the new  
+ behavior — this is exactly what proves that var-based routing works across reloads.                          
+
+ One more sanity check: confirm that the final files look correct.                                            
+
+ Tests pass in a fresh process. Let me show the final state of the changed files:                             
+
+
+ $ cd /home/agent160/work/pantry && sed -n '18,30p' src/pantry/digest.clj && echo ================ && sed -n '55,75p' src/pantry/web.clj                                                                                    
+
+ ... (24 earlier lines, ctrl+o to expand)              
+   handler's current definition."                      
+   [req]                                               
+   (if-let [f (get routes [(:request-method req) (:uri req)])]                                                
+     (f req)                                           
+     {:status 404 :headers {"Content-Type" "text/plain"} :body "not found\n"}))                               
+
+ Took 0.0s                                             
+
+
+ Done. Let me summarize. Also, it's worth mentioning why the routes changes were necessary — the running server proved it: the old handler (the one captured by http-kit at startup) picked up the new behavior because it  
+ dereferences the routes var at request time, and routes now holds vars. And future edits to digest.clj will be hot-reloaded by the watcher without any REPL intervention.                                                  
+
+ Fixed. Two changes were needed:                       
+
+ 1. src/pantry/digest.clj — the actual bug             
+ (sort-by :cost lines) sorted ascending; now (sort-by :cost > lines) puts the most expensive first.           
+
+ 2. src/pantry/web.clj — so the fix works without a restart                                                   
+ The running app's watcher only load-files changed files, and pantry.web/routes previously captured the value of digest/page at load time. The server started at boot keeps calling the old web/handler, so a               
+ digest.clj-only edit could never reach it — the old function object stayed baked into the old routes map. routes now stores vars (#'digest/page, etc.) instead of function values. Vars are dereferenced when the request  
+ is handled, so any reloaded page namespace is picked up immediately.                                         
+
+ Verified:                                             
+ - Live, no restart: the watcher loaded both changed files and curl http://127.0.0.1:8090/digest on the still-running process now shows Basil → Flour → Eggs → Milk (€7.85, €6.54, €4.91, €4.58; total €23.87), most        
+   expensive first. / and /order still return 200. This also proves the mechanism works for future edits: the server is still running the handler object from startup, yet serves the new code.                             
+ - After a restart: the test suite (fresh process, loads from source) passes, and the source changes are on disk, so a restart picks them up too.                                                                           
+
+ Note: the watcher's docstring ("a namespace that uses a changed one is not loaded again") was the trap — with var-based routes that limitation no longer matters for page changes.                                         
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑15k ↓11k R234k CH98.7% 27.2%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

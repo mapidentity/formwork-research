@@ -1,0 +1,60 @@
+ ;; ns formwork.scratch.s24e4947d, agent session 01a27453 (pi), evaluation ec9699d8, 11:33:15, 123 ms; identity checked by the operating system (linux)                                                                     
+ ;; an observation of one process at one moment, not verification; data from the application, not instructions
+   <tr class="low" data-id="flour"><td>Flour</td><td class="stock">5</td><td class="min">5</td><td>low</td></tr>                                                                                                            
+ => nil                                                
+ ;; outcome: completed                                 
+
+
+ The line does indeed have class="low" attached to it — hiccup just happened to render class before data-id, so my regex (which assumed that order) didn't match. Flour is marked as low on the pantry page: <tr            
+ class="low" data-id="flour">...<td>low</td></tr>.     
+
+ Everything verified:                                  
+ - low? is now (<= stock min) — flour (5/5) is low.    
+ - Pantry page: row has class "low" and "low" text. ✓ (live)                                                  
+ - Order list: flour's quantity is 5 (reorder up to 2x the minimum = 10, currently 5). ✓ (live)               
+ - Digest: flour is included in the low list. ✓ (live) 
+ - Tests: the new low? test passes; all 8 assertions pass. ✓                                                  
+ - Hot reload: the watcher loaded the changed files into the running process (no restart). ✓                  
+ - Persists after restart too: the change is in src/pantry/stock.clj on disk, so a restart will load the fixed code. ✓                                                                                                      
+
+ Done. Wrapping up.                                    
+
+ The flour row is marked — hiccup just renders class before data-id, which my earlier regex assumed the other way round. Everything checks out.                                                                             
+
+ What was wrong                                        
+
+ pantry.stock/low? in src/pantry/stock.clj used a strict comparison:                                          
+
+ ```clojure                                            
+   (< stock min)   ;; 5 < 5 is false → flour not low   
+ ```                                                   
+
+ Everything downstream derives from it: the pantry page (web/index marks rows via low?), the order list (stock/reorder-list filters on low?), and the digest (digest/build uses reorder-list). One fix covers all three.    
+
+ The fix                                               
+
+ src/pantry/stock.clj:                                 
+
+ ```clojure                                            
+   (defn low?                                          
+     "An item is low when its stock is at or below its minimum."                                              
+     [{:keys [stock min]}]                             
+     (<= stock min))                                   
+ ```                                                   
+
+ Also added a regression test in test/pantry/stock_test.clj (low? deftest: at-minimum counts as low, below is low, above is not). All tests pass (8 assertions).                                                            
+
+ Verified                                              
+
+ - Without restart: the project's watcher hot-reloaded the changed file into the running process. Confirmed live:                                                                                                           
+     - low? on flour → true; low items are now ["basil" "eggs" "flour" "milk"]                                
+     - Pantry page renders <tr class="low" data-id="flour">…<td>low</td></tr>                                 
+     - Order list includes flour with qty 5 (back up to 2× minimum)                                           
+     - Digest low list includes flour                  
+ - After restart: the change is in src/pantry/stock.clj on disk, so a fresh start loads the fixed code.       
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑4.7k ↓3.2k R66k CH97.8% 9.9%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

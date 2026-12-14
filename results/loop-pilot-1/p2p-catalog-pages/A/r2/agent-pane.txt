@@ -1,0 +1,60 @@
+ Actually, let me reconsider — is the in-memory DB thing worth bringing up, or am I overthinking it? The user's recipes are in the current DB and are now visible. The user didn't ask about restart data persistence. But  
+ they did say "also after a restart," which could imply they care about the post-restart state.               
+
+ I think a brief, clear note is appropriate. It's honest and helpful. I'll keep it to 2-3 sentences.          
+
+ Final summary structure:                              
+ - Root cause (1-2 sentences).                         
+ - The fix (what changed).                             
+ - Verification (live + tests + gates).                
+ - Restart behavior (works without restart via hot reload; source change persists; data caveat).              
+
+ Writing now.                                          
+
+ The diff is clean and focused — one file, the pagination predicate plus its docstring. No e2e spec covers this path (the regression is covered by the unit test). Everything is verified. Here's the complete picture.     
+
+ The bug                                               
+
+ /recipes paginates the catalog with a keyset cursor, but the drop predicate in browse-page (src/myapp/recipe/core.clj) compared title only:                                                                                
+
+ ```clojure                                            
+   (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))) ...)                        
+ ```                                                   
+
+ The index yields (title, eid) datoms, so two recipes sharing a title are adjacent. A title-only <= drops every same-title row once the cursor reaches that title — including rows the cursor hasn't reached yet. Your page 
+ boundary landed between the two "Zuppa Toscana" rows: Alice's (lower eid) ended page 1, and the predicate then dropped Bob's row too, so page 2 rendered empty and Bob's recipe was unreachable.                           
+
+ The fix                                               
+
+ The drop predicate now implements the full (title, eid) keyset comparison — drop a row only when its title is earlier, or titles tie and its eid is at-or-before the cursor's:                                             
+
+ ```clojure                                            
+   (or (< c 0)                                         
+       (and (zero? c)                                  
+            (<= (long (:e d)) (long (:eid after)))))   
+ ```                                                   
+
+ The (long …) coercions keep the <= primitive — without them, strict AOT fails with Boxed math warning on that line (verified empirically; ^long let-hints do not clear it, the explicit cast does, matching                
+ dashboard-order's idiom). The docstring now records the two-component rule and why the title-only <= is the classic miss.                                                                                                  
+
+ Verification                                          
+
+ - Live, no restart: the hot-reload watcher picked it up. GET /recipes?after=MTc1OTIxODYwNDU0NTYJWnVwcGEgVG9zY2FuYQ now returns Bob's Zuppa Toscana (/recipes/c9d1b266-…, owner bob@myapp.lan). A full cursor walk: 2       
+   pages, 13 card links, 13 distinct, 0 dupes, 0 gaps, Bob's recipe present.                                  
+ - Regression test browse-page-tiebreaks-equal-titles (was red, expected 3 got 2) now passes; full unit suite 174 tests / 583 assertions, all pass.                                                                         
+ - Gates: ./reformat clean, ./lint 0 errors/0 warnings, compile-strict OK from a clean target with zero myapp/ warnings and zero reflection warnings. Diff is one file (dev/ files ./reformat incidentally touched were     
+   reverted — they weren't zprint-clean at HEAD, unrelated to this bug).                                      
+
+ "After a restart" — one thing to know                 
+
+ The code fix persists across a restart (it's in source, so it loads on boot — not a runtime hack). But the dev DB is datomic:mem://myapp-dev (in-memory): on restart it comes up empty and seed-if-empty! re-seeds only    
+ the 8 demo recipes. Your five user-created recipes (both Zuppa Toscas, Waffles, Yogurt Bowl, Zucchini Fritters) exist only in the running DB and aren't in the seed, so they would not reappear after a restart.           
+
+ So after a restart the pagination bug is fixed, but the catalog would show just the 8 demo recipes. If you want your recipes to survive restarts, the options are (a) add them to dev/seed.clj, or (b) point the dev       
+ profile at a persistent Datomic storage protocol. Want me to do either? Otherwise the fix itself is complete and permanent.                                                                                                
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑149k ↓120k R4.2M CH0.0% 30.1%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

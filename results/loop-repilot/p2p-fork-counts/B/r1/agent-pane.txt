@@ -1,0 +1,60 @@
+
+ $ cd /home/agent160/work/parens-to-production && git diff src/ test/ | head -120                             
+
+ ... (115 earlier lines, ctrl+o to expand)             
+ +  splits it (hoisting the inner link out and leaving an empty stub).                                        
+ +                                                     
+ +  `fork-count` (optional) is this recipe's direct fork count for the card's                                 
+ +  fork-count pill; omitted (search results, dashboard) or zero renders nothing."                            
+ +  ([locale recipe] (recipe-card locale recipe nil))  
+
+ Took 0.0s                                             
+
+
+ The diff looks fine. Everything is complete:          
+
+ 1. src/myapp/recipe/core.clj — fork-counts: a single Datomic query that maps each recipe's eid to its number of direct forks (one pass over the :recipe/forked-from datoms).                                               
+ 2. src/myapp/web/handler.clj — recipes-index computes the map once per request and passes it to the view.    
+ 3. src/myapp/web/views.clj — recipe-card takes an optional fork count; a new private fork-count-pill renders "N forks"/"N keer geforkt" only when count > 0. Callers on the search page and dashboard keep the 2-argument  
+    arity → no change.                                 
+ 4. i18n — :recipe/fork-count-one / :recipe/fork-count added to both en and nl (the parity test is satisfied).
+ 5. Tests — unit test fork-counts-per-parent (including the grandchild case + the case where there are no forks), and the smoke test catalog-cards-show-fork-counts (singular/plural in both locales, and no-fork cards     
+    remain bare).                                      
+
+ Verified live: the running app hot-reloads and displays the counts in both locales; consistency confirmed by cross-checking against the detail page. All gates pass, except for 3 pre-existing e2e JS failures (confirmed  
+ to fail on a clean tree as well).                     
+
+ One caveat worth mentioning: the changes in dev/dev_reload.clj and dev/hot_reload.clj are formatting-only byproducts of ./reformat on files that were already dirty.                                                       
+
+ Writing the final summary.                            
+
+ Done. The feature is live on the running app (hot-reloaded, no restart) and persists across restarts since everything is in src/.                                                                                          
+
+ What changed                                          
+
+ Domain — src/myapp/recipe/core.clj: new fork-counts, one Datomic query returning a recipe eid -> direct-fork-count map in a single pass over the :recipe/forked-from datoms (O(forks), not O(catalog) — no per-card        
+ query).                                               
+
+ Handler — src/myapp/web/handler.clj: recipes-index computes the map once per request and passes it to the view.                                                                                                            
+
+ View — src/myapp/web/views.clj: recipe-card gained an optional third arg (the 2-arg arity is preserved, so the search page and dashboard are untouched). New private fork-count-pill renders the count next to the "Forked 
+ from" badge — and renders nothing when the count is nil/0. The count is coerced with (long …) before the = 1 check, because Datomic returns a boxed Long and (= 1 1L) is false (that would have rendered "1 forks").       
+
+ i18n — :recipe/fork-count-one / :recipe/fork-count in both i18n/en.clj ("fork"/"forks") and i18n/nl.clj ("keer geforkt" both — Dutch doesn't inflect here). The existing key-parity test stays green.                      
+
+ Tests — fork-counts-per-parent in test/myapp/recipe/core_test.clj (incl. a fork-that-is-itself-forked and the never-forked-absent case) and catalog-cards-show-fork-counts in test/myapp/web/handler_smoke_test.clj        
+ (singular + plural in both locales, exact pill count proving never-forked cards stay bare).                  
+
+ Verification                                          
+
+ - ./reformat && ./lint — 0 warnings; full unit suite — 176 tests / 592 assertions all pass; compile-strict — OK, no myapp warnings.                                                                                        
+ - Live server (:3000), no restart: English renders 1 fork/2 forks, Dutch 1 keer geforkt/2 keer geforkt; spot-checked "Classic Carbonara" (card says 2 forks → its detail page lists exactly 2 direct forks).               
+ - e2e: 10 passed, 3 failed — all 3 are JS-island/beacon tests that fail identically on the pristine tree (verified via git stash), i.e. pre-existing and unrelated.                                                        
+
+ One note: ./reformat also re-wrapped dev/dev_reload.clj and dev/hot_reload.clj (formatting-only, files were already dirty in the tree) — those are zprint output, not semantic changes.                                    
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑36k ↓31k R2.9M CH97.5% 66.0%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

@@ -1,0 +1,60 @@
+
+ clj_eval code="(require '[pantry.config :as config] '[pantry.store :as store] '[pantry.digest :as digest])...
+ => nil                                                
+ => {:port 8090, :currency "€", :vat 0.09, :prices-include-vat? false}                                        
+ => {"basil" {:id "basil", :name "Basil", :category :fresh, :unit :bunch, :stock 0, :min 2, :price 1.8}, "eggs" {:id "eggs", :name "Eggs", :category :fresh, :unit :piece, :stock 6, :min 12, :price 0.25}, "flour" {:id    
+ "flour", :name "Flour", :category :dry, :unit :kg, :stock 5, :min 5, :price 1.2}, "milk" {:id "milk", :name "Milk", :category :fresh, :unit :litre, :stock 2, :min 3, :price 1.05}, "oil" {:id "oil", :name "Olive oil",   
+ :category :dry, :unit :litre, :stock 3, :min 1, :price 8.5}, "rice" {:id "rice", :name "Rice", :category :dry, :unit :kg, :stock 12, :min 4, :price 2.1}, "salt" {:id "salt", :name "Salt", :category :dry, :unit :kg,     
+ :stock 3, :min 1, :price 0.6}}                        
+ => "<html><head><title>Digest</title></head><body><h1>Morning digest</h1><ul id=\"low\"><li data-id=\"basil\">Basil: order 4</li><li data-id=\"flour\">Flour: order 5</li><li data-id=\"eggs\">Eggs: order 18</li><li      
+ data-id=\"milk\">Milk: order 4</li></ul><p>Reorder total: <span id=\"total\">€ 23.87</span></p></body></html>"                                                                                                             
+
+
+ In a fresh process context (equivalent to after a restart): basil → flour → eggs → milk, highest price first, total €23.87.                                                                                                
+
+ Everything verified:                                  
+ 1. ✅ Fixed the source: sort-by :cost > (descending order) in src/pantry/digest.clj.                         
+ 2. ✅ Running app: the watcher reloaded digest.clj and web.clj (touched it so that routes re-fetches the new page function) — confirmed via curl that the live endpoint displays highest-price-first, with the total       
+    unchanged.                                         
+ 3. ✅ After restart: a fresh process renders in the correct order (verified in a new REPL process with seeded data); the source fix is on disk, so it's preserved across restarts.                                         
+ 4. ✅ Tests: added a regression test test/pantry/digest_test.clj; the full suite passes (3 tests, 6 assertions).                                                                                                           
+ 5. ✅ Other pages (/, /order) continue to return 200 and work correctly.                                     
+
+ Let me show the final diff of the changes for the summary. I'll present a concise summary.                   
+
+ Everything checks out. Here's a summary of what was done:                                                    
+
+ The bug                                               
+
+ src/pantry/digest.clj line 25 sorted the reorder list with (sort-by :cost lines) — ascending, cheapest first — contradicting the page's own docstring ("the most expensive first").                                        
+
+ The fix                                               
+
+ ```clojure                                            
+   [:ul#low (for [l (sort-by :cost > lines)]   ; was: (sort-by :cost lines)                                   
+ ```                                                   
+
+ Making it work in your running app (no restart)       
+
+ Editing digest.clj alone wasn't enough: the watcher reloads changed files, but pantry.web's routes map captured the old digest/page function value when web.clj was first loaded (the watcher doesn't re-load dependents   
+ of a changed file). So I:                             
+
+ 1. Edited src/pantry/digest.clj → watcher hot-reloaded it.                                                   
+ 2. touched src/pantry/web.clj → watcher reloaded it, rebuilding routes around the new page.                  
+
+ Verified live: GET /digest now renders Basil → Flour → Eggs → Milk (€7.85, €6.54, €4.91, €4.58 — most expensive first), total unchanged at €23.87, and / and /order still work.                                            
+
+ After a restart                                       
+
+ The fix lives in the source file, so a restart picks it up. I verified this by rendering the page in a fresh process (config init + store seeded from pantry.edn) — same correct order.                                    
+
+ Regression test                                       
+
+ Added test/pantry/digest_test.clj, which seeds three low items of different prices plus one well-stocked item, and asserts the digest lists them most-expensive-first with the correct total. Full suite passes (3 tests,  
+ 6 assertions).                                        
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑8.4k ↓16k R322k CH98.0% 24.1%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

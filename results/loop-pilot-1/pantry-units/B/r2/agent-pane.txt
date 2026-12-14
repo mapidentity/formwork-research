@@ -1,0 +1,60 @@
+ Also, should I verify that future digest-only changes propagate? That's the point of the var-routes change; a quick live test would require another edit cycle — the mechanism is already proven (routes now holds a var;  
+ var lookup is always current). I could also do a small live proof: not necessary.                            
+
+ Cleanup: delete /tmp/cold_check.clj. Also check the final file state (git diff) for the summary. Let me display the final web.clj and run git diff --stat.                                                                 
+
+ Cold start verified too. Let me clean up and show the final diff:                                            
+
+
+ $ rm /tmp/cold_check.clj; cd /home/agent160/work/pantry && git diff --stat 2>/dev/null; git status --short 2>/dev/null | head                                                                                              
+
+ ... (2 earlier lines, ctrl+o to expand)               
+  2 files changed, 17 insertions(+), 8 deletions(-)    
+  M src/pantry/digest.clj                              
+  M src/pantry/web.clj                                 
+ ?? src/pantry/qty.clj                                 
+ ?? test/pantry/qty_test.clj                           
+
+ Took 0.0s                                             
+
+
+ Everything is complete. Summary:                      
+
+ 1. New src/pantry/qty.clj — qty/fmt formats quantities with units and handles plurals (kg is invariant; bunch→bunches, etc.).                                                                                              
+ 2. web.clj — index (stock + minimum) and order (qty) use qty/fmt; routes now holds var objects so that hot-reloaded pages actually take effect.                                                                            
+ 3. digest.clj — the digest line uses qty/fmt.         
+ 4. New tests; all pass.                               
+ 5. Verified live on the running app (watcher loaded it, curl confirmed the new output, POST actions also still work) and on a cold JVM (equivalent to a restart).                                                          
+
+ I'll briefly mention the caveat about routes.         
+
+ Done — quantities now show with their units everywhere, verified both live on the running app and in a fresh JVM (restart-equivalent).                                                                                     
+
+ What changed                                          
+
+ - src/pantry/qty.clj (new) — qty/fmt, the twin of pantry.money/fmt: renders a number with its unit in the right plural — 1 kg/5 kg (kg invariant), 1 litre/2 litres, 1 piece/6 pieces, 1 bunch/2 bunches, 0 bunches.       
+ - src/pantry/web.clj — pantry page stock and minimum columns, and the order page qty column, now use qty/fmt.
+ - src/pantry/digest.clj — digest lines now read "Basil: order 4 bunches".                                    
+ - test/pantry/qty_test.clj (new) — covers all the plural cases; full suite passes (3 tests, 13 assertions).  
+
+ One structural fix that was needed for hot-reload to work at all                                             
+
+ Your watcher (dev/watcher.clj) reloads only changed files, in path order — and I confirmed the Clojure compiler fails a file that references a var not yet defined in a dependency. Two consequences I worked around:      
+
+ 1. Putting the helper in stock.clj would break, since digest.clj reloads before it. A separate pantry.qty namespace avoids this: require pulls it from the classpath at compile time, so load order doesn't matter.        
+ 2. pantry.web's routes map captured digest/page as a value, so reloading digest.clj alone left /digest serving the old function (I saw this live mid-way). routes now holds var objects (#'index, #'digest/page, (partial  
+    #'kitchen-action #'store/use!)), which always resolve to the current function after any reload.           
+
+ Verification                                          
+
+ - Watcher loaded each file cleanly; live pages show 5 kg, 2 bunches, 6 pieces, 1 litre, 4 bunches, 18 pieces, 4 litres on all three pages; POST /use + /deliver still work (tested rice 12→11→12).                         
+ - A fresh clojure -M JVM loading everything from source renders all three pages correctly — so it also works after a restart.                                                                                              
+
+ One heads-up for the future: with the var-based routes, editing any single page namespace now takes effect on its own, but a behavior change in a shared namespace (e.g. pantry.store) still needs that namespace's        
+ dependents to be reloaded — the watcher's documented limitation.                                             
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑31k ↓31k R794k CH99.8% 55.6%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

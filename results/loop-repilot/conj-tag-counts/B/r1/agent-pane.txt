@@ -1,0 +1,60 @@
+ found at 5976—so the first </nav> belongs to the site-header's nav. Let me look for the last </nav>, or search from i onwards.                                                                                             
+
+
+ clj_eval code="(require '[demo.main :as main] '[clojure.string :as str])\n(let [body (:body (main/app {:ur...
+ => nil                                                
+ => "  all   breakfast  1    dinner  5    noodles  1    rice  1    soup  1    spicy  3    vegetarian  5  <"   
+
+
+ In the filter bar, spicy is displayed as 3. Next, I'll run the tests to confirm nothing is broken.           
+
+ Filter bar now shows spicy 3, matching the data. Let me run the project's tests to make sure nothing else broke:                                                                                                           
+
+
+ clj_test target="all"                                 
+ No test command found: no :test alias in deps.edn, no bb.edn task or Makefile target `test`.                 
+
+
+ No tests exist. No problem. Also verifying live reload: according to the tool's result, the watcher has already picked up the changes. The running server's handler is dev.core/start! wrapping app — since counts is      
+ called on every request inside app, the next HTTP request will use the new code. The tool reported that the running app loaded the files I left as-is, so the live reload is working. Done.                                
+
+ Quickly check git diff? Not needed. Summarizing.      
+
+ No test suite exists in this project, so the REPL verification is the check. Done.                           
+
+ Summary                                               
+
+ The bug — in src/demo/main.clj, tag counts were computed once and cached forever:                            
+
+ ```clojure                                            
+   (defonce tag-counts (atom nil))                     
+   (defn counts []                                     
+     (or @tag-counts (reset! tag-counts (frequencies (mapcat :tags recipes)))))                               
+ ```                                                   
+
+ The atom froze the counts from the first request, so adding the spicy tag to Okonomiyaki (Pad Thai and Tacos al Pastor being the other two) still showed "2". Worse, because it was a defonce atom, even your              
+ live-reloading watcher couldn't clear it — the stale value survived namespace reloads, and it stayed wrong after a restart too.                                                                                            
+
+ The fix — removed the cache entirely and compute counts from the live recipes collection on every request:   
+
+ ```clojure                                            
+   (defn counts                                        
+     "How many recipes carry each tag. Computed fresh from `recipes` on every                                 
+     request, so the filter bar always matches the data."                                                     
+     []                                                
+     (frequencies (mapcat :tags recipes)))             
+ ```                                                   
+
+ Why this satisfies both requirements:                 
+ - Live app, no restart: the watcher already picked up the file; since there's no longer any cached state, the very next request computes fresh counts. Verified: the filter bar for the running app now renders spicy 3,   
+   alongside the correct counts for every other tag.   
+ - After restart: nothing to go stale — counts are derived from recipes at request time.                      
+
+ The cost is one frequencies over 8 recipes' tags per page view, which is negligible for a static demo dataset. If this ever became real data-backed, the right pattern would be invalidating the cache when the data       
+ changes, not caching it blind.                        
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑7.4k ↓2.7k R71k CH99.6% 9.6%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

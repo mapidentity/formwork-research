@@ -1,0 +1,60 @@
+
+ Let me show the final diff for the summary.           
+
+ Clean verification: HTTP 200, Bob's "Zuppa Toscana" renders on page 2 (the earlier oddity was a stale file from another user in /tmp, not the server). Final diff:                                                         
+
+
+ $ cd /home/agent160/work/parens-to-production && git diff                                                    
+
+ ... (23 earlier lines, ctrl+o to expand)              
+ +                                       (let [c (compare (:v d) after-title)]                                
+ +                                         (or (neg? c) (and (zero? c) (<= ^long (:e d) ^long after-eid)))))))
+                      (take (inc limit)))              
+          page (vec (take limit datoms))]              
+      {:recipes (mapv #(db/pull* db pull-pattern (:e %)) page)                                                
+
+ Took 0.0s                                             
+
+
+ Done. Let me write the final summary. Concise, but covering the following:                                   
+
+ 1. What the bug was                                   
+ 2. The fix                                            
+ 3. Verification (tests, gates, live app, HTTP)        
+ 4. Why it persists after restart (source-level fix, no data repair needed)                                   
+
+ Fixed. Bob's "Zuppa Toscana" is back — it was never missing from the database, just invisible.               
+
+ The bug                                               
+
+ recipe/browse-page (src/myapp/recipe/core.clj) is keyset-paginated with a (title, eid) cursor, but its skip filter compared titles only:                                                                                   
+
+ ```clojure                                            
+   (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))                            
+ ```                                                   
+
+ <= on titles means every datom with the same title as the cursor got dropped — including the one with the larger entity id. Alice's "Zuppa Toscana" is row 12 (last of page 1), so the cursor sat exactly on that title,   
+ and Bob's same-title row was discarded before page 2 began — leaving page 2 empty. Any catalog with two same-titled recipes at a page boundary lost the second one. Notably, chapters/48-pagination.md and the code's own  
+ docstring already specified the composite (title, eid) key — the implementation had drifted from the documented design, and the existing browse-page-tiebreaks-equal-titles test was failing on it (2 of 3 assertions).    
+
+ The fix                                               
+
+ One file, src/myapp/recipe/core.clj: the filter now skips only rows sorting strictly before the cursor in the index's own order — drop when title is lower, or title is equal and eid is lower-or-equal. The ^long hints   
+ keep the comparison primitive (a captured local loses its primitive type inside the closure, so the hint goes at the use site — compile-strict caught my first attempt). Docstring updated to explain why the title-only   
+ seek needs the composite re-filter.                   
+
+ Verified                                              
+
+ - Tests: the previously-failing tiebreak test passes; full suite green (174 tests / 583 assertions).         
+ - Gates: ./lint 0 warnings; compile-strict OK from a clean target/.                                          
+ - Your running app: the hot-reload watcher picked up the edit, and I confirmed against the live process — page 1 ends at Alice's row (cursor {:title "Zuppa Toscana" :eid …456}), and page 2 now returns Bob's (…458,      
+   bob@myapp.lan). An actual GET /recipes?after=… renders it: "Zuppa Toscana — Servings: 4 — by Bob".         
+ - After a restart: the fix is purely in source — no data migration or runtime patch was needed (both recipes were always in Datomic), so the same code path serves the corrected behavior after any restart.               
+
+ I also reverted incidental zprint churn ./reformat made to two dev/ files, so the diff stays scoped to the fix. The change is uncommitted in the working tree, ready for you to review.                                    
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑28k ↓34k R1.8M CH99.1% 55.9%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

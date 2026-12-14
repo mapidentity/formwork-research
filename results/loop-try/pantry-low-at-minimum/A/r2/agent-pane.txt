@@ -1,0 +1,60 @@
+ live verification covers the no-restart case. For the restart case, since there's no AOT, source changes are automatically reflected. Just to be safe, I'll check for the presence of .class files.                        
+
+ Running tests: clj_test all.                          
+
+ The earlier grep was just cutting off the attribute order (class="low" comes before data-id) — in reality everything is already reflected in the running app. Flour (5/5) is now showing up on the index as class="low",   
+ on /order, and on /digest (order 5 = 2×5 − 5). The watcher hot-reloaded stock.clj without a restart.         
+
+ Next, I'll run the test suite and confirm there's nothing that would cause old code to be loaded on restart (e.g., AOT-compiled classes):                                                                                  
+
+
+ clj_test target="all"                                 
+ Ran 3 tests containing 7 assertions: all passed.      
+
+
+
+ $ cd /home/agent160/work/pantry && find . -name "*.class" -not -path "./.cpcache/*" 2>/dev/null; ls -d target out classes 2>/dev/null; echo "no-aot-check-done"                                                            
+
+ no-aot-check-done                                     
+
+ Took 0.0s                                             
+
+
+ All tests passed. There are no AOT classes, and the classpath points directly to src, so restarting will load the fixed source. Should I actually restart the app to prove it? That would mean killing the user's process, 
+ which is high risk. Since the classpath is dev:src:resources with no compiled artifacts, restarting will use the edited source. That's sufficient, but I could also verify in the REPL that the loaded code matches the    
+ source. Let me do a quick sanity check via clj_eval: confirm that (pantry.stock/low? {:stock 5 :min 5}) is true in the running REPL (the running app's process). This is the same process. Already proven by curl.         
+
+ Done. Let me summarize.                               
+
+ Done. Summary:                                        
+
+ The bug — src/pantry/stock.clj:                       
+
+ ```clojure                                            
+   (defn low? [{:keys [stock min]}]                    
+     (< stock min))   ; flour 5/5 was not "below" its minimum                                                 
+ ```                                                   
+
+ The fix — items at their minimum now count as low:    
+
+ ```clojure                                            
+   (defn low? [{:keys [stock min]}]                    
+     (<= stock min))                                   
+ ```                                                   
+
+ (docstring updated too). Every view goes through this one function — the index page (web/index), the order list (stock/reorder-list), and the digest (digest/build) — so this single change fixes all three.               
+
+ Also added a regression test in test/pantry/stock_test.clj (low-at-minimum: 5/5 → low, 4/5 → low, 6/5 → not low). All 3 tests / 7 assertions pass.                                                                         
+
+ On the running app (no restart): verified live via curl — the file watcher picked up the change within its 300ms poll:                                                                                                     
+ - / → <tr class="low" data-id="flour">…<td>low</td>   
+ - /order → flour line present                         
+ - /digest → Flour: order 5, total recalculated to €23.87                                                     
+
+ After a restart: the app's classpath points directly at src/ (no AOT-compiled .class files anywhere, verified), so a restart loads the same fixed source — nothing else to do.                                             
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑7.8k ↓6.5k R69k CH99.8% 13.9%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

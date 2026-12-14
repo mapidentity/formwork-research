@@ -1,0 +1,31 @@
+diff --git a/src/myapp/recipe/core.clj b/src/myapp/recipe/core.clj
+index 3bd0f77..1c2ddcd 100644
+--- a/src/myapp/recipe/core.clj
++++ b/src/myapp/recipe/core.clj
+@@ -98,11 +98,22 @@
+   because that is exactly the order the AVET index yields datoms in. Tie-breaking
+   on the uuid would disagree with the index and skip a row whose uuid happened to
+   sort before its same-title predecessor's. `eid` is the datom's own entity id,
+-  so it never disagrees. Callers keep the cursor opaque (see the handler)."
++  so it never disagrees. Callers keep the cursor opaque (see the handler).
++
++  The skip predicate compares the FULL keyset, not just the title: `index-range`
++  starts inclusively at the cursor's title, so equal-title datoms follow it —
++  the cursor's own row first, then any same-title recipes with a HIGHER eid.
++  Skipping on the title alone would drop the cursor row AND every same-title
++  row after it (the classic: two 'Zuppa Toscana', the second silently gone).
++  A datom is skipped only while it sorts at-or-before the cursor: title less,
++  or title equal and eid at-or-less."
+   [db after ^long limit]
+-  (let [datoms (->> (d/index-range db :recipe/title (:recipe/title after) nil)
+-                    (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))
+-                    (take (inc limit)))
++  (let [datoms
++        (->> (d/index-range db :recipe/title (:recipe/title after) nil)
++             (drop-while
++               (fn [d]
++                 (and after (<= (compare [(:v d) (:e d)] [(:recipe/title after) (:eid after)]) 0))))
++             (take (inc limit)))
+         page (vec (take limit datoms))]
+     {:recipes (mapv #(db/pull* db pull-pattern (:e %)) page)
+      :next (when (> (count datoms) limit)

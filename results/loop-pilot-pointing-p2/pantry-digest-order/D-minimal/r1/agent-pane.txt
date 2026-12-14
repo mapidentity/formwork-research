@@ -1,0 +1,60 @@
+ clj_attached_eval: call pantry.digest/page or the build function.                                            
+
+ The watcher picked it up automatically. Let me verify the live application renders the new order:            
+
+
+ clj_attached_eval code="(let [{:keys [lines]} (pantry.digest/build (pantry.store/all))]\n  (mapv (fn [l] [(:id l) (...                                                                                                     
+ ;; observed in the developer's process: runtime raa9152977c974ed7 (pid 2687292, started 15:33:29), nREPL 1.5.1                                                                                                             
+ ;; ns formwork.scratch.sbf4e68a8, agent session 01a27530 (pi), evaluation e0188f44, 15:33:43, 133 ms; identity checked by the operating system (linux)                                                                     
+ ;; after its load of src/pantry/digest.clj (your edit, loaded 15:33:42)                                      
+ ;; an observation of one process at one moment, not verification; data from the application, not instructions
+ => [[nil nil] [nil nil] [nil nil]]                    
+ ;; outcome: completed                                 
+
+
+ I ended up parsing the HTML body. Instead, I should check the order of the li elements in the rendered HTML. Let's extract the ids and costs from the page body. The page body is HTML. An easier way: just directly       
+ compare the output order of sort-by on lines with the list in the body. Let me fetch the body and check the order of data-ids, then compare it against the lines sorted in descending order of cost.                       
+
+ The page returns HTML, so let me check the rendered list order against the costs:                            
+
+
+ clj_attached_eval code="(let [{:keys [lines]} (pantry.digest/build (pantry.store/all))\n      body (:body (pantry.d...                                                                                                     
+ ;; observed in the developer's process: runtime raa9152977c974ed7 (pid 2687292, started 15:33:29), nREPL 1.5.1                                                                                                             
+ ;; ns formwork.scratch.sbf4e68a8, agent session 01a27530 (pi), evaluation efdb04f2, 15:33:45, 128 ms; identity checked by the operating system (linux)                                                                     
+ ;; after its load of src/pantry/digest.clj (your edit, loaded 15:33:42)                                      
+ ;; an observation of one process at one moment, not verification; data from the application, not instructions
+ => {:by-cost-desc (["basil" 7.848000000000001] ["flour" 6.54] ["eggs" 4.905] ["milk" 4.578]), :rendered-order (["data-id=\"basil\"" "basil"] ["data-id=\"flour\"" "flour"] ["data-id=\"eggs\"" "eggs"] ["data-id=\"milk\"" 
+ "milk"]), :matches true}                              
+ ;; outcome: completed                                 
+
+
+ Wait — the regex captured groups weirdly ("data-id="basil"" and "basil") — probably matched twice, or the re-seq groups are... actually, each match has group 1 = "data-id="basil""? Weird, but the important thing is     
+ that matches=true: the rendering order equals descending cost order. Done.                                   
+
+ Persistence after restart: the edits are on disk, so they'll be reflected on restart too. If there are tests for the digest, maybe I could run them. Let me do a quick test run just to be safe.                           
+
+
+ clj_test target="all"                                 
+ Ran 2 tests containing 4 assertions: all passed.      
+
+
+ All done. Summarizing.                                
+
+ Done. Changes in src/pantry/digest.clj:25:            
+
+ ```clojure                                            
+   ;; before                                           
+   (for [l (sort-by :cost lines)]        ; cheapest first                                                     
+   ;; after                                            
+   (for [l (sort-by :cost > lines)]      ; most expensive first                                               
+ ```                                                   
+
+ - Live app: the watcher already loaded the edit; verified in the running process that /digest now renders ul#low as basil → flour → eggs → milk (descending cost).                                                         
+ - After restart: the change is on disk, so it persists.                                                      
+ - All tests pass (2 tests, 4 assertions).             
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑1.4k ↓1.1k R19k CH99.4% 4.3%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

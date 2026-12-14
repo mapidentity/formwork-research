@@ -1,0 +1,60 @@
+
+
+
+ $ ls dev; cat dev/*.clj 2>/dev/null | head -80        
+
+ ... (22 earlier lines, ctrl+o to expand)              
+ (defn restart!                                        
+   "Stop and start the webserver, e.g. after editing demo.main itself."                                       
+   []                                                  
+   (stop!)                                             
+   (start!))                                           
+
+ Took 0.0s                                             
+
+
+ The running server is displaying the count for the spicy tag as 3 — but wait, the output order of counts: breakfast 1? Let me verify the mapping: order of tags in the filter bar: all, breakfast(1?), ... the second grep 
+ enumerated counts in DOM order: breakfast, dinner, noodles, rice, soup, spicy, vegetarian? Actually the pill order was: breakfast, dinner, noodles, rice, soup, spicy, vegetarian. Counts: 1? Hmm, the first grep showed   
+ "all" with no count. The second grep enumerated counts in order: 1, 5, 1, 1, 1, 3, 5. breakfast=1? Wait, only Shakshuka has breakfast → 1. dinner: pad thai? no — pad thai's tags are noodles+spicy. dinner: ratatouille,  
+ okonomiyaki, mushroom risotto, tacos, chana masala = 5. noodles=1, rice=1, soup=1, spicy: pad thai, okonomiyaki, tacos = 3 ✓, vegetarian: shakshuka, ratatouille, risotto, gazpacho, chana masala = 5 ✓.                   
+
+ Spicy is now 3. The live server is already serving the fixed code (reloaded). Works without restart. As for post-restart, the fix is in the source so it persists. But should I also check dev watcher reloads — the tool  
+ message already said the running app loaded my edits. Good.                                                  
+
+ Also let me verify the tests pass — are there tests? There's no test directory. Quickly run clj_test all? Earlier there were no tests (ls test failed with exit 2). Skip.                                                  
+
+ Furthermore, the docstring of the page filter: no problem. Also, confirm that removing defonce didn't break anything else that references tag-counts — grep showed no other references. Done.                              
+
+ Fixed and verified live. The spicy count on the running server is now 3 (Pad Thai, Okonomiyaki, Tacos al Pastor), matching the recipes.                                                                                    
+
+ What was wrong (src/demo/main.clj):                   
+
+ ```clojure                                            
+   (defn counts []                                     
+     (or @tag-counts (reset! tag-counts (frequencies (mapcat :tags recipes)))))                               
+ ```                                                   
+
+ The counts were computed once on the first request and cached in the tag-counts atom forever. Any recipe change afterwards — like adding "spicy" to Okonomiyaki — left the filter bar showing stale numbers.               
+
+ The fix: removed the cache entirely; counts now just recomputes from recipes on every request:               
+
+ ```clojure                                            
+   (defn counts                                        
+     "How many recipes carry each tag. Recomputed from `recipes` on every                                     
+     call, so the filter bar always matches the data — even after the                                         
+     recipes change without a restart."                
+     []                                                
+     (frequencies (mapcat :tags recipes)))             
+ ```                                                   
+
+ Why this covers both of your requirements:            
+ - Without a restart: the watcher reloaded the file, and since the counts are now derived from the (reloaded) recipes data on each request, the next page load shows the correct numbers — confirmed via curl: spicy → 3.   
+ - After a restart: the change is in the source, so -main starts with the same correct behavior; there's no cached state that could go stale.                                                                               
+
+ The dataset is tiny (8 recipes), so per-request recomputation costs nothing meaningful, and the handler can't drift from the data again.                                                                                   
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑5.3k ↓2.1k R22k CH84.1% 7.2%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

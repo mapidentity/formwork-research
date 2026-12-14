@@ -1,0 +1,60 @@
+
+ One more check — the kitchen actions (POST /use, /deliver) return raw numbers in the plain-text response body. The user only asked about the pantry page, the order page, and the digest, so leaving those as-is is        
+ correct (and changing the API response format could break consumers).                                        
+
+ Let me also verify that the live app state is consistent — for example, that pantry.digest/page and pantry.web/index are the new versions (obviously they are, since the pages are rendering).                             
+
+ Let me do a final quick check that the running process is healthy and there are no errors, then wrap up. Actually, the curl output already proves that.                                                                    
+
+ One more thing worth verifying: confirming that the digest page's sort still works (sort-by :cost) — yes, the output shows basil (7.85), flour (6.54), eggs (4.91), milk (4.58) in descending order. ✓                     
+
+ Summary of changes:                                   
+ 1. src/pantry/stock.clj: added unit-name (private, pluralization) + fmt-qty (public formatting function).    
+ 2. src/pantry/web.clj: the index page renders stock and minimum via stock/fmt-qty; the order page renders qty via stock/fmt-qty.                                                                                           
+ 3. src/pantry/digest.clj: the digest page renders qty via stock/fmt-qty.                                     
+ 4. test/pantry/stock_test.clj: added a test for fmt-qty.                                                     
+
+ Live without restart: the watcher loaded each modified file (I confirmed via the attached eval that fmt-qty was loaded before editing the consumers — this mattered because the watcher loads files in path order and      
+ doesn't reload dependent namespaces; digest.clj sorts before stock.clj, so referencing the new function before loading it would have failed). After restart: the source files on disk contain everything; a fresh process  
+ compiles them (verified by the test run in a fresh process).                                                 
+
+ Pluralization rules: "kg" is invariant; add "es" after s/x/z/ch/sh (bunch → bunches); otherwise add "s" (litre → litres, piece → pieces). Zero takes the plural form ("0 bunches").                                        
+
+ All tests pass (13 assertions in a fresh process, including the 9 new ones). Everything is done.             
+
+ Summary                                               
+
+ Quantities now show with their unit everywhere you asked. Examples from the live pages:                      
+
+ - Pantry page (/): stock 5 kg, min 5 kg; 6 pieces / 12 pieces; 2 litres / 3 litres; Olive oil 3 litres / 1 litre; Basil 0 bunches / 2 bunches                                                                              
+ - Order page (/order): 4 bunches, 18 pieces, 5 kg, 4 litres                                                  
+ - Digest (/digest): "Basil: order 4 bunches", "Flour: order 5 kg", "Eggs: order 18 pieces", "Milk: order 4 litres"                                                                                                         
+
+ ### Changes                                           
+
+ ┌────────────────────────────┬────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐                    
+ │ File                       │ Change                                                                                                                                                                 │                    
+ ├────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                    
+ │ src/pantry/stock.clj       │ New stock/fmt-qty — renders a quantity with its unit, pluralised (kg stays kg; ch/s/x/z endings take es → bunches; others take s → litres, pieces; 0 takes the plural) │                    
+ ├────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                    
+ │ src/pantry/web.clj         │ Index page formats stock and minimum; order page formats the qty column                                                                                                │                    
+ ├────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                    
+ │ src/pantry/digest.clj      │ Digest lines format the qty                                                                                                                                            │                    
+ ├────────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤                    
+ │ test/pantry/stock_test.clj │ New quantity-with-unit test covering all the requested forms                                                                                                           │                    
+ └────────────────────────────┴────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘                    
+
+ ### Why it works live and after restart               
+
+ The watcher loads changed files in path order and doesn't reload dependents — and digest.clj sorts before stock.clj, so referencing a not-yet-loaded function would fail the load (I verified this behaviour               
+ experimentally before editing). So I added fmt-qty to stock.clj first, confirmed via the attached REPL that the running process had it (["5 kg" "1 litre" "2 litres" "1 piece" "6 pieces" "1 bunch" "2 bunches"]), and     
+ only then pointed the pages at it. Each edit was loaded by the watcher without a restart, and since the source files on disk now contain everything, a fresh start compiles cleanly — which the fresh-process test run     
+ confirms.                                             
+
+ The POST /use and POST /deliver responses still return bare numbers, since those are machine-readable API responses rather than the pages you asked about.                                                                 
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑18k ↓32k R581k CH99.9% 42.9%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

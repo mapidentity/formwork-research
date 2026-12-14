@@ -1,0 +1,60 @@
+ One more consideration: the user said "without restarting" — the running app has already picked up the change (the live page shows the new ordering). Good. Also, I've already verified with clj_test that nothing is      
+ broken — no wait, do tests even exist? Let me check the test directory. There's no test/ directory in the listing. Let me quickly check whether there are tests… the earlier find only showed 3 source files. The project  
+ has no tests. I could run clj_test with target all, but it might not find anything. Not necessary, but a quick smoke check is already done with the live curl.                                                             
+
+ Also, let me re-verify the final state of the file I edited.                                                 
+
+ The live app has already picked up the change (the dev middleware adds data-* attributes, which is why my first grep missed it). Let me confirm the final state of the edit:                                               
+
+
+ read ~/work/conj-2026/src/demo/views.clj:53-74        
+
+
+ Everything is in order. Summary:                      
+
+ 1. Change: Added a private helper tags-by-popularity to src/demo/views.clj, and page now uses it instead of (->> recipes (mapcat :tags) distinct sort).                                                                    
+ 2. Ordering: sort-by (fn [t] [(- (counts t)) t]) — descending by recipe count, ties broken alphabetically.   
+ 3. Live app: Verified via curl to localhost:8080 — the filter bar now renders as dinner, vegetarian, spicy, breakfast, noodles, rice, soup (counts: 5, 5, 2, 1, 1, 1, 1). No restart needed. The page is rendered from     
+    data at request time, and the file watcher has already reloaded the namespace.                            
+ 4. After restart: The change is on disk in src/, so it persists across restarts.                             
+
+ Done. Here's what I changed and verified:             
+
+ The change — src/demo/views.clj                       
+
+ Added a small helper and swapped it into page (which builds the tag list the filter bar renders):            
+
+ ```clojure                                            
+   (defn- tags-by-popularity                           
+     "Distinct tags ordered by how many recipes carry them, most first; tags                                  
+     with the same count stay alphabetical."           
+     [recipes]                                         
+     (let [counts (frequencies (mapcat :tags recipes))]
+       (->> counts                                     
+            keys                                       
+            (sort-by (fn [t] [(- (counts t)) t])))))   
+ ```                                                   
+
+ page now does (let [tags (tags-by-popularity recipes) ...) instead of (->> recipes (mapcat :tags) distinct sort). Sorting on the vector [(− count) tag] gives most-recipes-first, with alphabetical order breaking ties.   
+
+ Verified                                              
+
+ Live app (no restart): The watcher already reloaded the namespace — a real request to http://localhost:8080/ now renders the filter bar as:                                                                                
+
+ ┌─────────┬────────┬────────────┬───────┬───────────┬─────────┬──────┬──────┐                                
+ │ tag     │ dinner │ vegetarian │ spicy │ breakfast │ noodles │ rice │ soup │                                
+ ├─────────┼────────┼────────────┼───────┼───────────┼─────────┼──────┼──────┤                                
+ │ recipes │ 5      │ 5          │ 2     │ 1         │ 1       │ 1    │ 1    │                                
+ └─────────┴────────┴────────────┴───────┴───────────┴─────────┴──────┴──────┘                                
+
+ Both 5-count ties (dinner/vegetarian) and the 1-count ties (breakfast/noodles/rice/soup) fall back to alphabetical order, as requested.                                                                                    
+
+ After restart: The ordering is computed at render time from demo.main/recipes (no caching), and the change lives in the source file, so it persists across restarts too.                                                   
+
+ One note: the data-callsite/data-src attributes you'll see in the live HTML are the dev middleware's instrumentation — they disappear under the production entrypoint (clojure -M -m demo.main).                           
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑10k ↓7.9k R177k CH98.5% 17.7%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

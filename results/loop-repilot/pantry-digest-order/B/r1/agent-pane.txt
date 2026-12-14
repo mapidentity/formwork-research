@@ -1,0 +1,60 @@
+
+ The tests are passing, and the route is currently a var pointing to the live definition. Finally, let's do one end-to-end proof that future edits to digest.clj alone will be reflected without a restart — I'll make a    
+ temporary change and then revert it:                  
+
+
+ $ cd /home/agent160/work/pantry && sed -i 's/Morning digest/Morning digest/' src/pantry/digest.clj && sleep 1 && curl -s http://127.0.0.1:8090/digest | grep -o '<h1>[^<]*</h1>'                                           
+
+ <h1>Morning digest</h1>                               
+
+ Took 1.0s                                             
+
+
+ Hmm, that sed was a replacement with no change (no-op), so the file's mtime might not have changed... actually, sed -i rewrites the file, so mtime does get updated, and the watcher should reload it. But since the       
+ content is identical, there's nothing to observe. Instead, let me do an observable test: temporarily change the text of h1, verify it, then revert it back.                                                                
+
+ That was a no-op edit; let me do an observable one:   
+
+
+ $ cd /home/agent160/work/pantry && sed -i 's/\[:h1 "Morning digest"\]/[:h1 "Morning digest!"]/' src/pantry/digest.clj && sleep 1 && curl -s http://127.0.0.1:8090/digest | grep -o '<h1>[^<]*</h1>' && sed -i 's/\[:h1     
+ "Morning digest!"\]/[:h1 "Morning digest"]/' src/pantry/digest.clj && sleep 1 && curl -s http://127.0.0.1:8090/digest | grep -o '<h1>[^<]*</h1>'                                                                           
+
+ <h1>Morning digest!</h1>                              
+ <h1>Morning digest</h1>                               
+
+ Took 2.1s                                             
+
+
+ End-to-end verification complete: editing only digest.clj is reflected in the running app within about 1 second, and it was correctly reverted. Since the source file contains the actual fix, it will be preserved even   
+ after a restart.                                      
+
+ Summary for the user.                                 
+
+ Fixed and verified. Summary:                          
+
+ The bug — src/pantry/digest.clj sorted with (sort-by :cost lines), which is ascending (cheapest first), contradicting the docstring's "the most expensive first".                                                          
+
+ The fix — src/pantry/digest.clj:                      
+
+ ```clojure                                            
+   (for [l (sort-by :cost #(compare %2 %1) lines)] ...)
+ ```                                                   
+
+ (sort remains stable, so equal-cost items keep their original order; the total is untouched.)                
+
+ Making it work without a restart — your watcher (dev/watcher.clj) reloads only changed files, but src/pantry/web.clj built its routes map by capturing the value of digest/page, so an edit to digest.clj alone would      
+ never reach the running server. I changed the route to hold the var instead (#'digest/page), which resolves the current definition on every request. This also means future edits to any handler namespace take effect     
+ immediately, no restart needed.                       
+
+ Verified on the running app (pid 2820848, picked both edits up automatically):                               
+ - /digest now lists Basil €7.20 → Flour €6.00 → Eggs €4.50 → Milk €4.20 (was reversed), total still €23.87   
+ - A throwaway edit to digest.clj alone showed up at /digest within ~1s and reverted cleanly — hot reload works                                                                                                             
+ - clojure -M:test: all 4 assertions pass              
+
+ Since the fix lives in the source files, it also persists across restarts.                                   
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑7.1k ↓6.1k R93k CH99.8% 13.0%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

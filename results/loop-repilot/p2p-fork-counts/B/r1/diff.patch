@@ -1,0 +1,355 @@
+diff --git a/dev/dev_reload.clj b/dev/dev_reload.clj
+index 036e4fe..ea25964 100644
+--- a/dev/dev_reload.clj
++++ b/dev/dev_reload.clj
+@@ -201,7 +201,11 @@
+ (defn- session-name
+   "How the inspector names an agent session: harness, label, id prefix."
+   [{:keys [harness label session]}]
+-  (str (or harness "agent") (when label (str " \"" label "\"")) " · " (subs session 0 (min 8 (count session)))))
++  (str
++    (or harness "agent")
++    (when label (str " \"" label "\""))
++    " · "
++    (subs session 0 (min 8 (count session)))))
+ 
+ (defn- handle-point!
+   "Browser -> \"the developer points an agent at this\" (Shift+click in inspect mode).
+@@ -213,19 +217,39 @@
+     (if-let [f (resolve-source-file src)]
+       (cond
+         (and session (not-any? #(= session (:session %)) sessions))
+-        (reply {:type "point-result" :ok false :error "that agent session has ended"})
++        (reply
++          {:type "point-result"
++           :ok false
++           :error "that agent session has ended"})
+ 
+         (and (nil? session) (next sessions))
+-        (reply {:type "choose-session" :src src :line line :col column
+-                :sessions (mapv #(select-keys % [:session :harness :label :active-at]) sessions)})
++        (reply
++          {:type "choose-session"
++           :src src
++           :line line
++           :col column
++           :sessions (mapv #(select-keys % [:session :harness :label :active-at]) sessions)})
+ 
+         :else
+         (let [to (or (some #(when (= session (:session %)) %) sessions) (first sessions))
+-              id (report/pointed! {:file {:path (.getPath f) :line line :col column}}
+-                                  (cond-> {:via "inspector"} session (assoc :to {:session session})))]
+-          (reply {:type "point-result" :ok (boolean id) :src src :line line
+-                  :to (when to (session-name to)) :waiting (empty? sessions)})))
+-      (reply {:type "point-result" :ok false :error (str "unresolved source: " (pr-str src))}))))
++              id (report/pointed!
++                   {:file {:path (.getPath f)
++                           :line line
++                           :col column}}
++                   (cond-> {:via "inspector"}
++                     session (assoc :to
++                               {:session session})))]
++          (reply
++            {:type "point-result"
++             :ok (boolean id)
++             :src src
++             :line line
++             :to (when to (session-name to))
++             :waiting (empty? sessions)})))
++      (reply
++        {:type "point-result"
++         :ok false
++         :error (str "unresolved source: " (pr-str src))}))))
+ 
+ (defn- handle-cursor!
+   "Editor -> highlight.
+@@ -267,7 +291,12 @@
+                         (set-role! channel :editor)
+                         (handle-cursor! (get msg "file") (get msg "line") (get msg "col")))
+              "open" (handle-open! channel (get msg "src") (get msg "line") (get msg "col"))
+-             "point" (handle-point! channel (get msg "src") (get msg "line") (get msg "col") (get msg "session"))
++             "point" (handle-point!
++                       channel
++                       (get msg "src")
++                       (get msg "line")
++                       (get msg "col")
++                       (get msg "session"))
+              ;; After a morph the browser asks for the editor's cursor to be re-sent,
+              ;; so the reverse highlight reappears against the freshly-morphed DOM.
+              "request-resend" (request-cursor-resend!)
+diff --git a/dev/hot_reload.clj b/dev/hot_reload.clj
+index c4da926..edf0a43 100644
+--- a/dev/hot_reload.clj
++++ b/dev/hot_reload.clj
+@@ -89,9 +89,11 @@
+           ;; view-ns edit is morphable; other .clj edits force a full reload.
+           ;; formwork.report/load! records whether this text loaded (for a coding
+           ;; agent); it returns what the load returns and rethrows what it throws.
+-          (let [view? (report/load! file-path
+-                                    #(or (inspector-load/reload-changed! file-path)
+-                                         (do (load-file file-path) nil)))]
++          (let [view? (report/load!
++                        file-path
++                        #(or
++                           (inspector-load/reload-changed! file-path)
++                           (do (load-file file-path) nil)))]
+             (after-refresh (boolean view?)))
+           (let [duration-seconds (/ (- (System/nanoTime) start-time) 1e9)]
+             (log/info "Successfully reloaded file"
+@@ -209,7 +211,9 @@
+        :thread thread})
+     ;; Tell formwork's live loop which loader watches what (dev only; no-op when
+     ;; FORMWORK_LOOP=off).
+-    (report/watching! {:loader "hot-reload" :paths ["src"]})
++    (report/watching!
++      {:loader "hot-reload"
++       :paths ["src"]})
+     (log/info "File watcher started" {:watch-path "src + static"})))
+ 
+ #_{:clojure-lsp/ignore [:clojure-lsp/unused-public-var]}
+diff --git a/src/myapp/i18n/en.clj b/src/myapp/i18n/en.clj
+index 6fbeaec..39f47b7 100644
+--- a/src/myapp/i18n/en.clj
++++ b/src/myapp/i18n/en.clj
+@@ -130,6 +130,8 @@
+    :proposal/unresolved-notice "Resolve every conflict before merging."
+    :recipe/create "Create recipe"
+    :recipe/forks "Forks"
++   :recipe/fork-count-one "fork"
++   :recipe/fork-count "forks"
+    :recipe/no-forks "No forks yet — be the first."
+    :recipe/updated "Updated"
+    :recipe/created "Created"
+diff --git a/src/myapp/i18n/nl.clj b/src/myapp/i18n/nl.clj
+index 9a3e7f7..5e8c91b 100644
+--- a/src/myapp/i18n/nl.clj
++++ b/src/myapp/i18n/nl.clj
+@@ -133,6 +133,8 @@
+    :proposal/unresolved-notice "Los elk conflict op voordat je samenvoegt."
+    :recipe/create "Recept aanmaken"
+    :recipe/forks "Forks"
++   :recipe/fork-count-one "keer geforkt"
++   :recipe/fork-count "keer geforkt"
+    :recipe/no-forks "Nog geen forks — wees de eerste."
+    :recipe/updated "Bijgewerkt"
+    :recipe/created "Aangemaakt"
+diff --git a/src/myapp/recipe/core.clj b/src/myapp/recipe/core.clj
+index f82f251..644455c 100644
+--- a/src/myapp/recipe/core.clj
++++ b/src/myapp/recipe/core.clj
+@@ -205,6 +205,20 @@
+          vec)
+     []))
+ 
++(defn fork-counts
++  "Per-recipe direct fork counts, as a map of recipe eid -> count.
++  Covers every recipe that has been forked at least once; a recipe with no
++  entry has never been forked. One pass over the `:recipe/forked-from` datoms —
++  O(forks), not O(catalog) — so a catalog page can render a per-card count
++  without one query per card."
++  [db]
++  (into
++    {}
++    (d/q
++      '[:find ?parent (count ?child)
++        :where [?child :recipe/forked-from ?parent]]
++      db)))
++
+ ;; ---------------------------------------------------------------------------
+ ;; Activity (notifications as a query — d/since)
+ ;; ---------------------------------------------------------------------------
+diff --git a/src/myapp/web/handler.clj b/src/myapp/web/handler.clj
+index 9b00741..539dce6 100644
+--- a/src/myapp/web/handler.clj
++++ b/src/myapp/web/handler.clj
+@@ -410,7 +410,8 @@
+                       decode-cursor)
+         {:keys [recipes]
+          next-cursor :next}
+-        (recipe/browse-page db after recipe/catalog-page-size)]
++        (recipe/browse-page db after recipe/catalog-page-size)
++        fork-counts (recipe/fork-counts db)]
+     (html
+       (views/recipes-index
+         (:locale request)
+@@ -418,7 +419,8 @@
+         (:admin? request)
+         recipes
+         (some-> next-cursor
+-                encode-cursor)))))
++                encode-cursor)
++        fork-counts))))
+ 
+ (defn search-page
+   "GET /search?q= — public fulltext search over recipe titles.
+diff --git a/src/myapp/web/views.clj b/src/myapp/web/views.clj
+index 0925096..8a477ea 100644
+--- a/src/myapp/web/views.clj
++++ b/src/myapp/web/views.clj
+@@ -394,24 +394,44 @@
+         "M6 3v12m0 0a3 3 0 1 0 0 6 3 3 0 0 0 0-6Zm0-12a3 3 0 1 0 0-.001M18 9a3 3 0 1 0 0-.001M18 9c0 4-6 3-6 9"}]]
+      (t locale :recipe/forked-from) " " [:span.font-medium (:recipe/title parent)]]))
+ 
++(defn- fork-count-pill
++  "Direct fork count for a catalog card, rendered as \"N forks\".
++  Renders NOTHING when the recipe has never been forked (nil or 0), per spec.
++  The count arrives boxed from a map lookup, so it is coerced with (long …)
++  before comparing: `(= 1 1L)` is false, and a Long count must not render
++  \"1 forks\"."
++  [locale fork-count]
++  (when (and fork-count (pos? (long fork-count)))
++    [:span.text-xs.text-text-secondary.whitespace-nowrap
++     (str
++       fork-count
++       " "
++       (t locale (if (= 1 (long fork-count)) :recipe/fork-count-one :recipe/fork-count)))]))
++
+ (defn- recipe-card
+   "Summary card for a recipe in a list.
+   The whole card is clickable via a STRETCHED LINK on the title -- its ::after
+   overlays the card (see .card-link in the stylesheet) -- while the fork badge is
+   a SEPARATE sibling link that sits above the overlay. The card and the badge are
+   never nested `<a>`s: an anchor inside an anchor is invalid HTML, and the browser
+-  splits it (hoisting the inner link out and leaving an empty stub)."
+-  [locale recipe]
+-  [:div.card.relative.bg-surface.border.border-border.rounded-lg.p-5
+-   [:div.flex.items-baseline.justify-between.gap-3
+-    [:h3.text-lg.font-semibold.text-text-primary
+-     [:a.card-link.no-underline.text-text-primary
+-      {:href (str "/recipes/" (:recipe/id recipe))} (:recipe/title recipe)]]
+-    [:span.text-xs.text-text-secondary.whitespace-nowrap
+-     (t locale :recipe/servings) ": " (:recipe/servings recipe)]]
+-   [:p.mt-1.text-sm.text-text-secondary
+-    (t locale :recipe/by) " " (author-name (:recipe/user recipe))]
+-   [:div.mt-3 (fork-badge locale recipe)]])
++  splits it (hoisting the inner link out and leaving an empty stub).
++
++  `fork-count` (optional) is this recipe's direct fork count for the card's
++  fork-count pill; omitted (search results, dashboard) or zero renders nothing."
++  ([locale recipe] (recipe-card locale recipe nil))
++  ([locale recipe fork-count]
++   [:div.card.relative.bg-surface.border.border-border.rounded-lg.p-5
++    [:div.flex.items-baseline.justify-between.gap-3
++     [:h3.text-lg.font-semibold.text-text-primary
++      [:a.card-link.no-underline.text-text-primary
++       {:href (str "/recipes/" (:recipe/id recipe))} (:recipe/title recipe)]]
++     [:span.text-xs.text-text-secondary.whitespace-nowrap
++      (t locale :recipe/servings) ": " (:recipe/servings recipe)]]
++    [:p.mt-1.text-sm.text-text-secondary
++     (t locale :recipe/by) " " (author-name (:recipe/user recipe))]
++    [:div.mt-3.flex.items-center.gap-2
++     (fork-badge locale recipe)
++     (fork-count-pill locale fork-count)]]))
+ 
+ (defn- text-block
+   "Render a newline-separated text field as an ordered/unordered list."
+@@ -524,8 +544,10 @@
+   "Public browse list of recipes, keyset-paginated alphabetically.
+   `next-token` is the opaque cursor for the following page, or nil on the last
+   page — it drives the plain 'Next' link (a progressive-enhancement island
+-  morphs it in place; without JS it is an ordinary navigation)."
+-  [locale user-email admin? recipes next-token]
++  morphs it in place; without JS it is an ordinary navigation).
++  `fork-counts` is recipe/fork-counts' eid -> direct-fork-count map; each card
++  renders its own count, and a recipe absent from the map shows nothing."
++  [locale user-email admin? recipes next-token fork-counts]
+   (app-layout
+     locale
+     user-email
+@@ -541,7 +563,7 @@
+       (list
+         [:div.grid.gap-4.sm:grid-cols-2
+          (for [r recipes]
+-           (recipe-card locale r))]
++           (recipe-card locale r (get fork-counts (:db/id r))))]
+         (when next-token
+           [:nav.mt-8.flex.justify-center {:aria-label (t locale :recipe/pagination)}
+            [:a.inline-flex.items-center.gap-1.text-sm.font-semibold.text-primary-vivid.hover:text-primary.border.border-border.rounded-md.px-4.py-2
+diff --git a/test/myapp/recipe/core_test.clj b/test/myapp/recipe/core_test.clj
+index 64687e7..391c017 100644
+--- a/test/myapp/recipe/core_test.clj
++++ b/test/myapp/recipe/core_test.clj
+@@ -261,6 +261,35 @@
+         children (recipe/forks (d/db h/*conn*) orig)]
+     (is (= 2 (count children)))))
+ 
++(deftest fork-counts-per-parent
++  (let [a (mk-user! "a@x.lan")
++        orig (recipe/create!
++               h/*conn*
++               a
++               {:title "base"
++                :servings 1})
++        never-forked (recipe/create!
++                       h/*conn*
++                       a
++                       {:title "lonely"
++                        :servings 1})
++        _f1 (recipe/fork! h/*conn* a orig)
++        _f2 (recipe/fork! h/*conn* a orig)
++        _f3 (recipe/fork! h/*conn* a orig)
++        counts (recipe/fork-counts (d/db h/*conn*))
++        orig-eid (d/entid (d/db h/*conn*) [:recipe/id orig])]
++    (is (= 3 (get counts orig-eid)) "three direct forks of orig")
++    (is
++      (not (contains? counts (d/entid (d/db h/*conn*) [:recipe/id never-forked])))
++      "a recipe never forked has no entry (renders nothing)")
++    (testing "a fork that is itself forked counts only its OWN direct children"
++      (let [f1 (first (recipe/forks (d/db h/*conn*) orig))
++            f1-eid (:db/id f1)]
++        (recipe/fork! h/*conn* a (:recipe/id f1))
++        (is
++          (= 1 (get (recipe/fork-counts (d/db h/*conn*)) f1-eid))
++          "the grandchild counts toward f1, not toward orig")))))
++
+ ;; --- tenant isolation (owner-only mutations) ---
+ 
+ (deftest only-owner-can-update
+diff --git a/test/myapp/web/handler_smoke_test.clj b/test/myapp/web/handler_smoke_test.clj
+index 26fbb8b..106fdf4 100644
+--- a/test/myapp/web/handler_smoke_test.clj
++++ b/test/myapp/web/handler_smoke_test.clj
+@@ -70,6 +70,43 @@
+           (is (str/includes? (:body p2) "recipe-13") "page two shows what page one held back")
+           (is (not (str/includes? (:body p2) "recipe-01")) "and not page one's items"))))))
+ 
++(deftest catalog-cards-show-fork-counts
++  (let [u (mk-user! "cook@x.lan")
++        base (recipe/create!
++               h/*conn*
++               u
++               {:title "base"
++                :servings 2})
++        _lonely (recipe/create!
++                  h/*conn*
++                  u
++                  {:title "lonely"
++                   :servings 2})
++        _ (recipe/fork! h/*conn* u base)
++        _ (recipe/fork! h/*conn* u base)
++        solo (recipe/create!
++               h/*conn*
++               u
++               {:title "solo"
++                :servings 2})
++        _ (recipe/fork! h/*conn* u solo)
++        body (fn [locale]
++               (:body (handler/recipes-index (h/request :get "/recipes" {:locale locale}))))]
++    (testing "Dutch (the default locale)"
++      (let [b (body :nl)]
++        (is (str/includes? b "2 keer geforkt") "plural")
++        (is (str/includes? b "1 keer geforkt") "singular")
++        (is
++          (= 2 (count (re-seq #"\d+ keer geforkt" b)))
++          "exactly the two forked recipes show a count — never-forked cards stay bare")))
++    (testing "English"
++      (let [b (body :en)]
++        (is (str/includes? b "2 forks") "plural")
++        (is (str/includes? b "1 fork") "singular")
++        (is
++          (= 2 (count (re-seq #"\d+ forks?" b)))
++          "never-forked cards stay bare (the 'Forked from' badges carry no count)")))))
++
+ (deftest recipe-pages-render
+   (let [u (mk-user! "cook@x.lan")
+         id (recipe/create!

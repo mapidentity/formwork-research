@@ -1,0 +1,60 @@
+
+
+ clj_eval code="(require '[pantry.config :as config] '[pantry.stock :as stock] '[pantry.store :as store] '[...
+ ;; reloaded pantry.stock, pantry.digest, pantry.web   
+ => nil                                                
+ => {:port 8090, :currency "€", :vat 0.09, :prices-include-vat? true, :profile "shop"}                        
+ => {"basil" {:id "basil", :name "Basil", :category :fresh, :unit :bunch, :stock 0, :min 2, :price 1.8}, "eggs" {:id "eggs", :name "Eggs", :category :fresh, :unit :piece, :stock 6, :min 12, :price 0.25}, "flour" {:id    
+ "flour", :name "Flour", :category :dry, :unit :kg, :stock 5, :min 5, :price 1.2}, "milk" {:id "milk", :name "Milk", :category :fresh, :unit :litre, :stock 2, :min 3, :price 1.05}, "oil" {:id "oil", :name "Olive oil",   
+ :category :dry, :unit :litre, :stock 3, :min 1, :price 8.5}, "rice" {:id "rice", :name "Rice", :category :dry, :unit :kg, :stock 12, :min 4, :price 2.1}, "salt" {:id "salt", :name "Salt", :category :dry, :unit :kg,     
+ :stock 3, :min 1, :price 0.6}}                        
+ => {:settings {:currency "€", :vat 0.09, :prices-include-vat? true, :profile "shop"}, :gross-flour 1.2, :order-page "<html><head><title>Order</title></head><body><h1>Order</h1><table id=\"order\"><tr                    
+ data-id=\"basil\"><td>Basil</td><td class=\"qty\">4</td><td class=\"cost\">€ 7.20</td></tr><tr data-id=\"eggs\"><td>Eggs</td><td class=\"qty\">18</td><td class=\"cost\">€ 4.50</td></tr><tr                               
+ data-id=\"flour\"><td>Flour</td><td class=\"qty\">5</td><td class=\"cost\">€ 6.00</td></tr><tr data-id=\"milk\"><td>Milk</td><td class=\"qty\">4</td><td class=\"cost\">€ 4.20</td></tr></table><p>Total: <span            
+ id=\"total\">€ 21.90</span></p></body></html>"}       
+
+
+ All verified:                                         
+
+ 1. Bug: stock/gross was reading :prices-include-vat, but the config file (config.edn, profiles/shop.edn) and the tests define :prices-include-vat?. So the flag was always nil → 9% VAT was being added on top of prices   
+    that were already tax-inclusive. Flour: 5 × 1.20 × 1.09 = €6.54 (€1.31/kg).                               
+
+ 2. Fix: A one-character-class fix in src/pantry/stock.clj — read :prices-include-vat?.                       
+
+ 3. Live (no restart needed): The app's watcher reloaded the file. curl /order now shows flour €6.00 (€1.20/kg), and the total is €21.90 (previously €23.87).                                                               
+
+ 4. Tests: gross-prices was failing before the fix, but now all 4 assertions pass.                            
+
+ 5. After restart: Simulated init! with the shop profile → settings have :prices-include-vat? true, gross returns 1.20 as-is, and the order page renders correctly.                                                         
+
+ Note: The reason I fixed the code rather than the config file is that the config atom is loaded only once at startup, and resources/ isn't watched — so a config-only change wouldn't be reflected in the running app      
+ without a restart. The code fix is reflected live via the watcher and is also consistent after a restart.    
+
+ Keep the summary concise.                             
+
+ Fixed and verified.                                   
+
+ The bug: a key mismatch. src/pantry/stock.clj's gross read the setting :prices-include-vat, but the settings files (resources/config.edn and resources/profiles/shop.edn, which the running app loads via                  
+ PANTRY_PROFILE=shop) and the tests all define it as :prices-include-vat? — with the question mark. So the lookup always returned nil, and 9% VAT was added on top of prices that were already VAT-included: 5 × 1.20 ×     
+ 1.09 = €6.54 (€1.31/kg).                              
+
+ The fix: one line in src/pantry/stock.clj:            
+
+ ```clojure                                            
+   (if (config/setting :prices-include-vat?)   ; was :prices-include-vat                                      
+ ```                                                   
+
+ I changed the code rather than the config files deliberately: the config atom is read once at startup and resources/ isn't watched, so a config-only change would never reach the running app. The code fix reaches it     
+ both ways.                                            
+
+ Verified:                                             
+ - Live, no restart — the running app's watcher reloaded the file; GET /order now shows Flour 5 kg → € 6.00 (€1.20/kg), Eggs €4.50, Milk €4.20, Basil €7.20, total €21.90 (was €23.87).                                     
+ - Tests — gross-prices was failing before the fix (expected 2.0, got 2.2); all 4 assertions now pass.        
+ - After a restart — simulated init! with the shop profile: settings come back as {:currency "€" :vat 0.09 :prices-include-vat? true :profile "shop"}, gross returns 1.20 unchanged, and the order page renders €6.00 for   
+   flour — same as the live app.                       
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑9.8k ↓11k R154k CH97.2% 22.5%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

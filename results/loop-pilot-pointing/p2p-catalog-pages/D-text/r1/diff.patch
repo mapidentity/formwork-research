@@ -1,0 +1,26 @@
+diff --git a/src/myapp/recipe/core.clj b/src/myapp/recipe/core.clj
+index 3bd0f77..dda5bf0 100644
+--- a/src/myapp/recipe/core.clj
++++ b/src/myapp/recipe/core.clj
+@@ -98,11 +98,17 @@
+   because that is exactly the order the AVET index yields datoms in. Tie-breaking
+   on the uuid would disagree with the index and skip a row whose uuid happened to
+   sort before its same-title predecessor's. `eid` is the datom's own entity id,
+-  so it never disagrees. Callers keep the cursor opaque (see the handler)."
++  so it never disagrees. The predicate compares the `(title, eid)` PAIR — never
++  the title alone — because that is the index's order: comparing title alone
++  drops every same-title row after the cursor, silently excising it from the
++  catalog at the page boundary. Callers keep the cursor opaque (see the handler)."
+   [db after ^long limit]
+-  (let [datoms (->> (d/index-range db :recipe/title (:recipe/title after) nil)
+-                    (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))
+-                    (take (inc limit)))
++  (let [datoms
++        (->> (d/index-range db :recipe/title (:recipe/title after) nil)
++             (drop-while
++               (fn [d]
++                 (and after (<= (compare [(:v d) (:e d)] [(:recipe/title after) (:eid after)]) 0))))
++             (take (inc limit)))
+         page (vec (take limit datoms))]
+     {:recipes (mapv #(db/pull* db pull-pattern (:e %)) page)
+      :next (when (> (count datoms) limit)

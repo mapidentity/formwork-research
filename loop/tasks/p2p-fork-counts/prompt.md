@@ -1,0 +1,1 @@
+On the recipe catalog (/recipes), each card should say how many times the recipe has been forked: "1 fork" or "3 forks" in English, "1 keer geforkt" or "3 keer geforkt" in Dutch. A recipe that was never forked shows nothing.

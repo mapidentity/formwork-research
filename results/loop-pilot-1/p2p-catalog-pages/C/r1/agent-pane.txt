@@ -1,0 +1,60 @@
+ page.goto..."). So no e2e changes are needed, and the behavior is covered by the unit test (which was previously failing but now passes), the handler smoke test, and live HTTP verification.                              
+
+ Everything's done:                                    
+
+ 1. Root cause: browse-page in src/myapp/recipe/core.clj — the keyset cursor is (title, eid), but the drop-while predicate was comparing only the title. When the cursor's title was "Zuppa Toscana" (Alice's row, the last 
+    on page 1), the predicate was discarding every datom with title ≤ "Zuppa Toscana" — including Bob's row with the same title and a larger eid. As a result, page 2 came back empty, and Bob's recipe was invisible.      
+
+ 2. Fix: the predicate now drops a row only when it sorts before or equal to the cursor in (title, eid) order — which matches the AVET index's own ordering (equal values are ordered by entity). Added a docstring         
+    paragraph explaining why same-title rows need the eid half.                                               
+
+ 3. Tests: the existing browse-page-tiebreaks-equal-titles test (which was failing: 2 of 3 recipes surfaced) now passes; the full suite of 174 tests / 583 assertions passes; lint is clean; compile-strict is OK with zero 
+    warnings from myapp.                               
+
+ 4. Live verification: the running app hot-reloaded the edit (the watcher covers src), and curl against :3000 confirmed that page 2 now shows Bob's Zuppa Toscana with no further pages. Since the fix is purely            
+    source-level and both recipes already exist in Datomic, it persists after a restart too — no data repair needed.                                                                                                        
+
+ 5. Reverted the incidental zprint reformatting of two dev/ tooling files that my ./reformat run had touched, to keep the diff surgical.                                                                                    
+
+ One more consideration: should I leave the dev/ reformatting reverted? Yes — already decided, and done.      
+
+ Also, should I double-check that the running app will still serve correctly after a restart? The restart isn't mine to do (the user said "after a restart" — meaning the fix should survive a restart, and it does because 
+ it's source-level). I shouldn't restart their app myself.                                                    
+
+ Let me write the final summary. Concise, with file paths.                                                    
+
+ Done. Here's the full picture:                        
+
+ Root cause                                            
+
+ src/myapp/recipe/core.clj — browse-page. The catalog cursor is documented as a (title, eid) keyset (matching the :recipe/title AVET index's own ordering, which tie-breaks equal values by entity id), but the drop-while  
+ predicate compared titles only:                       
+
+ ```clojure                                            
+   (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))                            
+ ```                                                   
+
+ Your two Zuppa Toscas sit adjacent in the index — Alice's …456 (last row of page 1) then Bob's …458. The cursor from page 1 carries Alice's row, and the predicate dropped every datom with title ≤ "Zuppa Toscana" —      
+ swallowing Bob's row along with Alice's. Page 2 came back empty and the recipe was invisible. Nothing was wrong with the data; both recipes were in Datomic the whole time.                                                
+
+ The fix                                               
+
+ src/myapp/recipe/core.clj (browse-page): the predicate now drops a row only when it sorts at or before the cursor in (title, eid) order — titles compared first, eids only when titles tie — which is exactly the index's  
+ ordering. Added a docstring paragraph on why same-title rows need the eid half.                              
+
+ Verified                                              
+
+ - The previously-failing test myapp.recipe.core-test/browse-page-tiebreaks-equal-titles (it was red: 2 of 3 recipes surfaced across the boundary) now passes; full suite: 174 tests / 583 assertions, all green; ./lint: 0 
+   warnings; compile-strict: OK, zero myapp warnings.  
+ - Your running app, no restart: the hot-reload watcher picked up the edit (it watches src), and a real HTTP check confirms it — GET /recipes page 1 ends with Alice's Zuppa Toscana, and GET /recipes?after=<cursor> now   
+   returns page 2 containing exactly one Zuppa Toscana by Bob, with no further page.                          
+ - After a restart: the fix is source-level and both recipes already exist in the database, so nothing data-side was touched — a restart serves the same corrected pages.                                                   
+
+ One note: running the ./reformat gate reformatted two unrelated dev tooling files (dev/dev_reload.clj, dev/hot_reload.clj) that weren't zprint-clean at HEAD; I reverted those so the diff stays surgical — git status     
+ shows only src/myapp/recipe/core.clj modified.        
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑20k ↓20k R1.0M CH100.0% 42.5%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

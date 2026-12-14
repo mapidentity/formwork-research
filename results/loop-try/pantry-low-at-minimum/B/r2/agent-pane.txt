@@ -1,0 +1,60 @@
+ + 7   (is (stock/low? {:stock 5 :min 5}))             
+ + 8   (is (stock/low? {:stock 4 :min 5}))             
+ + 9   (is (stock/low? {:stock 0 :min 5}))             
+ +10   (is (not (stock/low? {:stock 6 :min 5}))))      
+ +11                                                   
+   6 (deftest reorder-quantity                         
+   7   (is (= 4 (stock/reorder-qty {:stock 0 :min 2})))
+   8   (is (= 0 (stock/reorder-qty {:stock 12 :min 4}))))                                                     
+   9                                                   
+     ...                                               
+
+
+ Wait — the watcher only watches src/, so the test files won't be loaded into the app — no problem. But careful: my edits to test files shouldn't trigger the watcher. The watcher only polls src/. OK.                     
+
+ But wait: there's one issue — the harness message said the watcher loaded stock.clj. Good. Next, run the tests with clj_test (in a new process, using the test alias).                                                     
+
+
+ clj_test target="all"                                 
+ Ran 3 tests containing 8 assertions: all passed.      
+
+
+ All tests pass. Regarding the "after restart" requirement: since the fix is inside the source file, it will be preserved even after a restart (the watcher loads from src/ at startup, and the app loads src/ on           
+ classpath). Should I restart the app to verify? The user said the app reloads files on changes, and they want the fix to work both without a restart (already verified live) and after a restart (source changes are       
+ persistent). Restarting the running app might be overkill, but it would prove it. The app is inside a tmux session, and restarting means killing the nREPL and restarting it — the harness might be managing that          
+ (loopbench). There's risk. The fix is in the source, and the app loads src/ from the classpath on startup, so it will be reflected after restart. I could demo it, but it's safer not to touch the running app that the    
+ harness is monitoring. Actually, let me think: is there anything that would break after a restart? The restart will freshly load src/pantry/stock.clj with <=. No problem.                                                 
+
+ One more check: the docstring update and behavior of reorder-qty are consistent (order up to 2x the minimum: flour is 5-… yes, 5).                                                                                         
+
+ Done. Wrapping up.                                    
+
+ Fixed and verified. Summary:                          
+
+ Root cause — src/pantry/stock.clj defined low? as (< stock min), so an item exactly at its minimum (flour: 5/5) was never considered low.                                                                                  
+
+ Fix — one-line change in src/pantry/stock.clj:        
+
+ ```clojure                                            
+   (defn low?                                          
+     "An item is low when its stock is at or below its minimum."                                              
+     [{:keys [stock min]}]                             
+     (<= stock min))                                   
+ ```                                                   
+
+ Live (no restart) — the watcher in the running app (tmux session app, pid 2398079) reloaded the file automatically. Confirmed against the running server:                                                                  
+ - GET / → flour row now has class="low" and the "low" marker                                                 
+ - GET /order → flour appears with qty 5, €6.54 (total €23.87)                                                
+ - GET /digest → flour listed under low items          
+
+ Since the pages call stock/low?/stock/reorder-list at request time through the same vars, no other namespace needed reloading.                                                                                             
+
+ After restart — the change is in the source file on disk, which is what the app loads at startup, so it persists.                                                                                                          
+
+ Tests — added a low-at-minimum regression test in test/pantry/stock_test.clj covering stock == min, below, zero, and above. Full suite: 3 tests, 8 assertions, all pass.                                                   
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑7.1k ↓6.6k R132k CH99.8% 15.4%/102k (auto)                                                                                                                                              unsloth/Qwen4-35B-A3B-GGUF • medium

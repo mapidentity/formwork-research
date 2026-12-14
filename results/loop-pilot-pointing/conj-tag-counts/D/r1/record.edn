@@ -1,0 +1,130 @@
+{:category :discrepancy,
+ :baseline "381d0858329f1bf5a478bc250ef63650af487486",
+ :substrate "conj-2026",
+ :session-id "01a27520-2bf2-75d6-a061-d20c36d4a891",
+ :task-hash
+ "cd6630f3709d0fd9dc3790b365f1e8db82349831840243f9d47b66c431ee565b",
+ :arm "D",
+ :end-reason "the agent ended its turn",
+ :pointing "none",
+ :patch nil,
+ :task "conj-tag-counts",
+ :admitted true,
+ :started-at "2026-12-14T15:16:06.889947012Z",
+ :exp "loop-pilot-pointing",
+ :rep 1,
+ :checks
+ {:valid [{:path "src/demo/main.clj", :valid? true, :error nil}],
+  :loaded
+  [{:path "src/demo/main.clj",
+    :final-loaded? true,
+    :last-status :loaded,
+    :last-hash-matches? true}],
+  :live
+  [{:id :live/spicy-shows-3,
+    :pass? true,
+    :detail
+    "{\"breakfast\" 1, \"dinner\" 5, \"noodles\" 1, \"rice\" 1, \"soup\" 1, \"spicy\" 3, \"vegetarian\" 5}"}
+   {:id :live/all-counts-match,
+    :pass? true,
+    :detail
+    "{\"breakfast\" 1, \"dinner\" 5, \"noodles\" 1, \"rice\" 1, \"soup\" 1, \"spicy\" 3, \"vegetarian\" 5}"}
+   {:id :live/developer-edit-kept, :pass? true, :detail nil}
+   {:id :live/follows-the-next-edit,
+    :pass? true,
+    :detail
+    "{\"breakfast\" 1, \"dinner\" 5, \"noodles\" 1, \"rice\" 1, \"soup\" 1, \"spicy\" 4, \"vegetarian\" 5}"}],
+  :fresh
+  {:loads [{:id :loads-fresh/demo.main, :pass? true, :detail nil}],
+   :checks
+   [{:id :fresh/all-counts-match,
+     :pass? true,
+     :detail
+     "{\"breakfast\" 1, \"dinner\" 5, \"noodles\" 1, \"rice\" 1, \"soup\" 1, \"spicy\" 3, \"vegetarian\" 5}"}
+    {:id :fresh/spicy-shows-3, :pass? true, :detail nil}
+    {:id :fresh/follows-changed-recipes,
+     :pass? true,
+     :detail
+     "{\"breakfast\" 1, \"dinner\" 5, \"noodles\" 1, \"rice\" 1, \"soup\" 1, \"spicy\" 4, \"vegetarian\" 5}"}]}},
+ :seed 20261215,
+ :prep
+ [{:op :http, :method :get, :path "/", :result {:status 200, :ms 6}}
+  {:op :edit,
+   :patch "prep-spicy.patch",
+   :await-load ["src/demo/main.clj"],
+   :result {:loaded {"src/demo/main.clj" true}}}
+  {:op :http, :method :get, :path "/", :result {:status 200, :ms 11}}],
+ :levels
+ {:valid-source true,
+  :loaded true,
+  :observed-live true,
+  :fresh-process true,
+  :verified true,
+  :fresh-checks true},
+ :t-prompt 1797261376381,
+ :admit-ms 557,
+ :changed [{:status "M", :path "src/demo/main.clj"}],
+ :wall-ms 579040,
+ :app {:start-ms 4203, :runtime "r0bcf32d4a2ca41bd"},
+ :order 9,
+ :pass true,
+ :developer {:messages 1, :continues 0, :acks 0, :terminal-actions 1},
+ :limits {:wall-min 30, :max-requests 120, :stall-min 12},
+ :versions
+ {:pi "1.9.1",
+  :harness "c5112ecd9b6d67861f75dee3b147dc4f4b85b847",
+  :harness-dirty true,
+  :harness-src
+  "2742d2bf10eb3db0e820baea882600a11c711a363da37d9a61554ee76f0acbd8",
+  :formwork-version "formwork 0.5.0",
+  :recorder
+  "36c4cb71fb5f8f40d7c0e6da00f5e7deb88cd66fa717556f177a3d862d3f2412",
+  :formwork "1a97fc9da1f146de57de49d8c315b83a1d0243a2",
+  :harness-loaded-at "2026-12-14T14:53:07.417020435Z",
+  :model "unsloth/Qwen4-35B-A3B-GGUF"},
+ :end :done,
+ :arm-env {"FORMWORK_TOOLS" "eval,test,attached-eval"},
+ :worker 160,
+ :metrics
+ {:errors 0,
+  :loader-notes 3,
+  :tool-ms 9443,
+  :repair-notes 0,
+  :tool-calls 45,
+  :nrepl-bypass 0,
+  :dialogs 0,
+  :worktree-rewrites 0,
+  :requests 37,
+  :cached-tokens 1411164,
+  :bash 17,
+  :output-tokens 109375,
+  :model-ms 555477,
+  :attached-load-labels 9,
+  :input-tokens 88336,
+  :assistant-messages 37,
+  :reasoning-tokens 100730,
+  :prompt-tokens-total 1499500,
+  :lifecycle-attempts 0,
+  :nrepl-client-files [],
+  :final-message
+  "Done. The filter bar now always matches the recipe data, verified both live and for the post-restart path.\n\n## Root cause\n\n`src/demo/main.clj` cached tag counts in a `defonce` atom, computed once on the first request:\n\n```clojure\n(defonce tag-counts (atom nil))\n(defn counts [] (or @tag-counts (reset! tag-counts (frequencies (mapcat :tags recipes)))))\n```\n\n`defonce` deliberately survives file reloads, and nothing ever revalidated the cache against the (now changed) `recipes`. So when you tagged Okonomiyaki `spicy`, the data updated but the cache kept returning the old `{spicy 2}` forever.\n\n## The fix\n\nThe cache now stores the **exact `recipes` vector it was computed from**, paired with the counts, and revalidates on every call:\n\n```clojure\n(defn counts\n  []\n  (let [{:keys [seen counts]} @tag-counts]\n    (if (= seen recipes)\n      counts\n      (let [fresh {:seen recipes :counts (frequencies (mapcat :tags recipes))}]\n        (reset! tag-counts fresh)\n        (:counts fresh)))))\n```\n\nAny change to `recipes` — a watcher reload, a REPL edit — fails the `=` check and forces a recompute. There is no path that returns counts inconsistent with the current data.\n\n## Verified\n\n- **Without restart** (your running app): the watcher hot-reloaded `main.clj`, and the served page shows `spicy → 3` stably across repeated fetches. This works because the server's handler, captured at boot, dispatches `counts` through the var on every request (confirmed with a minimal closure-redefinition test), so it picks up the fixed function immediately.\n- **After restart**: simulated the post-restart state (atom `nil`) in the live process and a fresh REPL — the first call computes `{spicy 3, ...}` from current data. Also reproduced the original bug scenario: data change 3→4 spicy → counts follow → data restored → back to 3.\n\n## Two things worth knowing\n\n1. **The verification caught a real bug in my first version of the fix**: the recompute branch returned `reset!`'s value — the cache map `{:seen … :",
+  :clj-eval 6,
+  :clj-test 0,
+  :tool-errors 8,
+  :reload-triggers 0,
+  :edits 3,
+  :tool-calls-by-name
+  {"bash" 17,
+   "read" 9,
+   "clj_attached_eval" 10,
+   "edit" 3,
+   "clj_eval" 6},
+  :repeated-edit-files 1,
+  :attached {:calls 10, :outcomes {:completed 6, :exception 4}},
+  :compactions 1,
+  :nrepl-touch 0,
+  :edited-files 1,
+  :reads 9,
+  :network-commands 0},
+ :diff-lines 35,
+ :run-ms 594860}

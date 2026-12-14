@@ -1,0 +1,60 @@
+   was a symptom of this.                              
+ - Fix in update!: bump = (max now, expected+1ms) — the content clock strictly advances.                      
+ - Added a deterministic test optimistic-concurrency-same-tick-collision with a pinned clock.                 
+
+ Gates:                                                
+ - ./reformat && ./lint: 0 warnings ✓ (reverted the unrelated zprint noise in dev/)                           
+ - clojure -X:test: 175 tests / 586 assertions all pass ✓                                                     
+ - compile-strict: OK, 0 myapp warnings ✓              
+ - e2e: 13/13 pass — after setting up this machine's e2e environment, which had never been set up (@playwright/test, chromium, @tailwindcss/cli, asset manifest). The 3 failures were due to missing asset manifest, not    
+   due to code changes (proven: after clojure -T:build assets, same specs pass).                              
+ - mdbook: chapters/ unchanged.                        
+
+ Persistence: the fix lives in source files. The running app hot-reloaded (no restart), and it will survive a restart too.                                                                                                  
+
+ Notes: package.json/package-lock.json are new untracked files (pinning the e2e tooling: @playwright/test, @tailwindcss/cli). node_modules/test-results are already gitignored.                                             
+
+ I should present a concise final report. The user's original ask (per the split-turn context) was the pagination bug. The report should lead with that, then mention the second fix, gates, and e2e environment setup.     
+
+ Everything is green. Done — here's the full picture:  
+
+ The bug you reported: Bob's "Zuppa Toscana" missing, page 2 empty                                            
+
+ Root cause — recipe/browse-page (src/myapp/recipe/core.clj) paginates with a keyset cursor over (title, eid) in title-sorted order, but the drop-while predicate compared only the title:                                  
+
+ ```clojure                                            
+   (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))                            
+ ```                                                   
+
+ Your catalog has 13 recipes and the page size is 12. Alice's "Zuppa Toscana" was #12; Bob's was #13. The predicate dropped every row whose title was ≤ "Zuppa Toscana" — including Bob's row sharing that exact title — so 
+ page 2 came back empty and Bob's recipe was unreachable forever.                                             
+
+ Fix — compare the full pair (title and the cursor's eid), so only the one row at the boundary is skipped:    
+
+ ```clojure                                            
+   (drop-while (fn [d] (and after (<= (compare [(:v d) (:e d)] [(:recipe/title after) (:eid after)]) 0))))    
+ ```                                                   
+
+ The existing test browse-page-tiebreaks-equal-titles was already red on the old code; it's green now.        
+
+ Second bug found on the way: same-tick lost update    
+
+ While verifying, optimistic-concurrency-on-update surfaced as flaky: the OCC token is :recipe/updated-at at millisecond granularity, so two content edits inside one clock tick produce identical tokens and a stale token 
+ CAS-matches — a silent lost update. update! now bumps to (max now, expected+1ms), so the content clock strictly advances, and I added a deterministic test (optimistic-concurrency-same-tick-collision) that pins the      
+ clock to one instant so the collision is provably exercised.                                                 
+
+ Verified                                              
+
+ - Live app, no restart: /recipes page 1 ends with Alice's Zuppa Toscana; following the ?after= cursor now shows Bob's Zuppa Toscana (detail page confirms the owner), with no page 3. The fix is in source, so hot-reload  
+   applied it and a restart keeps it.                  
+ - Gates: ./lint 0 warnings · unit suite 175 tests / 586 assertions, all pass · compile-strict OK with zero myapp warnings · e2e 13/13 pass.                                                                                
+
+ One note: this box had never had the e2e environment set up (no @playwright/test, no chromium, no asset manifest — three specs failed purely on that). I installed @playwright/test + @tailwindcss/cli and built the       
+ assets; package.json/package-lock.json are new untracked files pinning that tooling. The three failures vanished once the manifest existed — unrelated to the fix. I also reverted some unrelated zprint noise ./reformat  
+ made in dev/, so the diff is exactly the two files: src/myapp/recipe/core.clj and test/myapp/recipe/core_test.clj.                                                                                                         
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑102k ↓63k R4.0M CH99.9% 41.9%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

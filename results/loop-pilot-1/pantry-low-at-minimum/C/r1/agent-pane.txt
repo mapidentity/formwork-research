@@ -1,0 +1,60 @@
+ match and re-find returned nil, and second of nil is nil… but it output "u". Strange — probably the regex matched at some position. Not important; I've already confirmed :low (digest/build ...) = [basil eggs flour      
+ milk], and in the earlier REPL check I confirmed that the digest page lists Flour.                           
+
+ Everything is verified. The watcher reloads src/ files within 300ms, and the caller resolves stock/low? via var at call time, so the fix works without a restart; the source is also modified, so it works after a restart 
+ too.                                                  
+
+ Summary for the user:                                 
+ - Root cause: pantry.stock/low? was using (< stock min), so items exactly at the minimum were not counted as low. Since all three views (pantry page, order page, digest) derive from low?/reorder-list, a single fix      
+   covers all of them.                                 
+ - Change: (<= stock min) in src/pantry/stock.clj, updated docstring.                                         
+ - Added regression test in test/pantry/stock_test.clj.
+ - Verified: tests pass (3 tests, 7 assertions); confirmed on the live app that flour is marked low, is included in the order list, and is included in the digest. The watcher reloaded the file (no restart needed); the   
+   change is persisted on disk for after restart.      
+
+ Fixed and verified. Here's what was wrong and what I did:                                                    
+
+ Root cause — src/pantry/stock.clj:                    
+
+ ```clojure                                            
+   (defn low?                                          
+     "An item is low when its stock is below its minimum."                                                    
+     [{:keys [stock min]}]                             
+     (< stock min))          ; 5 < 5 is false — at-minimum didn't count                                       
+ ```                                                   
+
+ The pantry page (web/index), the order list (stock/reorder-list), and the digest (digest/build) all derive from this one predicate, so the strict < suppressed flour everywhere at once.                                   
+
+ Fix — src/pantry/stock.clj:                           
+
+ ```clojure                                            
+   (defn low?                                          
+     "An item is low when its stock is at or below its minimum."                                              
+     [{:keys [stock min]}]                             
+     (<= stock min))                                   
+ ```                                                   
+
+ Regression test — added to test/pantry/stock_test.clj:
+
+ ```clojure                                            
+   (deftest low?                                       
+     (is (stock/low? {:stock 5 :min 5}))        ; at its minimum counts as low                                
+     (is (stock/low? {:stock 4 :min 5}))        ; below its minimum                                           
+     (is (not (stock/low? {:stock 6 :min 5})))) ; above its minimum                                           
+ ```                                                   
+
+ Verification                                          
+ - Test suite: 3 tests, 7 assertions, all pass.        
+ - Your running app (watcher picked up the file change within ~300 ms, no restart):                           
+     - Pantry page: <tr class="low" data-id="flour">…<td>low</td></tr>                                        
+     - Order page: flour now ordered (Flour 5 × €1.20, up to twice its minimum)                               
+     - Digest: low list is now [basil eggs flour milk] 
+ - Since the fix is in the source file, it also survives a restart.                                           
+
+ Note: with flour now low, the order quantity is 2 × min − stock = 5, matching the existing "order back to twice the minimum" rule — no other logic needed changing.                                                        
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑9.2k ↓5.6k R131k CH97.3% 14.4%/102k (auto)                                                                                                                                              unsloth/Qwen4-35B-A3B-GGUF • medium

@@ -1,0 +1,40 @@
+diff --git a/src/pantry/digest.clj b/src/pantry/digest.clj
+index db50da7..e8d03d7 100644
+--- a/src/pantry/digest.clj
++++ b/src/pantry/digest.clj
+@@ -22,6 +22,6 @@
+      :body (str (h/html [:html [:head [:title "Digest"]]
+                          [:body
+                           [:h1 "Morning digest"]
+-                          [:ul#low (for [l (sort-by :cost lines)]
++                          [:ul#low (for [l (sort-by :cost #(compare %2 %1) lines)]
+                                      [:li {:data-id (:id l)} (:name l) ": order " (:qty l)])]
+                           [:p "Reorder total: " [:span#total (money/fmt total)]]]]))}))
+diff --git a/test/pantry/digest_test.clj b/test/pantry/digest_test.clj
+new file mode 100644
+index 0000000..c1b0bb3
+--- /dev/null
++++ b/test/pantry/digest_test.clj
+@@ -0,0 +1,21 @@
++(ns pantry.digest-test
++  (:require [clojure.test :refer [deftest is]]
++            [pantry.config :as config]
++            [pantry.digest :as digest]
++            [pantry.store :as store]))
++
++(deftest digest-lists-most-expensive-first
++  (reset! config/current {:vat 0.0 :prices-include-vat? true})
++  (let [saved @store/items]
++    (reset! store/items
++            (into (sorted-map)
++                  (map (juxt :id identity)
++                       [{:id "pricey" :name "Pricey" :stock 0 :min 2 :price 9.99}
++                        {:id "middle" :name "Middle" :stock 2 :min 4 :price 1.00}
++                        {:id "cheap"  :name "Cheap"  :stock 1 :min 5 :price 0.50}])))
++    (try
++      ;; costs: pricey 4*9.99=39.96, middle 6*1.00=6.00, cheap 8*0.50=4.00
++      (let [body (:body (digest/page {}))]
++        (is (= ["pricey" "middle" "cheap"]
++               (map second (re-seq #"data-id=\"([^\"]+)\"" body)))))
++      (finally (reset! store/items saved)))))
+\ No newline at end of file

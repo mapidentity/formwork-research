@@ -1,0 +1,60 @@
+ - 63   (let [tags (->> recipes (mapcat :tags) distinct sort)                                                 
+ + 63   (let [tag-counts (frequencies (mapcat :tags recipes))                                                 
+ + 64         tags (->> tag-counts                     
+ + 65                   (sort-by (fn [[tag n]] [(- n) tag]))                                                  
+ + 66                   (map key))                     
+   64         shown (if active-tag                     
+   65                 (filter #(some #{active-tag} (:tags %)) recipes)                                        
+   66                 recipes)]                        
+   67     [:main                                       
+      ...                                              
+
+
+ Verification: -main runs views/page recipes — the running server references the var, and the watcher reloads views.clj. Check the running server with clj_eval and test the ordering.                                      
+
+
+ clj_eval code="(require '[demo.main :as m] '[demo.views :as v])\n(let [tags (->> (frequencies (mapcat :tag...
+ => nil                                                
+ => ("dinner" "vegetarian" "spicy" "breakfast" "noodles" "rice" "soup")                                       
+ => ("noodles" "spicy" "all" "dinner" "vegetarian" "spicy" "breakfast" "noodles" "rice" "soup" "breakfast" "vegetarian" "noodles" "spicy" "vegetarian" "dinner" "dinner" "rice" "vegetarian" "dinner" "spicy" "dinner"      
+ "soup" "vegetarian" "dinner" "vegetarian")            
+
+
+ The output of let was nil (clj_eval displays the last form? nil was displayed, then tags, then it shows the pills on the page). Order check: dinner (4), vegetarian (4), spicy (2)... wait, the pills in the filter bar    
+ (after "all") are: dinner, vegetarian, spicy, breakfast, noodles, rice, soup. Counts: dinner=4 (Pad Thai? no—Pad Thai's tags are noodles, spicy; Ratatouille is vegetarian, dinner; Okonomiyaki is dinner; Mushroom        
+ Risotto is rice, vegetarian, dinner; Tacos is spicy, dinner; Chana Masala is dinner, vegetarian → dinner=4? Ratatouille, Okonomiyaki, Risotto, Tacos, Chana = 5? Let me count: dinner appears in Ratatouille, Okonomiyaki, 
+ Risotto, Tacos, Chana Masala = 5. vegetarian: Shakshuka, Ratatouille, Risotto, Gazpacho, Chana = 5. spicy: Pad Thai, Tacos = 2. Others are 1 each. Hmm, dinner=5, vegetarian=5, both are 5—alphabetical order: dinner <    
+ vegetarian ✓. spicy=2 ✓. Then breakfast, noodles, rice, soup (each 1, alphabetical order) ✓.                 
+
+ Wait, the output order of tags in eval: ("dinner" "vegetarian" "spicy" "breakfast" "noodles" "rice" "soup") ✓ matches.                                                                                                     
+
+ The page rendering also confirms the same order. Note that "spicy" appears twice in the filter bar list—once in the filter bar and once in the card's tag pills (my regex picked up all pills including the ones on the    
+ cards). No problem.                                   
+
+ Both live and after restart: the watcher reloads views.clj (it ends with views.clj → tr-load!), and -main loads the same source. Done. Should I also run the tests? There's no test directory. A quick check for the       
+ existence of tests: find shows nothing. Good.         
+
+ Done. The change is in src/demo/views.clj, in page where the tag list for the filter bar is built:           
+
+ ```clojure                                            
+   (let [tag-counts (frequencies (mapcat :tags recipes))                                                      
+         tags (->> tag-counts                          
+                   (sort-by (fn [[tag n]] [(- n) tag]))
+                   (map key))                          
+         ...                                           
+ ```                                                   
+
+ (- n) makes the sort put higher counts first; the tag string breaks ties alphabetically.                     
+
+ Verified against the running app: the filter bar now renders dinner (5), vegetarian (5), spicy (2), breakfast, noodles, rice, soup — counts descending, alphabetical within ties (dinner/vegetarian both 5, then the four  
+ singles alphabetically).                              
+
+ - Live, no restart: the dev watcher (dev/dev/watcher.clj) polls src/ and reloads changed namespaces — views.clj is reloaded automatically, and the running http-kit server picks up the new code on the next request (it   
+   already does, per the check above).                 
+ - After restart: clojure -M -m demo.main loads the same edited source, so the behavior persists. No other files need touching.                                                                                             
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑6.9k ↓2.2k R30k CH98.3% 8.9%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

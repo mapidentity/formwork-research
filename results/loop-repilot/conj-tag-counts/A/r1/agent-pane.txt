@@ -1,0 +1,60 @@
+
+ Everything verified:                                  
+ 1. ✅ No restart needed: the watcher hot-reloaded src/demo/main.clj, and :8080 now shows spicy 3 (count matches the recipes).                                                                                              
+ 2. ✅ After restart: the new clojure -M -m demo.main process shows 3.                                        
+ 3. ✅ The filtered page displays all 3 spicy recipes. 
+
+ Also, should I clean up the leftover temp logs? /tmp/demo-restart-check.log — trivial, so leaving it or deleting it is fine. Delete it for tidiness. Furthermore, confirm that the final state of main.clj is clean, and   
+ check git diff. Also double-check that there are no other references to tag-counts.                          
+
+ Also — the old tag-counts variable may still remain in the user's REPL (harmless, no references). Should I mention it? Briefly.                                                                                            
+
+ Let me display the final diff.                        
+
+ All three spicy recipes render in the grid (the 4th <article> is the "recipe of the day" featured card, which is also an article). Final state of the change:                                                              
+
+
+ $ cd /home/agent160/work/conj-2026 && rm -f /tmp/demo-restart-check.log && git diff src/demo/main.clj        
+
+ ... (27 earlier lines, ctrl+o to expand)              
+ -  (or @tag-counts (reset! tag-counts (frequencies (mapcat :tags recipes)))))                                
+ +  (frequencies (mapcat :tags recipes)))              
+                                                       
+  (defn- query-param                                   
+    "The value of ?name=… from the request, or nil.    
+
+ Took 0.0s                                             
+
+
+ Done. Summary for the user:                           
+
+ - Root cause: tag-counts was a defonce atom, cached on the first request and never recomputed. The dev watcher hot-reloaded your Okonomiyaki edit (so the grid showed 3 spicy), but the defonce cache survived the reload, 
+   so the filter bar kept showing the stale count of 2.
+ - Fix: counts now computes frequencies from the current recipes on every request. No cache → can't drift.    
+ - Verified:                                           
+     - No restart needed: the watcher picked up the change. :8080 now shows spicy 3, and ?tag=spicy shows all 3 recipes.                                                                                                    
+     - After restart: a fresh clojure -M -m demo.main on :8098 also showed 3.                                 
+ - Note: if you want to bring the cache back for performance reasons, you'd need invalidation on data change, but with 8 recipes, per-request computation is effectively free.                                              
+
+ Keep it concise.                                      
+
+ Fixed. The diff above is the whole change (your Okonomiyaki tag edit was already in the file).               
+
+ Root cause: demo.main cached the tag counts in a defonce atom that was computed on the first request and never recomputed. Your dev watcher hot-reloaded the Okonomiyaki edit — so the grid correctly showed 3 spicy       
+ recipes — but defonce keeps the old cached atom alive across reloads, so the filter bar kept rendering the stale 2. Only a JVM restart could clear it.                                                                     
+
+ Fix: counts now derives from the current recipes on every request ((frequencies (mapcat :tags recipes))) instead of reading a cache. With the dataset this size it's effectively free, and there's no longer any state     
+ that can disagree with the recipes — whether the data changes via hot reload, a REPL edit, or a restart.     
+
+ Verified both ways:                                   
+ - No restart: the running app's watcher reloaded the change on its own; http://localhost:8080 now shows spicy 3, and /?tag=spicy lists all three (Pad Thai, Okonomiyaki, Tacos al Pastor). Your open browser tabs get the  
+   reload nudge automatically.                         
+ - After restart: a fresh clojure -M -m demo.main (on a spare port, to not disturb your instance) also reported spicy 3.                                                                                                    
+
+ One side note: the old tag-counts var may still linger unreferenced in your REPL from before the fix — harmless, it'll be gone on the next restart.                                                                        
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑32k ↓15k R335k CH98.8% 46.2%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

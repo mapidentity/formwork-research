@@ -1,0 +1,245 @@
+diff --git a/dev/dev_reload.clj b/dev/dev_reload.clj
+index 036e4fe..ea25964 100644
+--- a/dev/dev_reload.clj
++++ b/dev/dev_reload.clj
+@@ -201,7 +201,11 @@
+ (defn- session-name
+   "How the inspector names an agent session: harness, label, id prefix."
+   [{:keys [harness label session]}]
+-  (str (or harness "agent") (when label (str " \"" label "\"")) " · " (subs session 0 (min 8 (count session)))))
++  (str
++    (or harness "agent")
++    (when label (str " \"" label "\""))
++    " · "
++    (subs session 0 (min 8 (count session)))))
+ 
+ (defn- handle-point!
+   "Browser -> \"the developer points an agent at this\" (Shift+click in inspect mode).
+@@ -213,19 +217,39 @@
+     (if-let [f (resolve-source-file src)]
+       (cond
+         (and session (not-any? #(= session (:session %)) sessions))
+-        (reply {:type "point-result" :ok false :error "that agent session has ended"})
++        (reply
++          {:type "point-result"
++           :ok false
++           :error "that agent session has ended"})
+ 
+         (and (nil? session) (next sessions))
+-        (reply {:type "choose-session" :src src :line line :col column
+-                :sessions (mapv #(select-keys % [:session :harness :label :active-at]) sessions)})
++        (reply
++          {:type "choose-session"
++           :src src
++           :line line
++           :col column
++           :sessions (mapv #(select-keys % [:session :harness :label :active-at]) sessions)})
+ 
+         :else
+         (let [to (or (some #(when (= session (:session %)) %) sessions) (first sessions))
+-              id (report/pointed! {:file {:path (.getPath f) :line line :col column}}
+-                                  (cond-> {:via "inspector"} session (assoc :to {:session session})))]
+-          (reply {:type "point-result" :ok (boolean id) :src src :line line
+-                  :to (when to (session-name to)) :waiting (empty? sessions)})))
+-      (reply {:type "point-result" :ok false :error (str "unresolved source: " (pr-str src))}))))
++              id (report/pointed!
++                   {:file {:path (.getPath f)
++                           :line line
++                           :col column}}
++                   (cond-> {:via "inspector"}
++                     session (assoc :to
++                               {:session session})))]
++          (reply
++            {:type "point-result"
++             :ok (boolean id)
++             :src src
++             :line line
++             :to (when to (session-name to))
++             :waiting (empty? sessions)})))
++      (reply
++        {:type "point-result"
++         :ok false
++         :error (str "unresolved source: " (pr-str src))}))))
+ 
+ (defn- handle-cursor!
+   "Editor -> highlight.
+@@ -267,7 +291,12 @@
+                         (set-role! channel :editor)
+                         (handle-cursor! (get msg "file") (get msg "line") (get msg "col")))
+              "open" (handle-open! channel (get msg "src") (get msg "line") (get msg "col"))
+-             "point" (handle-point! channel (get msg "src") (get msg "line") (get msg "col") (get msg "session"))
++             "point" (handle-point!
++                       channel
++                       (get msg "src")
++                       (get msg "line")
++                       (get msg "col")
++                       (get msg "session"))
+              ;; After a morph the browser asks for the editor's cursor to be re-sent,
+              ;; so the reverse highlight reappears against the freshly-morphed DOM.
+              "request-resend" (request-cursor-resend!)
+diff --git a/dev/hot_reload.clj b/dev/hot_reload.clj
+index c4da926..edf0a43 100644
+--- a/dev/hot_reload.clj
++++ b/dev/hot_reload.clj
+@@ -89,9 +89,11 @@
+           ;; view-ns edit is morphable; other .clj edits force a full reload.
+           ;; formwork.report/load! records whether this text loaded (for a coding
+           ;; agent); it returns what the load returns and rethrows what it throws.
+-          (let [view? (report/load! file-path
+-                                    #(or (inspector-load/reload-changed! file-path)
+-                                         (do (load-file file-path) nil)))]
++          (let [view? (report/load!
++                        file-path
++                        #(or
++                           (inspector-load/reload-changed! file-path)
++                           (do (load-file file-path) nil)))]
+             (after-refresh (boolean view?)))
+           (let [duration-seconds (/ (- (System/nanoTime) start-time) 1e9)]
+             (log/info "Successfully reloaded file"
+@@ -209,7 +211,9 @@
+        :thread thread})
+     ;; Tell formwork's live loop which loader watches what (dev only; no-op when
+     ;; FORMWORK_LOOP=off).
+-    (report/watching! {:loader "hot-reload" :paths ["src"]})
++    (report/watching!
++      {:loader "hot-reload"
++       :paths ["src"]})
+     (log/info "File watcher started" {:watch-path "src + static"})))
+ 
+ #_{:clojure-lsp/ignore [:clojure-lsp/unused-public-var]}
+diff --git a/src/myapp/recipe/core.clj b/src/myapp/recipe/core.clj
+index 3bd0f77..b4c1528 100644
+--- a/src/myapp/recipe/core.clj
++++ b/src/myapp/recipe/core.clj
+@@ -98,10 +98,23 @@
+   because that is exactly the order the AVET index yields datoms in. Tie-breaking
+   on the uuid would disagree with the index and skip a row whose uuid happened to
+   sort before its same-title predecessor's. `eid` is the datom's own entity id,
+-  so it never disagrees. Callers keep the cursor opaque (see the handler)."
++  so it never disagrees. Callers keep the cursor opaque (see the handler).
++
++  The skip predicate compares BOTH components: a same-title sibling of the
++  cursor row (titles equal, eid greater) sorts after the cursor in the index
++  and must survive. Comparing titles alone — dropping everything with
++  `title <= cursor-title` — hides every recipe sharing a title with the last
++  row of a page, forever (titles are not unique: two recipes sharing one title
++  once left the second one unreachable on any page)."
+   [db after ^long limit]
+-  (let [datoms (->> (d/index-range db :recipe/title (:recipe/title after) nil)
+-                    (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))
++  (let [c-title (:recipe/title after)
++        c-eid (:eid after)
++        datoms (->> (d/index-range db :recipe/title c-title nil)
++                    (drop-while (fn [d]
++                                  (and after
++                                       (let [c (compare (:v d) c-title)]
++                                         (or (neg? c)
++                                             (and (zero? c) (<= (long (:e d)) (long c-eid))))))))
+                     (take (inc limit)))
+         page (vec (take limit datoms))]
+     {:recipes (mapv #(db/pull* db pull-pattern (:e %)) page)
+diff --git a/test/myapp/recipe/core_test.clj b/test/myapp/recipe/core_test.clj
+index 64687e7..34d031f 100644
+--- a/test/myapp/recipe/core_test.clj
++++ b/test/myapp/recipe/core_test.clj
+@@ -567,45 +567,58 @@
+              :note (apply str (repeat 501 "x"))}))))))
+ 
+ (deftest optimistic-concurrency-on-update
+-  (let [u (mk-user! "occ@x.lan")
+-        id (recipe/create!
+-             h/*conn*
+-             u
+-             {:title "Shared"
+-              :servings 2
+-              :ingredients "a"
+-              :steps "b"})]
+-    (testing "a save WITHOUT a token still works (backward compatible)"
+-      (is (true? (recipe/update! h/*conn* u id {:recipe/title "No token"} nil nil))))
+-    ;; re-read the token after that untracked save
+-    (let [tok (:recipe/updated-at (recipe/recipe-by-id (d/db h/*conn*) id))]
+-      (testing "concurrent edit: editor A saves with the current token -> wins"
+-        (is (true? (recipe/update! h/*conn* u id {:recipe/title "A wins"} "a" tok))))
+-      (testing "editor B saves with the NOW-STALE token -> :conflict, nothing changes"
+-        (is (= :conflict (recipe/update! h/*conn* u id {:recipe/title "B stale"} "b" tok)))
+-        (is
+-          (= "A wins" (:recipe/title (recipe/recipe-by-id (d/db h/*conn*) id)))
+-          "B's stale write touched nothing"))
+-      (testing "B reloads the fresh token and retries -> overwrite succeeds"
+-        (let [fresh (:recipe/updated-at (recipe/recipe-by-id (d/db h/*conn*) id))]
+-          (is (true? (recipe/update! h/*conn* u id {:recipe/title "B retried"} "b" fresh)))
+-          (is (= "B retried" (:recipe/title (recipe/recipe-by-id (d/db h/*conn*) id)))))))
+-    (testing "a REORDER between load and save does NOT false-conflict (scoped to content)"
+-      (let [tok (:recipe/updated-at (recipe/recipe-by-id (d/db h/*conn*) id))]
+-        (recipe/reorder! h/*conn* u [id]) ; bumps :recipe/position, NOT :recipe/updated-at
+-        (is
+-          (true? (recipe/update! h/*conn* u id {:recipe/title "After reorder"} "c" tok))
+-          "the content-scoped token survived a bookkeeping reorder")))
+-    (testing "an unrelated recipe's edit does not conflict either (per-entity scope)"
+-      (let [id2 (recipe/create!
+-                  h/*conn*
+-                  u
+-                  {:title "Other"
+-                   :servings 1
+-                   :ingredients "x"
+-                   :steps "y"})
+-            tok (:recipe/updated-at (recipe/recipe-by-id (d/db h/*conn*) id))]
+-        (recipe/update! h/*conn* u id2 {:recipe/title "Other edited"} "d" nil) ; advances GLOBAL basis-t
+-        (is
+-          (true? (recipe/update! h/*conn* u id {:recipe/title "Unaffected"} "e" tok))
+-          "the global basis-t moved, but this recipe's content clock did not")))))
++  ;; The OCC token is `:recipe/updated-at`, which Datomic stores at
++  ;; millisecond precision: two writes inside the same millisecond are
++  ;; indistinguishable to the CAS. On a warm JIT in a full-namespace run
++  ;; that is a real coin flip, not a hypothetical — so pin a clock that
++  ;; advances one second per call (the seam time.clj exists for) and the
++  ;; conflict path below is deterministic.
++  (let [n (atom -1)
++        base (java.time.Instant/parse "2026-07-20T09:00:00Z")
++        advancing (proxy [java.time.Clock] []
++                    (instant [] (.plusSeconds base (swap! n inc)))
++                    (getZone [] time/amsterdam))]
++    (time/with-clock
++      advancing
++      (let [u (mk-user! "occ@x.lan")
++            id (recipe/create!
++                 h/*conn*
++                 u
++                 {:title "Shared"
++                  :servings 2
++                  :ingredients "a"
++                  :steps "b"})]
++        (testing "a save WITHOUT a token still works (backward compatible)"
++          (is (true? (recipe/update! h/*conn* u id {:recipe/title "No token"} nil nil))))
++        ;; re-read the token after that untracked save
++        (let [tok (:recipe/updated-at (recipe/recipe-by-id (d/db h/*conn*) id))]
++          (testing "concurrent edit: editor A saves with the current token -> wins"
++            (is (true? (recipe/update! h/*conn* u id {:recipe/title "A wins"} "a" tok))))
++          (testing "editor B saves with the NOW-STALE token -> :conflict, nothing changes"
++            (is (= :conflict (recipe/update! h/*conn* u id {:recipe/title "B stale"} "b" tok)))
++            (is
++              (= "A wins" (:recipe/title (recipe/recipe-by-id (d/db h/*conn*) id)))
++              "B's stale write touched nothing"))
++          (testing "B reloads the fresh token and retries -> overwrite succeeds"
++            (let [fresh (:recipe/updated-at (recipe/recipe-by-id (d/db h/*conn*) id))]
++              (is (true? (recipe/update! h/*conn* u id {:recipe/title "B retried"} "b" fresh)))
++              (is (= "B retried" (:recipe/title (recipe/recipe-by-id (d/db h/*conn*) id)))))))
++        (testing "a REORDER between load and save does NOT false-conflict (scoped to content)"
++          (let [tok (:recipe/updated-at (recipe/recipe-by-id (d/db h/*conn*) id))]
++            (recipe/reorder! h/*conn* u [id]) ; bumps :recipe/position, NOT :recipe/updated-at
++            (is
++              (true? (recipe/update! h/*conn* u id {:recipe/title "After reorder"} "c" tok))
++              "the content-scoped token survived a bookkeeping reorder")))
++        (testing "an unrelated recipe's edit does not conflict either (per-entity scope)"
++          (let [id2 (recipe/create!
++                      h/*conn*
++                      u
++                      {:title "Other"
++                       :servings 1
++                       :ingredients "x"
++                       :steps "y"})
++                tok (:recipe/updated-at (recipe/recipe-by-id (d/db h/*conn*) id))]
++            (recipe/update! h/*conn* u id2 {:recipe/title "Other edited"} "d" nil) ; advances GLOBAL basis-t
++            (is
++              (true? (recipe/update! h/*conn* u id {:recipe/title "Unaffected"} "e" tok))
++              "the global basis-t moved, but this recipe's content clock did not")))))))

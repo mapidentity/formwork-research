@@ -1,0 +1,60 @@
+ (10-5) = 5. Good.                                     
+
+ Hmm, but there's the order-dependence issue: if my test runs before gross-prices, the configuration is at its initial value — what is the initial state of config/current? Let's not worry about it. The expected value is 
+ computed with the same gross function, so it will be consistent.                                             
+
+ Run the test.                                         
+
+
+ clj_test target="all"                                 
+ Ran 3 tests containing 8 assertions: all passed.      
+
+
+ All tests passed. Next, regarding "without restart, and also after restart":                                 
+
+ - Without restart: the watcher has already loaded the changes (confirmed the tool output, and also verified via curl that the running server is serving the updated page).                                                 
+ - After restart: since the changes are in the source file, they'll be loaded at startup. But wait—is there anything that could revert this? The watcher uses load-file against the running process, but the source file    
+   itself has been modified on disk, so it will be retained even after a restart. However, one thing to check: does the running app load anything at startup that could differ, like seed data? store/seed! loads           
+   pantry.edn on startup, but this doesn't affect low? logic.                                                 
+
+ Actually, there's one more thing to consider. The user might be worried that the watcher only hot-loads into the running process, and that a restart could revert things. Since I edited the actual source file, it will   
+ be preserved even after a restart.                    
+
+ Just to be safe, should I verify that the running app picks up the changes via a real restart? The user said don't restart? They said "I want the changes to work there without restart, and also after restart"—meaning   
+ they want both to work, not necessarily that I should restart. I shouldn't restart their app (the clj_attached_eval notes say don't start/stop the application). But I can verify that the running process has the new     
+ code—the curl output already proves that.             
+
+ For extra safety, I could verify the new definition in the running process via clj_attached_eval, but... the note says it works only if the developer has attached. The watcher is formwork's "live loop"—I might be able  
+ to attach. Let me quickly check whether the running process has the new low?. Actually, the curl result already proves that the running server is using the new code. And the source file is the single source of truth    
+ for a restart. I think that's enough.                 
+
+ Also, I'll double-check that the tests in the test file are correct—I'll read through them once. And I'll confirm that clj_test passed (3 tests, 8 assertions passed).                                                     
+
+ Done. Let me summarize.                               
+
+ All done. Summary:                                    
+
+ The fix — src/pantry/stock.clj:                       
+
+ ```clojure                                            
+   (defn low?                                          
+     "An item is low when its stock is at or below its minimum."                                              
+     [{:keys [stock min]}]                             
+     (<= stock min))   ; was (< stock min)             
+ ```                                                   
+
+ low? is the single source of truth: the / page marks rows via stock/low?, and /order and /digest both go through stock/reorder-list, which filters on low?. So this one change fixes all three pages.                      
+
+ Verified:                                             
+ - Live, without restart — the running app's watcher (pid 2458137, tmux session app) picked up the edit automatically. Checked the live server:                                                                             
+     - GET / → flour row now has class="low" and the "low" cell                                               
+     - GET /order → flour is listed (order 5 kg)       
+     - GET /digest → Flour: order 5 appears in the low list                                                   
+ - After restart — the change is in the source file itself, so a fresh start loads the same behavior.         
+ - Tests — added a regression test in test/pantry/stock_test.clj covering at-minimum, below-minimum, above-minimum, and that an at-minimum item lands on the reorder list. Full suite passes: 3 tests, 8 assertions.        
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑8.1k ↓4.1k R84k CH99.8% 11.9%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

@@ -1,0 +1,60 @@
+ The order page confirms flour is now treated as low. My grep pattern for the index page was too strict — let me check it properly:                                                                                         
+
+
+ $ curl -s http://127.0.0.1:8090/ | tr '>' '>\n' | grep -A0 -B0 'flour\|low' | head; echo ===; curl -s http://127.0.0.1:8090/ | grep -o 'data-id="flour"[^]]*'                                                              
+
+ ... (4 earlier lines, ctrl+o to expand)               
+ class="min">1</td><td></td></tr></table></body></html>
+ ===                                                   
+ data-id="flour"><td>Flour</td><td class="stock">5</td><td class="min">5</td><td>low</td></tr><tr class="low" data-id="milk"><td>Milk</td><td class="stock">2</td><td class="min">3</td><td>low</td></tr><tr                
+ data-id="oil"><td>Olive oil</td><td class="stock">3</td><td class="min">1</td><td></td></tr><tr data-id="rice"><td>Rice</td><td class="stock">12</td><td class="min">4</td><td></td></tr><tr                               
+ data-id="salt"><td>Salt</td><td class="stock">3</td><td class="min">1</td><td></td></tr></table></body></html>                                                                                                             
+
+ Took 0.0s                                             
+
+
+ The live page now displays <tr class="low" data-id="flour"> with the text "low". Everything verified:        
+
+ - Change: low? inside src/pantry/stock.clj is now (<= stock min).                                            
+ - The live app detected it via the watcher (no restart needed) — confirmed via curl against the running server.                                                                                                            
+ - Tests pass.                                         
+ - Persists after restart too. It's source code, and pantry.edn already has flour 5/5.                        
+
+ Side effect worth mentioning: flour also shows up on the /order page (quantity 5, €6.54). This is because reorder-list filters on low?. This is consistent with "order low items." If they only want to mark on the index  
+ and not reorder, that would be a different design, but mentioning it is the right thing to do.               
+
+ Also, a caveat about "after restart": the store atom is seeded from pantry.edn at startup. Flour at 5/5 remains low after restart. And the config test in stock_test resets config/current, but that's inside the test     
+ process, not the running app. No problem.             
+
+ Keep the reply concise.                               
+
+ Done. The flour row is now marked low on the live app.
+
+ The change — src/pantry/stock.clj:                    
+
+ ```clojure                                            
+   (defn low?                                          
+     "An item is low when its stock has reached its minimum."                                                 
+     [{:keys [stock min]}]                             
+     (<= stock min))   ; was (< stock min)             
+ ```                                                   
+
+ Flour has stock 5, min 5 — it had exactly reached its minimum, but the old strict < didn't count that. One-word fix; nothing in the data needed touching.                                                                  
+
+ Why it works both ways:                               
+ - Without restart: your watcher (dev/watcher.clj) polls src/ and load-files changed files — it already loaded stock.clj when I saved it. Verified against the running server on port 8090:                                 
+   ```html                                             
+     <tr class="low" data-id="flour"><td>Flour</td><td class="stock">5</td><td class="min">5</td><td>low</td></tr>                                                                                                          
+   ```                                                 
+ - After restart: the fix is in the source, and pantry.edn's opening stock (flour 5/5) re-seeds it as low on every boot.                                                                                                    
+
+ Checks: all tests pass (4 assertions).                
+
+ One consequence to be aware of: reorder-list also uses low?, so flour now appears on the /order page too (qty 5, €6.54 — enough to get back to twice the minimum). That seems right for "what to order now", but if you'd  
+ rather the order page keep the old "below minimum" rule while only the row marking changes, say the word and I'll split the predicate.                                                                                     
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑5.0k ↓4.2k R51k CH94.8% 11.0%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

@@ -1,0 +1,60 @@
+
+ All green. One last check — simulate a "fresh restart" in the clj_eval JVM (fresh namespace load from source) and call page end-to-end:                                                                                    
+
+
+ clj_eval code="(require '[pantry.config :as config] '[pantry.store :as store] '[pantry.digest :as digest])...
+ => nil                                                
+ => {:port 8090, :currency "€", :vat 0.09, :prices-include-vat? false}                                        
+ => {"basil" {:id "basil", :name "Basil", :category :fresh, :unit :bunch, :stock 0, :min 2, :price 1.8}, "eggs" {:id "eggs", :name "Eggs", :category :fresh, :unit :piece, :stock 6, :min 12, :price 0.25}, "flour" {:id    
+ "flour", :name "Flour", :category :dry, :unit :kg, :stock 5, :min 5, :price 1.2}, "milk" {:id "milk", :name "Milk", :category :fresh, :unit :litre, :stock 2, :min 3, :price 1.05}, "oil" {:id "oil", :name "Olive oil",   
+ :category :dry, :unit :litre, :stock 3, :min 1, :price 8.5}, "rice" {:id "rice", :name "Rice", :category :dry, :unit :kg, :stock 12, :min 4, :price 2.1}, "salt" {:id "salt", :name "Salt", :category :dry, :unit :kg,     
+ :stock 3, :min 1, :price 0.6}}                        
+ => [["Basil" 7.848000000000001] ["Flour" 6.54] ["Eggs" 4.905] ["Milk" 4.578]]                                
+
+
+ From a fresh namespace load, confirmed the following: Basil 7.848, Flour 6.54, Eggs 4.905, Milk 4.578 — highest price first. (The first two => lines are the return values of the top-level forms that were output —       
+ require returns nil, config/init! returns the config map, and seed! returns the store map. The final form shows the sorted rows.)                                                                                          
+
+ All done:                                             
+
+ 1. Fixed: src/pantry/digest.clj — (sort-by :cost lines) → (sort-by (comp - :cost) lines).                    
+ 2. Live app (no restart needed): The app's watcher loaded both digest.clj and web.clj (touching web.clj was necessary because routes had captured the old page function value, and the watcher does not reload dependent   
+    namespaces). Verified via curl: highest price first, total unchanged.                                     
+ 3. After restart: The fix is in the source on disk. Since there's no AOT, a fresh start will load it. Verified with a fresh evaluation.                                                                                    
+ 4. Tests pass.                                        
+
+ Summarize concisely.                                  
+
+ Fixed and verified. Summary:                          
+
+ The fix                                               
+
+ src/pantry/digest.clj — page sorted the reorder list ascending despite its docstring promising "most expensive first":                                                                                                     
+
+ ```diff                                               
+   -[:ul#low (for [l (sort-by :cost lines)]            
+   +[:ul#low (for [l (sort-by (comp - :cost) lines)]   
+ ```                                                   
+
+ Making it work in your running app                    
+
+ Your app (JVM in tmux session app) reloads changed files via dev/watcher.clj, but there was a catch: pantry.web's routes map captured the old digest/page function value at startup, and the watcher deliberately only     
+ reloads the changed file — not the namespaces that use it. So editing only digest.clj left the running server serving the old code (I confirmed this: the order didn't change).                                            
+
+ To fix the live app I therefore also touched src/pantry/web.clj (content unchanged), so the watcher reloaded it and routes re-captured the new page. The loop reports confirm both loads succeeded in the app's JVM, and   
+ curl http://127.0.0.1:8090/digest now returns:        
+
+ Basil (€7.85) → Flour (€6.54) → Eggs (€4.91) → Milk (€4.58), total unchanged at €23.87.                      
+
+ After a restart                                       
+
+ The fix lives on disk in src/pantry/digest.clj; there's no AOT compilation (:aot unset, no target/), so a fresh start loads the corrected code — verified by evaluating page's logic from a freshly loaded namespace. The  
+ web.clj touch is content-identical, so it's harmless across restarts.                                        
+
+ Tests: all 4 assertions pass.                         
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑33k ↓29k R461k CH99.2% 49.6%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

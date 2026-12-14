@@ -1,0 +1,60 @@
+
+ uniq counts: Okonomiyaki 1, Pad Thai 2, Tacos al Pastor 1 — hmm, "Pad Thai 2"? Why does Pad Thai appear twice? Ah — the featured card! The featured recipe is the first recipe with :new? — that's Pad Thai (new? true).   
+ So the featured Pad Thai card + the Pad Thai in the grid = 2 occurrences. Okonomiyaki is also new? true, but featured takes the first one (Pad Thai). Therefore on the ?tag=spicy page: featured Pad Thai + grid cards Pad 
+ Thai, Okonomiyaki, Tacos al Pastor = Pad Thai×2, Okonomiyaki×1, Tacos al Pastor×1. This matches exactly!     
+
+ And the second eval: the filter bar has count 3 for spicy, and 4 hot badges (3 cards… wait, hot badges are 4? Pad Thai featured + Pad Thai + Okonomiyaki + Tacos = 4 hot badges. Yes! Because Pad Thai appears twice       
+ (featured + grid). Correct.)                          
+
+ Everything checks out. The count matches the recipe:  
+ - Filter bar: spicy 3 ✓                               
+ - The ?tag=spicy page displays all 3 spicy recipes (plus the featured Pad Thai duplication, which is the app's existing featured logic) ✓                                                                                  
+
+ Also, I should double-check that the file compiles cleanly and that there are no residual references to tag-counts. Already confirmed: ns-resolve 'demo.main 'tag-counts → nil in the tool's JVM. In the app's JVM, the    
+ watcher successfully reloaded (the page is correct), so there are no compilation errors. The old var might remain in the app JVM's namespace, but nothing references it.                                                   
+
+ One more thing — "even after restart": in the case of clojure -M -m demo.main (production) or (start!) after a restart, the code is the same source, and counts is computed per request. There's nothing stateful. Good.   
+
+ Let me show the user the final state of the changed portion of the file. I'll also mention that the old tag-counts var disappears on restart (since the def was removed).                                                  
+
+ Let me show the final diff.                           
+
+ All verified (the "Pad Thai ×2" is the featured card plus the grid card — existing featured logic; the count of 1 from grep -c is just because the HTML is one line). Everything now agrees:                               
+
+ - Filter bar: spicy 3 ✓ (was 2)                       
+ - ?tag=spicy shows all three spicy recipes ✓          
+ - Rendered straight from recipes + counts with no cache — a fresh JVM/restart uses the exact same code path ✓
+
+ The fix, in src/demo/main.clj:                        
+
+ ```diff                                               
+   -(defonce ^{:doc "Recipes per tag, for the filter bar: counted on the first request, then kept."}          
+   -  tag-counts                                       
+   -  (atom nil))                                      
+   -                                                   
+    (defn counts                                       
+   -  "How many recipes carry each tag (cached)."      
+   +  "How many recipes carry each tag, for the filter bar. Recomputed on every                               
+   +  call so the counts always match the recipes; a cached map would go stale                                
+   +  the moment the data changes — say a tag added while the dev server is                                   
+   +  running — and keep serving the old numbers."     
+      []                                               
+   -  (or @tag-counts (reset! tag-counts (frequencies (mapcat :tags recipes)))))                              
+   +  (frequencies (mapcat :tags recipes)))            
+ ```                                                   
+
+ What was wrong: counts computed the tag frequencies once on the first request and cached them in a defonce atom forever. The grid rendered the live recipes, but the filter bar rendered the stale cache — so when you     
+ added spicy to Okonomiyaki, the card got its 🌶 badge while the pill still said 2. defonce made it worse in dev: even the watcher's namespace reload kept the old atom.                                                     
+
+ Why this satisfies both requirements:                 
+ - No restart: the dev watcher reloaded demo.main in the running JVM (verified live via curl — counts are now 3), and since counts is a pure function of recipes called per request, the next request serves correct        
+   numbers.                                            
+ - After a restart: the code is simply correct now — nothing caches, nothing survives a restart, production (clojure -M -m demo.main) uses the same path.                                                                   
+
+ Eight recipes means the frequencies call is trivial per request; if this ever became a real database, you'd re-query per request anyway rather than cache-then-forget.                                                     
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑28k ↓13k R308k CH99.8% 40.0%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

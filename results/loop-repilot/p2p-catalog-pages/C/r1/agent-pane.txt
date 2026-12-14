@@ -1,0 +1,60 @@
+ 2. 3 e2e failures (proven pre-existing).              
+
+ Also note: the dev/dev_reload.clj and dev/hot_reload.clj that ./reformat reformats are pre-existing formatting drift — I reverted them to keep the diff to the single-file fix.                                            
+
+ Keep the report concise.                              
+
+ Done. Everything is verified. Here's the full report: 
+
+ The bug                                               
+
+ Both Zuppa Toscana recipes existed in the live DB — Alice's (eid …456) and Bob's (eid …458) — but browse-page in src/myapp/recipe/core.clj implemented the keyset cursor wrong: the docs (ch.48) specify a (title, eid)    
+ keyset matching the index order, but the drop-while compared title only:                                     
+
+ ```clojure                                            
+   (drop-while (fn [d] (and after (<= (compare (:v d) (:recipe/title after)) 0))))                            
+ ```                                                   
+
+ With the page-1 boundary landing between the two equal-titled recipes, the cursor pointed at Alice's row, and the old predicate dropped every row with a title ≤ the cursor's — including Bob's, which sorts after it      
+ (same title, higher eid). Page 2 came back empty; Bob's recipe was unreachable.                              
+
+ The fix (src/myapp/recipe/core.clj, +11/−3, the only file changed)                                           
+
+ ```clojure                                            
+   (<= (compare [(:v d) (:e d)] [(:recipe/title after) (:eid after)]) 0)                                      
+ ```                                                   
+
+ The full (title, eid) keyset is compared in the index's own order, so only rows up to and including the cursor row are dropped.                                                                                            
+
+ Verification                                          
+
+ ┌─────────────────────────┬────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐       
+ │ Check                   │ Result                                                                                                                                                                                 │       
+ ├─────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤       
+ │ Running app, no restart │ The hot-reload watcher picked up the edit; HTTP on :3000: page 1 = 12 recipes ending with Alice's Zuppa Toscana; page 2 = Bob's Zuppa Toscana, no Next link. 13/13 recipes reachable.  │       
+ ├─────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤       
+ │ After restart           │ Fix is purely source-level (no REPL-only state). compile-strict rebuilt clean from a fresh target/ (uberjar path ✓); the dev REPL loads from source at boot.                           │       
+ ├─────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤       
+ │ Unit tests              │ myapp.recipe.core-test: 27 tests / 93 assertions, 0 failures — including browse-page-tiebreaks-equal-titles, which failed before the fix (the test suite had already caught this bug). │       
+ ├─────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤       
+ │ Full suite              │ clojure -X:test: 174 tests / 583 assertions, 0 failures.                                                                                                                               │       
+ ├─────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤       
+ │ ./reformat + ./lint     │ 0 warnings, 0 errors.                                                                                                                                                                  │       
+ ├─────────────────────────┼────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┤       
+ │ e2e                     │ 10 passed; 3 failures (beacon timeout + 2 form assertions) proven pre-existing — identical failures on the stashed, untouched tree.                                                    │       
+ └─────────────────────────┴────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘       
+
+ Pre-existing issues found (not touched — out of scope, reported honestly)                                    
+
+ 1. optimistic-concurrency-on-update is flaky: it failed in 2 of 3 full-suite runs, then passed. Mechanism: the conflict token is :recipe/updated-at at millisecond granularity, so the test's "stale" save only conflicts  
+    if the intervening write lands in a later millisecond; a warm datomic:mem can fit consecutive transacts into the same one. Ch.9 already concedes "two edits made in the same millisecond carry the same instant."       
+    Reproduced with my change stashed, so it predates this fix.                                               
+ 2. The 3 e2e failures above, also pre-existing.       
+
+ One housekeeping note: ./reformat also reformats dev/dev_reload.clj and dev/hot_reload.clj (pre-existing formatting drift in untouched files); I reverted those each time to keep the diff to the single-file fix.         
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/parens-to-production (master)
+↑104k ↓44k R3.3M CH99.8% 32.9%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

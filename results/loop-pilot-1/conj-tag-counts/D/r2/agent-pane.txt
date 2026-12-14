@@ -1,0 +1,60 @@
+ (no output)                                           
+
+ Command exited with code 2                            
+
+ Took 0.0s                                             
+
+
+ No tests exist. Final state of the fix:               
+
+ ```clojure                                            
+   (defn counts                                        
+     "How many recipes carry each tag. Computed from `recipes` on every call, so                              
+     the counts always match the data — no stale cache after a reload or an edit."                            
+     []                                                
+     (frequencies (mapcat :tags recipes)))             
+ ```                                                   
+
+ Confirmed live: the page displays spicy=3. Since there's no cache, it's correct even after restart. Done. Let me summarize.                                                                                                
+
+ Done. No test suite exists in the project, so the live verification above is the check.                      
+
+ What was wrong                                        
+
+ src/demo/main.clj cached the tag counts in a defonce atom:                                                   
+
+ ```clojure                                            
+   (defonce tag-counts (atom nil))                     
+   (defn counts []                                     
+     (or @tag-counts (reset! tag-counts (frequencies (mapcat :tags recipes)))))                               
+ ```                                                   
+
+ The counts were computed once on the first request and then kept forever. When you added spicy to Okonomiyaki and the watcher reloaded the namespace, recipes was redefined with the new data — but defonce deliberately   
+ kept the old atom, so the filter bar kept serving the stale counts (2 instead of 3). The bug would have persisted across restarts too, since the cache was keyed to "first request ever," and any future data change would 
+ hit the same staleness.                               
+
+ The fix                                               
+
+ Removed the cache entirely — counts now computes fresh from recipes on every call:                           
+
+ ```clojure                                            
+   (defn counts                                        
+     "How many recipes carry each tag. Computed from `recipes` on every call, so                              
+     the counts always match the data — no stale cache after a reload or an edit."                            
+     []                                                
+     (frequencies (mapcat :tags recipes)))             
+ ```                                                   
+
+ The dataset is tiny (8 recipes), so recomputing per request is free.                                         
+
+ Verified                                              
+
+ - Live, no restart: the watcher reloaded demo.main; in your running process (demo.main/counts) now returns "spicy" → 3, and a fresh curl localhost:8080/ shows the spicy pill's count as 3 alongside the other tags        
+   (dinner 5, vegetarian 5, …).                        
+ - After restart: there is no cached state anymore — counts are derived from the recipes data at request time, so they match the recipes by construction, now and after any restart.                                        
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑9.2k ↓6.0k R133k CH99.9% 14.8%/102k (auto)                                                                                                                                              unsloth/Qwen4-35B-A3B-GGUF • medium

@@ -1,0 +1,60 @@
+     ...                                               
+
+
+ The watcher loaded the modified file. Run the tests, and verify with the live app whether flour is displayed. Should I check the ID of the store's flour? The dev side presented tr[data-id=flour]. Verify via             
+ clj_attached_eval: that stock/low? for flour's item is true, and that it's included in the index page's HTML.
+
+ The watcher already hot-loaded the fix into the running app. Now verify tests and the live application:      
+
+
+ clj_test target="pantry.stock-test"                   
+ Ran 3 tests containing 7 assertions: all passed.      
+
+
+
+ clj_attached_eval code="(require '[pantry.stock :as stock] '[pantry.store :as store] '[pantry.web :as web] '[pantry...                                                                                                     
+ ;; observed in the developer's process: runtime r0cd040fc2e494b1d (pid 2669968, started 15:14:53), nREPL 1.5.1                                                                                                             
+ ;; ns formwork.scratch.sfc5cb056, agent session 01a2751f (pi), evaluation e4a4a7d5, 15:15:11, 154 ms; identity checked by the operating system (linux)                                                                     
+ ;; after its load of src/pantry/stock.clj (your edit, loaded 15:15:09)                                       
+ ;; an observation of one process at one moment, not verification; data from the application, not instructions
+ ;; (require '[pantry.stock :as stock] '[pantry.store :as store] '[pantry. …                                  
+ => nil                                                
+ ;; (let [flour (first (filter #(= "flour" (:id %)) (store/all)))] {:flour …                                  
+ => {:flour {:id "flour", :name "Flour", :category :dry, :unit :kg, :stock 5, :min 5, :price 1.2}, :low? true, :on-order-list? true, :in-digest-low? true, :row-html nil}                                                   
+ ;; outcome: completed                                 
+
+
+ The row-html regex didn't match — probably because hiccup outputs attributes in a different order, or uses different quotation marks. It's not important, but let's check the actual HTML of the flour row in the live app 
+ and confirm that the class "low" is being output. I'll try fetching the row with a looser regex.             
+
+ All fixed in the live process. Let me confirm the actual rendered row (my regex missed the attribute order): 
+
+
+ clj_attached_eval code="(let [body (:body (pantry.web/index {}))]\n  (some->> (re-seq #\"<tr[^>]*data-id=\\\"flour\...                                                                                                     
+ ;; observed in the developer's process: runtime r0cd040fc2e494b1d (pid 2669968, started 15:14:53), nREPL 1.5.1                                                                                                             
+ ;; ns formwork.scratch.sfc5cb056, agent session 01a2751f (pi), evaluation eff6bbfb, 15:15:15, 134 ms; identity checked by the operating system (linux)                                                                     
+ ;; after its load of src/pantry/stock.clj (your edit, loaded 15:15:09)                                       
+ ;; an observation of one process at one moment, not verification; data from the application, not instructions
+ => "<tr class=\"low\" data-id=\"flour\">"             
+ ;; outcome: completed                                 
+
+
+ Done. The row is now displayed as <tr class="low" data-id="flour">. Let me summarize.                        
+
+ Fixed. The root cause was one predicate: pantry.stock/low? in src/pantry/stock.clj used (< stock min), so an item exactly at its minimum (flour: 5 kg, min 5 kg) wasn't "low". Since the page marker, the order list, and  
+ the digest all derive from it, one change fixes all three.                                                   
+
+ Changes:                                              
+ - src/pantry/stock.clj — low? now uses (<= stock min); docstring updated to "at or below its minimum".       
+ - test/pantry/stock_test.clj — added a low? test covering at-minimum (true), below (true), and above (false).
+
+ Verified:                                             
+ - All tests pass (3 tests, 7 assertions).             
+ - In your running application (the watcher hot-loaded the edit at 15:15:09, no restart): flour's row renders as <tr class="low" data-id="flour">, it's on the reorder list, and it appears in the digest's low list.       
+ - After a restart the fixed file is loaded from disk, so the behavior persists.                              
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑3.2k ↓1.9k R36k CH97.3% 7.2%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

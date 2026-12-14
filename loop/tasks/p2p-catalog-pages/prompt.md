@@ -1,0 +1,1 @@
+Bob's "Zuppa Toscana" is missing from the recipe catalog (/recipes). Alice's "Zuppa Toscana" is the last recipe on the first page, and the second page is empty. I created both of them this morning. Please fix it.
