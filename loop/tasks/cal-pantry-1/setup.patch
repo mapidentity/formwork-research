@@ -1,0 +1,61 @@
+diff --git a/README.md b/README.md
+index ccc55e0..c6a4f7d 100644
+--- a/README.md
++++ b/README.md
+@@ -10,6 +10,7 @@ clojure -M:test               # the tests
+ ```
+ 
+ Pages: `/` (items, low ones marked), `/order` (what to reorder, with costs), `/digest`.
++For the supplier: `/order.csv`, the order as their system imports it.
+ Kitchen actions: `POST /use?id=eggs&qty=2`, `POST /deliver?id=milk&qty=6`.
+ Settings: `resources/config.edn`; a profile (`PANTRY_PROFILE=shop`) adds
+ `resources/profiles/shop.edn` on top.
+diff --git a/src/pantry/money.clj b/src/pantry/money.clj
+index c87970f..6cd114c 100644
+--- a/src/pantry/money.clj
++++ b/src/pantry/money.clj
+@@ -2,7 +2,12 @@
+   "Amounts as the kitchen reads them."
+   (:require [pantry.config :as config]))
+ 
++(defn amount
++  "An amount with two decimals: 12.40."
++  [x]
++  (format "%.2f" (double x)))
++
+ (defn fmt
+   "An amount with the currency, two decimals: € 12.40."
+-  [amount]
+-  (format "%s %.2f" (config/setting :currency) (double amount)))
++  [x]
++  (str (config/setting :currency) " " (amount x)))
+diff --git a/src/pantry/web.clj b/src/pantry/web.clj
+index d8c597c..8f8d685 100644
+--- a/src/pantry/web.clj
++++ b/src/pantry/web.clj
+@@ -43,6 +43,17 @@
+              [:tr {:data-id (:id l)} [:td (:name l)] [:td.qty (:qty l)] [:td.cost (money/fmt (:cost l))]])]
+           [:p "Total: " [:span#total (money/fmt (reduce + 0 (map :cost lines)))]])))
+ 
++(defn order-csv
++  "GET /order.csv: the order as the supplier's system imports it. A header, then one line per
++  item: id, quantity, unit and cost (VAT included)."
++  [_req]
++  (let [lines (stock/reorder-list (store/all))]
++    {:status 200
++     :headers {"Content-Type" "text/csv; charset=utf-8"}
++     :body (apply str "id,quantity,unit,cost\n"
++                  (for [l lines]
++                    (str (str/join "," [(:id l) (:qty l) (name (:unit l)) (money/amount (:cost l))]) "\n")))}))
++
+ (defn- kitchen-action
+   "POST /use?id=…&qty=… and POST /deliver?id=…&qty=…"
+   [f req]
+@@ -56,6 +67,7 @@
+ (def routes
+   {[:get "/"] index
+    [:get "/order"] order
++   [:get "/order.csv"] order-csv
+    [:get "/digest"] digest/page
+    [:post "/use"] (partial kitchen-action store/use!)
+    [:post "/deliver"] (partial kitchen-action store/deliver!)})

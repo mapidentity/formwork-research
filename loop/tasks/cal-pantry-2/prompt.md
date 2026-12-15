@@ -1,0 +1,1 @@
+Olive oil ran out this afternoon, and the order page says to order just 1 litre. Olive oil keeps, so like the other dry goods it should be ordered back up to twice its minimum. Fresh food (milk, eggs, basil) is right as it is: only back up to its minimum.

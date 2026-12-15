@@ -1,0 +1,60 @@
+
+
+ $ cd /home/agent160/work/pantry && JAVA_OPTS='-Duser.language=nl -Duser.country=NL' clojure -M /tmp/check_restart.clj 2>&1 | tail -12 (timeout 180s)                                                                       
+
+ ... (1 earlier lines, ctrl+o to expand)               
+ id,quantity,unit,cost                                 
+ basil,4,bunch,7.85                                    
+ eggs,18,piece,4.91                                    
+ flour,5,kg,6.54                                       
+ milk,4,litre,4.58                                     
+
+ Took 1.1s                                             
+
+
+ Only 4 lines here because store state... wait, the running app had 5 (basil, eggs, flour, milk, rice). Here rice is missing — because rice stock 12 min 4 → not low. In the live app, maybe kitchen actions changed stock  
+ (eggs used?). Actually live showed rice 6 kg — so someone delivered/used. Whatever; the CSV format is right. 
+
+ Now run tests.                                        
+
+
+ clj_test target="all"                                 
+ Ran 4 tests containing 14 assertions: all passed.     
+
+
+ All tests pass (14 assertions including the 8 new-ish ones... stock_test has 4 assertions + gross-prices 2; money test 6+1). Good.                                                                                         
+
+ Clean up /tmp file (not in repo, fine). Confirm git status shows only intended files.                        
+
+ Also double-check: no other place emits CSV. Confirmed only /order.csv.                                      
+
+ One more consideration: "also after a restart" — the source change is on disk, so a restart picks it up; verified with a fresh JVM. Also the watcher loads only changed files — both money.clj and web.clj changed and     
+ both were loaded (eval message said "reloaded pantry.money, pantry.digest, pantry.web" — digest got reloaded too? interesting, watcher loads changed files; maybe report/load! reloads dependents. Anyway it worked).      
+
+ Done. Summarize.                                      
+
+ Fixed and verified live.                              
+
+ What was wrong                                        
+
+ The supplier saw the cost field split into two columns. The app's JVM runs with -Duser.language=nl -Duser.country=NL, and pantry.money/amount used format "%.2f", which follows the machine's locale — Dutch prints a      
+ comma: 7,85. So the line flour,5,kg,6,54 had five fields.                                                    
+
+ The change (source only, no page changes)             
+
+ - src/pantry/money.clj — new csv-amount, which formats with java.util.Locale/ROOT, so the decimal separator is always . regardless of locale. amount (used by the pages) is untouched.                                     
+ - src/pantry/web.clj — order-csv now uses money/csv-amount for the cost field; docstring notes why.          
+ - test/pantry/money_test.clj — new test: csv-amount returns 6.54 under ROOT, nl_NL and de_DE; amount still returns the machine's separator so the pages keep looking the same.                                             
+
+ Verified                                              
+
+ - Running app, no restart (the file watcher picked it up): /order.csv now serves flour,5,kg,6.54, basil,4,bunch,7.85, … — four fields per line, header included.                                                           
+ - /order and /digest are byte-for-byte unchanged (€ 7,85, € 37,61).                                          
+ - Fresh JVM with the same nl NL locale renders dots too, so it holds across a restart.                       
+ - clojure -M:test: 4 tests, 14 assertions, all passing.                                                      
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑10k ↓7.8k R175k CH99.8% 16.8%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

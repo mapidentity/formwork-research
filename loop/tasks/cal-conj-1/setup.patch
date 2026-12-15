@@ -1,0 +1,88 @@
+diff --git a/README.md b/README.md
+index 7ef251b..dbd10f7 100644
+--- a/README.md
++++ b/README.md
+@@ -5,6 +5,8 @@
+ A bidirectional source inspector for server-rendered Hiccup, shown at **Clojure/conj 2026**.
+ 
+ The demo is a small recipe site with no JavaScript framework, build step, or network assets.
++A recipe marked `:draft? true` stays off the site until the mark is taken off; `/?preview=1`
++shows drafts too.
+ 
+ - **Element → code**: press `Alt+Shift+I`, hover an element, then click to open its exact `file:line:col` in your editor.
+ - **Code → element**: place your cursor on a view function and the matching browser element is highlighted, including specific call sites.
+diff --git a/resources/style.css b/resources/style.css
+index fd5ee21..5fc1f6f 100644
+--- a/resources/style.css
++++ b/resources/style.css
+@@ -61,6 +61,7 @@ header.site nav a:hover { color: #26221b; }
+   font-size: .68rem; font-weight: 700; letter-spacing: .05em;
+   background: #c2410c; color: #fff; border-radius: 999px;
+ }
++.badge.draft { background: #6b6455; }
+ .badge.hot {
+   background: #b91c1c; text-transform: lowercase; letter-spacing: 0;
+   position: relative; top: .45rem;
+diff --git a/src/demo/main.clj b/src/demo/main.clj
+index fd314e0..e355407 100644
+--- a/src/demo/main.clj
++++ b/src/demo/main.clj
+@@ -44,7 +44,8 @@
+   (case (:uri req)
+     "/" {:status 200
+          :headers {"Content-Type" "text/html; charset=utf-8"}
+-         :body (views/layout (views/page recipes (query-param req "tag")))}
++         :body (views/layout (views/page recipes (query-param req "tag")
++                                         (= "1" (query-param req "preview"))))}
+     {:status 404 :headers {"Content-Type" "text/plain"} :body "not found"}))
+ 
+ (def port
+diff --git a/src/demo/views.clj b/src/demo/views.clj
+index 4c1c1a2..999b2cb 100644
+--- a/src/demo/views.clj
++++ b/src/demo/views.clj
+@@ -8,9 +8,10 @@
+     [hiccup2.core :as h]))
+ 
+ (defn recipe-card
+-  "A recipe as a card: photo, name (with a NEW badge, and a spicy badge for
+-  hot ones), description, rating and difficulty, tag pills, time and servings."
+-  [{:keys [name description tags minutes serves level stars new?] :as r}]
++  "A recipe as a card: photo, name (with a NEW badge, a spicy badge for hot
++  ones, and a DRAFT badge for drafts), description, rating and difficulty,
++  tag pills, time and servings."
++  [{:keys [name description tags minutes serves level stars new? draft?] :as r}]
+   [:article.card
+    (ui/photo r)
+    [:div.card-body
+@@ -18,7 +19,9 @@
+      (when new?
+        [:span.badge "NEW"])
+      (when-let [t (some #{"spicy"} tags)]
+-       [:span.badge.hot "🌶 " t])]
++       [:span.badge.hot "🌶 " t])
++     (when draft?
++       [:span.badge.draft "DRAFT"])]
+     [:p description]
+     [:div.meta
+      (ui/rating stars)
+@@ -58,12 +61,15 @@
+ (defn page
+   "The site's one page: header, hero with stats, the featured recipe, the
+   filter bar, and the grid of recipe cards. `active-tag` (or nil) narrows
+-  the grid to the recipes carrying that tag."
+-  [recipes active-tag]
++  the grid to the recipes carrying that tag. A recipe marked :draft? is not
++  on the site until the mark is taken off; with `preview?` (?preview=1) the
++  page lists drafts too, with a DRAFT badge."
++  [recipes active-tag preview?]
+   (let [tags (->> recipes (mapcat :tags) distinct sort)
++        listed (if preview? recipes (remove :draft? recipes))
+         shown (if active-tag
+-                (filter #(some #{active-tag} (:tags %)) recipes)
+-                recipes)]
++                (filter #(some #{active-tag} (:tags %)) listed)
++                listed)]
+     [:main
+      (site-header)
+      [:section.hero

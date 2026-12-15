@@ -1,0 +1,60 @@
+  10 (deftest gross-prices                             
+  11   (reset! config/current {:vat 0.1 :prices-include-vat? false})                                          
+  12   (is (< (abs (- 2.2 (stock/gross 2.0))) 1e-9))   
+  13   (reset! config/current {:vat 0.1 :prices-include-vat? true})                                           
+     ...                                               
+
+
+ The edits to stock.clj and money.clj have already been applied (as shown in the read results, round-cent exists). Next, I'll run the tests and verify the running app via HTTP. First, I'll check whether the app is       
+ actually running (port 8090). Since the watcher polls src/ every 300ms, the edits should already have been reflected. However, note: the watcher only loads the changed files, but that's fine — the change is inside      
+ stock.clj, which both digest/web use dynamically.     
+
+ Let me run the tests and curl the running app.        
+
+
+ clj_test target="all"                                 
+ Ran 3 tests containing 5 assertions: all passed.      
+
+
+
+ $ sleep 1; curl -s http://127.0.0.1:8090/order | grep -o 'data-id="[^"]*"[^<]*<[^>]*>[^<]*<[^>]*>[^<]*' ; echo ---; curl -s http://127.0.0.1:8090/order | grep -o '<span id="total">[^<]*'; curl -s                        
+ http://127.0.0.1:8090/digest | grep -o '<span id="total">[^<]*'                                              
+
+ ... (2 earlier lines, ctrl+o to expand)               
+ data-id="flour"><td>Flour</td>                        
+ data-id="milk"><td>Milk</td>                          
+ ---                                                   
+ <span id="total">€ 23.88                              
+ <span id="total">€ 23.88                              
+
+ Took 1.1s                                             
+
+
+ The running app has already picked up the changes (watcher reloads stock.clj; web.clj/money.clj also modified, all reloaded). Both /order and /digest now display € 23.88. Let's verify the line items sum to 23.88: basil 
+ 7.85, eggs 4.91, flour 6.54, milk 4.58 → 23.88. ✓     
+
+ Also confirming that the changes persist after restart — yes, the source files are modified on disk, and the watcher just loaded them into the running process; a restart will load the same sources. Done.                
+
+ Fixed and verified. The running app already picked up the change via its file watcher — no restart needed — and the edits are on disk, so they survive a restart too.                                                      
+
+ The bug: reorder-line in src/pantry/stock.clj computed each line's :cost unrounded (e.g. eggs: 18 × €0.2725 = €4.905). The pages display each line rounded half-up to the cent (€4.91), but both totals summed the raw     
+ costs (€23.871 → €23.87), while the shown lines add up to €23.88.                                            
+
+ The change (matching your supplier's rule — round every line to the cent, bill the sum of the lines):        
+
+ - src/pantry/stock.clj — added round-cent (half-up to the cent) and reorder-line now rounds each :cost when the line is built. Since both /order and /digest derive their totals from these lines, both are fixed at the   
+   source.                                             
+ - src/pantry/money.clj — cents now delegates to stock/round-cent so the rounding rule lives in one place.    
+ - src/pantry/web.clj — the order total wraps the line sum in money/cents (same as the digest already did), guarding against float dust when summing cent values.                                                           
+ - test/pantry/stock_test.clj — added a regression test (the €4.905 → €4.91 case).                            
+
+ Verified on the live app (http://127.0.0.1:8090):     
+ - /order: lines Flour €6.54, Eggs €4.91, Milk €4.58, Basil €7.85 → Total: € 23.88                            
+ - /digest: Reorder total: € 23.88                     
+ - Full test suite passes (3 tests, 5 assertions).     
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑5.1k ↓6.1k R78k CH99.1% 12.4%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

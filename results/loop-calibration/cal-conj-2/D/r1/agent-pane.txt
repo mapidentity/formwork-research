@@ -1,0 +1,60 @@
+
+
+ In the new REPL (simulating a cold start after a restart), all 10 recipes return 200, the tag filter works (7 links = 6 grid + 1 featured), and unknown recipes return 404.                                                
+
+ Wait, the output of the last line is a bit confusing: "200 vegetarian grid cards: 7" — this is because I printed (:status resp) of the tag-filter response. And the last line prints the tag-filter's status (200) along   
+ with the 404 response for Bogus. All correct:         
+ - Tag filter: 200, 7 recipe links (6 vegetarian + 1 featured Pad Thai).                                      
+ - Unknown recipe: 404 not found.                      
+
+ Everything verified:                                  
+ 1. Running app (no restart needed): the watcher hot-loaded both files. Live curl against all 10 links on the home page → all 200 with correct content, including Pad Thai, Mac & Cheese (& → %26), Crème Brûlée (UTF-8).   
+ 2. After restart: a fresh REPL loads the same source, and all 10 recipes resolve. Since the fix is entirely within the source files, both the production entry point (clojure -M -m demo.main) and the dev entry point     
+    will behave identically.                           
+
+ Let me show the user the final diff.                  
+
+ All verified in a fresh REPL too (simulating a cold start): all 10 recipes 200, tag filter intact, unknown names still 404. Here's the final diff:                                                                         
+
+
+ $ git diff src/demo/views.clj src/demo/main.clj | grep -v "^index"                                           
+
+ ... (57 earlier lines, ctrl+o to expand)              
+ +    ;; survive the round trip through the query string; demo.main decodes it.                               
+ +    [:h2 [:a.recipe-link {:href (str "/recipe?name=" (URLEncoder/encode name "UTF-8"))} name]               
+       (when new?                                      
+         [:span.badge "NEW"])                          
+       (when-let [t (some #{"spicy"} tags)]            
+
+ Took 0.0s                                             
+
+
+ The diff also includes the existing Mac & Cheese changes (which were uncommitted before I started working — they're the user's own changes, and I kept them as-is).                                                        
+
+ Summary for the user:                                 
+ - Root cause                                          
+ - Fix details (2 files)                               
+ - Verification: live server (no restart needed) + new REPL (after restart)                                   
+
+ Done. Every card now opens its recipe.                
+
+ Root cause: the card link was built with the raw name (/recipe?name=Pad Thai). The browser percent-encodes the space (Pad%20Thai), and for Mac & Cheese the & even splits the query string — but query-param returned the  
+ raw captured value and find-recipe compared it verbatim against the name. Only single-word names like Shakshuka and Gazpacho could ever match.                                                                             
+
+ Fix (two symmetric halves):                           
+ - src/demo/views.clj — recipe-card now URL-encodes the name in the href (URLEncoder/encode, UTF-8), so spaces become + and &/accents become %26/%C3%A8…                                                                    
+ - src/demo/main.clj — query-param URL-decodes the captured value (URLDecoder/decode, UTF-8), so Pad+Thai, Mac+%26+Cheese, and Cr%C3%A8me+Br%C3%BBl%C3%A9e all decode back to the exact recipe name. (Your uncommitted "Mac 
+   & Cheese" addition is preserved and works.)         
+
+ Verified both ways:                                   
+ - Live, no restart: the dev watcher hot-loaded both files into the running app; I extracted every card href from the live home page and followed all 10 — every one returns 200 with the right recipe (Pad Thai, Mushroom  
+   Risotto, Tacos al Pastor, Chana Masala, Crème Brûlée, Mac & Cheese included). Tag filtering still works, and unknown names still 404.                                                                                    
+ - After restart: the fix lives entirely in the source files, and I confirmed a fresh load of demo.main/demo.views resolves all 10 recipes — so both clojure -M -m demo.main and the dev (start!) path behave identically.  
+
+ You can refresh the browser tab now; the watcher already nudged it.                                          
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑22k ↓12k R349k CH97.1% 29.5%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

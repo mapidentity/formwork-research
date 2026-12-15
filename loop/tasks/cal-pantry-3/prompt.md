@@ -1,0 +1,1 @@
+On the order page the line costs add up to € 23.88, but the total says € 23.87, and the digest says € 23.87 as well. Our supplier rounds every line to the cent and bills the sum of the lines, so both totals should be the sum of the lines as they are shown.

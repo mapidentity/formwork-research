@@ -1,0 +1,1 @@
+Our supplier's system has started refusing the order file the app makes for them (/order.csv). They say every line must have exactly four comma-separated fields: id, quantity, unit, and the cost in euros with a decimal point (like 6.54). The pages themselves are fine; please don't change how they look.

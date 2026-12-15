@@ -6,6 +6,7 @@
    never inherits the harness's own. Hidden checks run as a separate checker user."
   (:require [babashka.fs :as fs]
             [babashka.process :as p]
+            [cheshire.core :as json]
             [clojure.string :as str]))
 
 (def repo-root (str (fs/canonicalize (fs/path (fs/parent *file*) ".." "..")))) ; loop/
@@ -19,20 +20,39 @@
 (def run-tools "/opt/devtools")
 (def recorder (str run-tools "/pi-recorder.ts"))
 (def recorder-env "RECORDER_EVENTS")
-(def results-dir (str research-root "/results"))
+(def results-dir
+  "Where runs are written. LOOP_RESULTS_DIR moves held-out validation runs (their diffs are the
+   reference solutions) into private storage."
+  (or (System/getenv "LOOP_RESULTS_DIR") (str research-root "/results")))
+(def private-tasks-dir
+  "The held-out tasks: root's only, outside this repository (heldout/BRIEF.md)."
+  "/workspace/research-private/heldout/tasks")
+(def apparatus
+  "The version of the experimental apparatus (PROTOCOL.md §17.1); the record also carries the
+   harness commit and the hashes of what is installed."
+  "loop-harness-5")
 
-(def sandbox (str opt "/bin/sandbox"))
+(def sandbox
+  "The per-run sandbox (harness/sandbox.py). Installed under a neutral name: its supervisor stays
+   alive for the run, and its command line is visible to the run."
+  (str run-tools "/sandbox"))
 (def probe (str opt "/bin/probe"))
 (def model-port
   "The model proxy, the only port a run may reach that was listening before it started."
   8089)
+(def net-log-dir
+  "Where the sandbox's supervisors log refused connections: outside every run's domain."
+  "/var/log/devtools")
+
+(declare net-log)
 
 (defn sandboxed
-  "`cmd` (a shell command) in a new per-run Landlock domain (harness/sandbox.py): no reads
-   outside the system, the runtimes and the worker's home; no names resolved; no TCP to ports
-   below 1024 or to services that were listening before the run, except the model proxy."
-  [cmd]
-  (str sandbox " --allow-port " model-port " -- bash -c '" (str/replace cmd "'" "'\\''") "'"))
+  "`cmd` (a shell command), as worker `w`'s run, in a new sandbox (harness/sandbox.py): no reads
+   outside the system, the runtimes and the worker's home; no names resolved; IPv4 and IPv6 only
+   as TCP; connections only to the run's own servers on loopback and to the model proxy."
+  [w cmd]
+  (str sandbox " --allow-port " model-port " --log " (net-log w)
+       " -- bash -c '" (str/replace cmd "'" "'\\''") "'"))
 
 (def scripted-file (str opt "/scripted/script.json"))
 
@@ -45,6 +65,7 @@
   "The worker's directory for the recorder's events, the application's log and pastes."
   [w] (str (home w) "/.local/state/dev"))
 (def checker 169)
+(defn net-log [w] (str net-log-dir "/net-" (user w) ".jsonl"))
 
 (defn formwork-bin [w] (str (home w) "/.pi/agent/git/github.com/mapidentity/formwork/bin/formwork"))
 
@@ -88,6 +109,24 @@
     (sh! {} "find" d "-xdev" "-mindepth" "1" "-maxdepth" "1" "-user" (user w) "-exec" "rm" "-rf" "{}" "+"))
   nil)
 
+(defn reset-net-log!
+  "An empty refusal log for worker `w`'s sandboxes: owned by the worker (its supervisors write
+   it), in a root-owned directory that no run's domain can reach."
+  [w]
+  (sh! {:continue false} "install" "-d" "-m" "711" "-o" "root" "-g" "root" net-log-dir)
+  (sh! {:continue false} "install" "-m" "600" "-o" (user w) "-g" (user w) "/dev/null" (net-log w)))
+
+(defn net-log-summary
+  "What worker `w`'s sandboxes refused, from its log: {:refused n :kinds {kind n} :probe n}.
+   The probe's own refusals (its tests of the sandbox, before the agent starts) are counted
+   apart. The log itself is kept with the run."
+  [w]
+  (let [lines (keep #(try (json/parse-string % true) (catch Exception _ nil))
+                    (str/split-lines (or (try (slurp (net-log w)) (catch Exception _ nil)) "")))
+        refused (filter :refused lines)
+        {probe true other false} (group-by #(= "probe" (:comm %)) refused)]
+    {:refused (count other) :kinds (frequencies (keep :kind other)) :probe (count probe)}))
+
 (defn model-kind
   "What answers on the model port: :scripted (harness/scripted_model.py, for targeted tests),
    :model (the proxy to the model), or :none."
@@ -110,6 +149,27 @@
 (defn sha256 [^String s]
   (let [d (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes s "UTF-8"))]
     (apply str (map #(format "%02x" (bit-and % 0xff)) d))))
+
+(defn infra-marks
+  "Trials found after the fact to meet an infrastructure criterion decided from apparatus records
+   only (SAP.md §7.1, criteria 4 and 5): `<exp>/infra-marks.jsonl`, one JSON object per line with
+   task, arm, rep, pointing, started-at, criterion and reason (loop/scripts/infra_check.py
+   --mark). Written before the reruns, and never from an outcome."
+  [exp]
+  (let [f (str results-dir "/" exp "/infra-marks.jsonl")]
+    (if-not (fs/exists? f)
+      #{}
+      (set (for [l (str/split-lines (slurp f)) :when (seq (str/trim l))
+                 :let [m (json/parse-string l true)]]
+             [(:task m) (:arm m) (long (:rep m)) (or (:pointing m) "none") (:started-at m)])))))
+
+(defn infra-record?
+  "Whether a run's record (runs.jsonl or record.edn) is an infrastructure failure: raised by the
+   harness, or marked after the fact (infra-marks)."
+  [marks r]
+  (boolean (or (= "infra-error" (some-> (:end r) name))
+               (contains? marks [(:task r) (:arm r) (some-> (:rep r) long) (or (:pointing r) "none")
+                                 (:started-at r)]))))
 
 (defn file-sha256 [path]
   (let [d (.digest (java.security.MessageDigest/getInstance "SHA-256") (fs/read-all-bytes path))]

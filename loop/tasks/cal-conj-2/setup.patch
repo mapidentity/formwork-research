@@ -1,0 +1,128 @@
+diff --git a/README.md b/README.md
+index 7ef251b..0de2b54 100644
+--- a/README.md
++++ b/README.md
+@@ -5,6 +5,7 @@
+ A bidirectional source inspector for server-rendered Hiccup, shown at **Clojure/conj 2026**.
+ 
+ The demo is a small recipe site with no JavaScript framework, build step, or network assets.
++Each card's name links to the recipe's own page.
+ 
+ - **Element → code**: press `Alt+Shift+I`, hover an element, then click to open its exact `file:line:col` in your editor.
+ - **Code → element**: place your cursor on a view function and the matching browser element is highlighted, including specific call sites.
+diff --git a/resources/style.css b/resources/style.css
+index fd5ee21..9c5259a 100644
+--- a/resources/style.css
++++ b/resources/style.css
+@@ -76,6 +76,15 @@ header.site nav a:hover { color: #26221b; }
+ .dot { width: 7px; height: 7px; border-radius: 50%; background: #e4dfd3; }
+ .dot.on { background: #c2410c; }
+ 
++/* a recipe's own page */
++.card h2 a:hover { text-decoration: underline; }
++.recipe-page { max-width: 40rem; background: #fff; border: 1px solid #e4dfd3; border-radius: 12px; padding: 0 0 1.4rem; overflow: hidden; }
++.recipe-page > :not(.photo) { margin-left: 1.6rem; margin-right: 1.6rem; }
++.recipe-page h1 { margin-top: 1.2rem; margin-bottom: .4rem; }
++.recipe-page .lead { color: #5b5546; }
++.recipe-page .facts { color: #8a8272; font-size: .9rem; }
++.recipe-page .back { color: #c2410c; font-size: .9rem; }
++
+ /* tags + footer */
+ .tags { list-style: none; display: flex; flex-wrap: wrap; gap: .35rem; padding: 0; margin: 0; }
+ .card footer {
+diff --git a/src/demo/main.clj b/src/demo/main.clj
+index fd314e0..2197f95 100644
+--- a/src/demo/main.clj
++++ b/src/demo/main.clj
+@@ -29,7 +29,10 @@
+     :tags ["soup" "vegetarian"] :minutes 15 :serves 4 :level 1 :stars 3}
+    {:name "Chana Masala" :emoji "🍛" :hue 60
+     :description "Chickpeas simmered in a deeply spiced tomato gravy."
+-    :tags ["dinner" "vegetarian"] :minutes 40 :serves 4 :level 1 :stars 4}])
++    :tags ["dinner" "vegetarian"] :minutes 40 :serves 4 :level 1 :stars 4}
++   {:name "Crème Brûlée" :emoji "🍮" :hue 40
++    :description "Cold vanilla custard under a crust of burnt sugar."
++    :tags ["dessert"] :minutes 50 :serves 4 :level 2 :stars 5}])
+ 
+ (defn- query-param
+   "The value of ?name=… from the request, or nil.
+@@ -38,14 +41,28 @@
+   (when-let [qs (:query-string req)]
+     (second (re-find (re-pattern (str name "=([^&]+)")) qs))))
+ 
++(defn find-recipe
++  "The recipe called `name`, or nil."
++  [recipes name]
++  (first (filter #(= name (:name %)) recipes)))
++
++(def ^:private not-found
++  {:status 404 :headers {"Content-Type" "text/plain"} :body "not found"})
++
+ (defn app
+-  "Main handler for web requests."
++  "Main handler for web requests: the recipe list at /, a recipe's own page
++  at /recipe?name=…"
+   [req]
+   (case (:uri req)
+     "/" {:status 200
+          :headers {"Content-Type" "text/html; charset=utf-8"}
+          :body (views/layout (views/page recipes (query-param req "tag")))}
+-    {:status 404 :headers {"Content-Type" "text/plain"} :body "not found"}))
++    "/recipe" (if-let [r (find-recipe recipes (query-param req "name"))]
++                {:status 200
++                 :headers {"Content-Type" "text/html; charset=utf-8"}
++                 :body (views/layout (views/recipe-page r))}
++                not-found)
++    not-found))
+ 
+ (def port
+   "The port to listen on: $PORT when set, else 8080."
+diff --git a/src/demo/views.clj b/src/demo/views.clj
+index 4c1c1a2..d9e2f6c 100644
+--- a/src/demo/views.clj
++++ b/src/demo/views.clj
+@@ -8,13 +8,14 @@
+     [hiccup2.core :as h]))
+ 
+ (defn recipe-card
+-  "A recipe as a card: photo, name (with a NEW badge, and a spicy badge for
+-  hot ones), description, rating and difficulty, tag pills, time and servings."
++  "A recipe as a card: photo, name (a link to the recipe's page, with a NEW
++  badge, and a spicy badge for hot ones), description, rating and
++  difficulty, tag pills, time and servings."
+   [{:keys [name description tags minutes serves level stars new?] :as r}]
+   [:article.card
+    (ui/photo r)
+    [:div.card-body
+-    [:h2 name
++    [:h2 [:a.recipe-link {:href (str "/recipe?name=" name)} name]
+      (when new?
+        [:span.badge "NEW"])
+      (when-let [t (some #{"spicy"} tags)]
+@@ -55,6 +56,26 @@
+     [:a {:href "/"} "recipes"]
+     [:a {:href "/#about"} "about"]]])
+ 
++(defn recipe-page
++  "A recipe's own page: header, the recipe at full width, and a way back."
++  [{:keys [name description tags minutes serves level stars] :as r}]
++  [:main
++   (site-header)
++   [:article.recipe-page
++    (ui/photo r)
++    [:h1 name]
++    [:p.lead description]
++    [:div.meta
++     (ui/rating stars)
++     (ui/difficulty level)]
++    [:ul.tags
++     (for [t tags]
++       [:li (ui/tag-pill t false)])]
++    [:p.facts (ui/icon :clock) (str minutes " min") " · " (ui/icon :people) (str "serves " serves)]
++    [:a.back {:href "/"} "← all recipes"]]
++   [:footer.site
++    [:p "Plain hiccup, one webserver, no framework."]]])
++
+ (defn page
+   "The site's one page: header, hero with stats, the featured recipe, the
+   filter bar, and the grid of recipe cards. `active-tag` (or nil) narrows

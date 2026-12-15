@@ -1,0 +1,95 @@
+diff --git a/src/pantry/money.clj b/src/pantry/money.clj
+index 1885081..48d2547 100644
+--- a/src/pantry/money.clj
++++ b/src/pantry/money.clj
+@@ -1,7 +1,6 @@
+ (ns pantry.money
+   "Amounts as the kitchen reads them."
+-  (:require [pantry.config :as config]
+-            [pantry.stock :as stock]))
++  (:require [pantry.config :as config]))
+ 
+ (defn cents
+   "An amount rounded to the cent, half up: 4.905 is 4.91."
+@@ -13,7 +12,14 @@
+   [amount]
+   (format "%s %.2f" (config/setting :currency) (double amount)))
+ 
++(defn gross
++  "A price from pantry.edn with VAT included."
++  [price]
++  (if (config/setting :prices-include-vat?)
++    price
++    (* price (+ 1 (config/setting :vat)))))
++
+ (defn unit-price
+   "What one unit of an item costs, VAT included: € 1.31/kg."
+   [item]
+-  (str (fmt (stock/gross (:price item))) "/" (name (:unit item))))
++  (str (fmt (gross (:price item))) "/" (name (:unit item))))
+diff --git a/src/pantry/stock.clj b/src/pantry/stock.clj
+index 62d4ca2..ad59363 100644
+--- a/src/pantry/stock.clj
++++ b/src/pantry/stock.clj
+@@ -1,6 +1,6 @@
+ (ns pantry.stock
+   "What the pantry needs: low items, how much to reorder, and what it costs."
+-  (:require [pantry.config :as config]))
++  (:require [pantry.money :as money]))
+ 
+ (defn low?
+   "An item is low when its stock has fallen to its minimum or below."
+@@ -12,19 +12,14 @@
+   [{:keys [stock min]}]
+   (max 0 (- (* 2 min) stock)))
+ 
+-(defn gross
+-  "A price from pantry.edn with VAT included."
+-  [price]
+-  (if (config/setting :prices-include-vat?)
+-    price
+-    (* price (+ 1 (config/setting :vat)))))
+-
+ (defn reorder-line
+-  "One line of the reorder list: the item, the quantity, and the cost with VAT."
++  "One line of the reorder list: the item, the quantity, and the cost with VAT.
++  The cost is what the supplier bills for the line: rounded to the cent, half up,
++  so the total is the sum of the lines as they are shown."
+   [item]
+   (let [qty (reorder-qty item)]
+     {:id (:id item) :name (:name item) :unit (:unit item) :qty qty
+-     :cost (* qty (gross (:price item)))}))
++     :cost (money/cents (* qty (money/gross (:price item))))}))
+ 
+ (defn reorder-list
+   "The lines to order, for the low items among `items`."
+diff --git a/test/pantry/stock_test.clj b/test/pantry/stock_test.clj
+index a446dda..2d59a0c 100644
+--- a/test/pantry/stock_test.clj
++++ b/test/pantry/stock_test.clj
+@@ -1,6 +1,7 @@
+ (ns pantry.stock-test
+   (:require [clojure.test :refer [deftest is]]
+             [pantry.config :as config]
++            [pantry.money :as money]
+             [pantry.stock :as stock]))
+ 
+ (deftest reorder-quantity
+@@ -9,6 +10,15 @@
+ 
+ (deftest gross-prices
+   (reset! config/current {:vat 0.1 :prices-include-vat? false})
+-  (is (< (abs (- 2.2 (stock/gross 2.0))) 1e-9))
++  (is (< (abs (- 2.2 (money/gross 2.0))) 1e-9))
+   (reset! config/current {:vat 0.1 :prices-include-vat? true})
+-  (is (= 2.0 (stock/gross 2.0))))
++  (is (= 2.0 (money/gross 2.0))))
++
++(deftest reorder-line-cost-is-rounded-to-the-cent
++  (reset! config/current {:vat 0.09 :prices-include-vat? false})
++  ;; 18 × 0.25 × 1.09 = 4.905… → the supplier bills 4.91, not the raw product
++  (is (= 4.91 (:cost (stock/reorder-line {:id "eggs" :name "Eggs" :unit :piece
++                                          :stock 6 :min 12 :price 0.25}))))
++  ;; 4 × 1.05 × 1.09 = 4.578 → 4.58
++  (is (= 4.58 (:cost (stock/reorder-line {:id "milk" :name "Milk" :unit :litre
++                                          :stock 2 :min 3 :price 1.05})))))

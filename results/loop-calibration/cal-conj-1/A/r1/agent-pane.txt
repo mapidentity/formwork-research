@@ -1,0 +1,60 @@
+ The reason pgrep matched "8091" is probably because my own grep or some residual process is the cause. Let me check more carefully — the nohup'd clojure process. kill $(cat /tmp/coldboot.pid) killed the nohup shell's   
+ PID (the clojure launcher), but the actual JVM might still be alive as a child process. Let me check.        
+
+
+ $ ps aux | grep -E "demo.main|8091" | grep -v grep; ss -tlnp 2>/dev/null | grep 8091                         
+
+ (no output)                                           
+
+ Command exited with code 1                            
+
+ Took 0.0s                                             
+
+
+ No process remains — the earlier "coldboot still running!" was a false positive from pgrep matching something transient (probably pgrep itself or the shell). Port 8091 is free, the app on 8080 is returning 200. All     
+ clean.                                                
+
+ Summary for the user:                                 
+
+ Bug: demo.views/page was excluding drafts only from the grid (shown), but the stats, tag list, and featured recipe were reading from the raw recipes vector. Since Lemon Tart (:draft? true :new? true) was the first      
+ :new? recipe, it also became the recipe of the day.   
+
+ Fix: src/demo/views.clj — first compute listed, and derive the tag pills, both stats, and the featured recipe from it. In preview mode, listed = everything, so drafts appear everywhere with the DRAFT badge.             
+
+ Verification:                                         
+ - Live server (hot-reloaded by the watcher, no restart): 8 recipes, 42-minute average, no dessert/baking pills, featured = Pad Thai, no DRAFT.                                                                             
+ - ?preview=1 on the live server: 9 recipes, Lemon Tart featured with DRAFT badge, dessert/baking pills present.                                                                                                            
+ - Cold boot of the production entry point (clojure -M -m demo.main on a separate port): same correct output → will work after restart too.                                                                                 
+
+ Keep it concise.                                      
+
+ All clean — nothing left over, the app on :8080 is still up. Done.                                           
+
+ What was wrong                                        
+
+ demo.views/page (in src/demo/views.clj) excluded drafts from the grid but left everything else reading the raw recipes vector:                                                                                             
+
+ - Recipe count / avg time → counted the draft (9, and 120 min dragged the average)                           
+ - Tag pills → built from all recipes, so "dessert"/"baking" appeared but matched only the draft → empty pages
+ - Recipe of the day → (first (filter :new? recipes)) picked Lemon Tart, the draft, because it's first among :new? recipes                                                                                                  
+
+ The fix                                               
+
+ One change in src/demo/views.clj: compute listed (the non-draft set, or everything in preview) first, then derive the tags, both stats, and the featured recipe from it — the same set the grid already used. Preview mode 
+ treats drafts as published (they appear everywhere, still wearing the DRAFT badge), which is what ?preview=1 is for.                                                                                                       
+
+ Verified both ways                                    
+
+ Live, without a restart — your watcher noticed the file change and hot-reloaded demo.views; :8080 now serves: 8 recipes, 42 min avg, no dessert/baking pills, featured = Pad Thai, no DRAFT anywhere. ?preview=1 still     
+ shows Lemon Tart (9 recipes, DRAFT badge, dessert/baking pills back).                                        
+
+ After a restart — the fix is in the source file, so it survives any restart. I proved it with a cold boot: ran the production entrypoint clojure -M -m demo.main on a spare port (no dev tooling, fresh JVM) — same        
+ correct output, then shut it down.                    
+
+ One note: the draft recipe itself is still the uncommitted change in src/demo/main.clj — when you're happy with it, commit both files together.                                                                            
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑17k ↓14k R496k CH99.9% 30.4%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

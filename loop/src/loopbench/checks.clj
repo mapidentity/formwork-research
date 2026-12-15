@@ -26,13 +26,25 @@
         sha (str/trim (:out r))]
     (if (seq sha) sha (str/trim (:out (env/as! w "git rev-parse HEAD" {:dir ws}))))))
 
+(defn parse-name-status
+  "The lines of `git diff --name-status` as {:status :path}. A rename or copy (three fields,
+   `R095<TAB>old<TAB>new`) becomes the old path deleted (a rename only) and the new path added,
+   so that the later levels read files that exist. Before loop-harness-5 a rename kept the tab
+   and both names in :path (reported by a held-out author, 2026-12-15)."
+  [out]
+  (vec (mapcat (fn [l]
+                 (let [[st a b] (str/split l #"\t")]
+                   (cond (nil? b) [{:status st :path a}]
+                         (str/starts-with? st "R") [{:status "D" :path a} {:status "A" :path b}]
+                         :else [{:status "A" :path b}])))
+               (remove str/blank? (str/split-lines out)))))
+
 (defn changed-files
-  "Files the run changed, added or deleted in the workspace, against `base` (a commit)."
+  "Files the run changed, added or deleted in the workspace, against `base` (a commit).
+   Renames are not detected: a moved file is its old path deleted and its new path added."
   [w ws & [base]]
-  (let [r (env/as! w (str "git add -A -N . >/dev/null 2>&1; git diff --name-status " (or base "HEAD")) {:dir ws})]
-    (vec (for [l (str/split-lines (:out r)) :when (seq l)
-               :let [[st path] (str/split l #"\t" 2)]]
-           {:status st :path path}))))
+  (let [r (env/as! w (str "git add -A -N . >/dev/null 2>&1; git diff --no-renames --name-status " (or base "HEAD")) {:dir ws})]
+    (parse-name-status (:out r))))
 
 (defn diff! [w ws out-file & [base]]
   (let [r (env/as! w (str "git add -A -N . >/dev/null 2>&1; git diff " (or base "HEAD")) {:dir ws})]
@@ -147,7 +159,7 @@
                    " -e '(load-file \"loopbench_hidden/loopbench/check.clj\")'"
                    " -e '(loopbench.check-support/fresh-main (quote " (pr-str nss) ") loopbench.check/fresh)'")
           ;; the agent's final source runs here: in a sandbox like the run's own
-          r (env/as! c (env/sandboxed cmd) {:dir cws :timeout-s 600})
+          r (env/as! c (env/sandboxed c cmd) {:dir cws :timeout-s 600})
           res (result-line (:out r))]
       (spit (str run-dir "/fresh-check.txt") (str "$ " cmd "\n" (:out r) "\n" (:err r)))
       (env/kill-all! c)

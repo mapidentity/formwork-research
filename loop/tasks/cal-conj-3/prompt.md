@@ -1,0 +1,1 @@
+Pad Thai has lost its spicy badge in the recipe grid, and filtering on "spicy" shows only Tacos al Pastor. The recipe of the day is Pad Thai too, and there it still has the badge. Nobody changed the Pad Thai recipe. Can you fix it?

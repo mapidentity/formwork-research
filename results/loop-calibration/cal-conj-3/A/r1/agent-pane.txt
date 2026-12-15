@@ -1,0 +1,60 @@
+  (defn page                                           
+    "The site's one page: header, hero with stats, the featured recipe, the                                   
+
+ Took 0.0s                                             
+
+
+ Done. Summary for the user:                           
+
+ 1. Root cause: it's not that the Pad Thai recipe was changed. Someone added a second recipe named "Pad Thai" at runtime ("tofu version" — the site is currently serving 10 recipes, but the source only defines 8).        
+    demo.views/alphabetical was sorting via a sorted-map keyed by :name, so duplicate names were silently collapsing — the later-added tofu Pad Thai was replacing the original Pad Thai in the grid and in the list that   
+    the filter operates on. Since the featured card is selected directly from the recipe sequence, the original Pad Thai continued to be displayed with the spicy badge.                                                    
+
+ 2. Fix: alphabetical now uses sort-by :name — all recipes are preserved.                                     
+
+ 3. Live app: the dev watcher reloads views.clj within about 200ms — confirmed via curl: the grid shows both Pad Thai cards (the original with NEW + 🌶 spicy), and the spicy filter shows Pad Thai + Tacos.                 
+
+ 4. After restart: the fix is in src/demo/views.clj, so it's preserved. Verified with a fresh clojure -M -m demo.main on port 8090.                                                                                         
+
+ Note: the extra recipes (tofu Pad Thai, Miso Soup) exist only in the running server's memory. They'll disappear on restart unless the source is changed. This is the app's design. The tofu Pad Thai is now correctly      
+ displayed as its own separate card.                   
+
+ Fixed. Here's the story and what I changed:           
+
+ Root cause                                            
+
+ Nobody changed the Pad Thai recipe — someone added a second recipe named "Pad Thai" at runtime (the "tofu version"; your running server now holds 10 recipes, while the source defines 8, plus Miso Soup). That exposed a  
+ latent bug in demo.views:                             
+
+ ```clojure                                            
+   (vals (into (sorted-map) (map (juxt :name identity)) recipes))                                             
+ ```                                                   
+
+ Sorting through a sorted-map keyed by name silently drops recipes that share a name — the later-added tofu Pad Thai evicted the original from the grid, and since the ?tag=spicy filter runs on that same list, only Tacos 
+ al Pastor matched. The "recipe of the day" picks straight from the recipe sequence, not the map, which is why the original kept its badge there.                                                                           
+
+ The fix (src/demo/views.clj)                          
+
+ ```clojure                                            
+   (defn- alphabetical                                 
+     [recipes]                                         
+     (sort-by :name recipes))                          
+ ```                                                   
+
+ A plain sort keeps every recipe, ties in insertion order.                                                    
+
+ Verified both ways                                    
+
+ - Your running app, no restart: the dev watcher reloads views.clj on save. http://localhost:8080/ now shows all 10 grid cards — the original Pad Thai is back with its NEW + 🌶 spicy badges, the tofu version sits next to 
+   it as its own card — and /?tag=spicy shows both Pad Thai entries plus Tacos.                               
+ - After restart: the fix is in the source file, so it survives. I confirmed by booting a fresh production JVM on a spare port: home renders 9 cards (8 recipes + featured) and the spicy filter returns Pad Thai and Tacos 
+   with badges.                                        
+
+ One thing to be aware of: the tofu Pad Thai and Miso Soup exist only in the running server's memory (added via add-recipe!), so a restart returns the site to the 8 recipes in src/demo/main.clj — that's by design for    
+ this app, but tell me if you'd rather I fold them into the source list.                                      
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑36k ↓13k R579k CH99.5% 48.7%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

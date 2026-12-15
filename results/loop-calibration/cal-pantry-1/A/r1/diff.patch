@@ -1,0 +1,68 @@
+diff --git a/src/pantry/money.clj b/src/pantry/money.clj
+index 6cd114c..941d183 100644
+--- a/src/pantry/money.clj
++++ b/src/pantry/money.clj
+@@ -7,6 +7,12 @@
+   [x]
+   (format "%.2f" (double x)))
+ 
++(defn csv-amount
++  "An amount for a file that is read by another system: two decimals with a decimal point,
++  12.40, whatever the machine's locale is. Unlike `amount`, a comma never appears in it."
++  [x]
++  (String/format java.util.Locale/ROOT "%.2f" (into-array Object [(double x)])))
++
+ (defn fmt
+   "An amount with the currency, two decimals: € 12.40."
+   [x]
+diff --git a/src/pantry/web.clj b/src/pantry/web.clj
+index 8f8d685..2f7f2a1 100644
+--- a/src/pantry/web.clj
++++ b/src/pantry/web.clj
+@@ -45,14 +45,15 @@
+ 
+ (defn order-csv
+   "GET /order.csv: the order as the supplier's system imports it. A header, then one line per
+-  item: id, quantity, unit and cost (VAT included)."
++  item: id, quantity, unit and cost (VAT included). The cost is written with a decimal point,
++  not the machine's decimal separator, so that every line has exactly four fields."
+   [_req]
+   (let [lines (stock/reorder-list (store/all))]
+     {:status 200
+      :headers {"Content-Type" "text/csv; charset=utf-8"}
+      :body (apply str "id,quantity,unit,cost\n"
+                   (for [l lines]
+-                    (str (str/join "," [(:id l) (:qty l) (name (:unit l)) (money/amount (:cost l))]) "\n")))}))
++                    (str (str/join "," [(:id l) (:qty l) (name (:unit l)) (money/csv-amount (:cost l))]) "\n")))}))
+ 
+ (defn- kitchen-action
+   "POST /use?id=…&qty=… and POST /deliver?id=…&qty=…"
+diff --git a/test/pantry/money_test.clj b/test/pantry/money_test.clj
+new file mode 100644
+index 0000000..6c53667
+--- /dev/null
++++ b/test/pantry/money_test.clj
+@@ -0,0 +1,22 @@
++(ns pantry.money-test
++  (:require [clojure.test :refer [deftest is testing]]
++            [pantry.money :as money])
++  (:import java.util.Locale))
++
++(deftest csv-amount-always-uses-a-decimal-point
++  (let [was (Locale/getDefault)]
++    (try
++      (testing "whatever the machine's locale is, the cost has a decimal point, never a comma"
++        (doseq [loc [Locale/ROOT (Locale. "nl" "NL") (Locale. "de" "DE")]]
++          (Locale/setDefault loc)
++          (is (= "6.54" (money/csv-amount 6.54)) (str loc))
++          (is (= "0.00" (money/csv-amount 0)) (str loc))
++          (is (= "13.73" (money/csv-amount 13.7297)) (str loc))))
++      (finally (Locale/setDefault was)))))
++
++(deftest amount-keeps-showing-the-machine-s-separator
++  (let [was (Locale/getDefault)]
++    (try
++      (Locale/setDefault (Locale. "nl" "NL"))
++      (is (= "6,54" (money/amount 6.54)))
++      (finally (Locale/setDefault was)))))
+\ No newline at end of file

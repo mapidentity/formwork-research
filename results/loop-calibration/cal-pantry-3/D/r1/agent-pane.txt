@@ -1,0 +1,60 @@
+ web/digest/system. Let me do a fresh-process require of pantry.system (which requires web, digest, store, http-kit) to prove there are no circular-dependency issues at cold start. Use clojure -M:test? Simpler: clojure  
+ -Sdeps... no, just clojure -M -e — the base alias has no main; clojure -M -e "(require 'pantry.system)" works (does -M allow -e? clojure -M -e — yes, clojure accepts -e with -M... actually clojure -M -e "(require ...)" 
+ runs Clojure with -e. Hmm, the standard way: clojure -M -e expr works.) But the watcher's note says to use clj_eval rather than clojure -e in bash. clj_eval runs in a REPL that auto-reloads modified files — that's not  
+ a cold process. To really test a cold start, a fresh process is better. clj_test runs tests in a fresh process; I could add a smoke... no, don't add a test just for that. A one-shot fresh JVM require via bash is        
+ justified here as verification of cold-start loading (not for iterative evaluation). Alternatively, use deps with test-runner... The simplest: run a small clojure expression in bash. Let's try it; if the classpath/deps 
+ cache is warm it'll be fast.                          
+
+ Also, curl the actual pages.                          
+
+ Live app matches now. Let me confirm end-to-end over HTTP and prove a cold start (fresh JVM, no watcher) loads cleanly:                                                                                                    
+
+
+ $ curl -s http://127.0.0.1:8090/order | grep -o '<td class="cost">[^<]*</td>\|Total: <span id="total">[^<]*'; echo ---; curl -s http://127.0.0.1:8090/digest | grep -o 'Reorder total: <span id="total">[^<]*'             
+
+ ... (2 earlier lines, ctrl+o to expand)               
+ <td class="cost">€ 6.54</td>                          
+ <td class="cost">€ 4.58</td>                          
+ Total: <span id="total">€ 23.88                       
+ ---                                                   
+ Reorder total: <span id="total">€ 23.88               
+
+ Took 0.0s                                             
+
+
+
+ $ cd /home/agent160/work/pantry && timeout 120 clojure -M -e "(require 'pantry.system 'pantry.web 'pantry.digest) (println \"cold-start load OK\")" 2>&1 | tail -3                                                         
+
+ cold-start load OK                                    
+
+ Took 1.2s                                             
+
+
+ All verified:                                         
+ - Running app (no restart needed): the order page shows € 7.85 + € 4.91 + € 6.54 + € 4.58, total € 23.88; digest € 23.88.                                                                                                  
+ - Cold start (fresh JVM): loads without issues — the dependency graph config → money → stock has no cycles, so it works after restart too.                                                                                 
+ - Tests: 3 tests / 6 assertions pass in a fresh process.                                                     
+
+ Summarize the changes concisely.                      
+
+ Fixed and verified. The discrepancy was that each line's cost was stored unrounded (7.848, 4.905, 6.54, 4.578), displayed rounded (7.85, 4.91, 6.54, 4.58 = 23.88), but both totals were computed from the raw costs       
+ (23.871 → 23.87).                                     
+
+ Changes (round each line the way the supplier bills, so the totals are the sum of the shown lines):          
+
+ - src/pantry/stock.clj — reorder-line now rounds the line cost to the cent (half up) with money/cents, so :cost is the billed line. The order page's total and the digest's total are sums of these lines, so they now     
+   equal the sum of the lines as shown.                
+ - src/pantry/money.clj — moved gross (VAT-included price) here, since stock now needs money/cents but previously money depended on stock (circular). pantry.money now depends only on pantry.config, giving the acyclic    
+   layering config → money → stock, which also keeps money/cents as the single source of the rounding rule.   
+ - test/pantry/stock_test.clj — gross test updated to money/gross; added a test that line costs are rounded (e.g. 18 × 0.25 × 1.09 = 4.905… bills as 4.91).                                                                 
+
+ Verified:                                             
+ - Without a restart — the watcher loaded both changed files into your running app; GET /order now shows € 7.85, € 4.91, € 6.54, € 4.58 and Total: € 23.88; GET /digest says € 23.88.                                       
+ - After a restart — a fresh JVM loads all namespaces cleanly (no circular dependency), so the change persists.                                                                                                             
+ - Tests: 3 tests, 6 assertions, all passing in a fresh process.                                              
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑8.5k ↓16k R143k CH99.5% 24.0%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

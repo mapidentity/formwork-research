@@ -22,12 +22,16 @@ chmod 700 "$opt/templates"
 # reads it as root.
 chmod o-rwx "$(cd "$here/.." && pwd)"
 install -m 755 "$here/scripts/as.sh" "$opt/bin/as.sh"
-# the per-run sandbox and its probe (ISOLATION.md): readable and executable by the workers
-install -m 755 "$here/harness/sandbox.py" "$opt/bin/sandbox"
-install -m 755 "$here/harness/probe.py" "$opt/bin/probe"
-# the recorder sits where the agent can see its path (Pi's command line): a neutral place
+# the per-run sandbox and its probe (ISOLATION.md): readable and executable by the workers.
+# The sandbox's supervisor lives as long as the run and its command line is visible to it, and
+# the recorder's path is in Pi's command line: both sit in a neutral place.
 mkdir -p /opt/devtools && chmod 755 /opt/devtools
+install -m 755 "$here/harness/sandbox.py" /opt/devtools/sandbox
+rm -f "$opt/bin/sandbox"            # its earlier place (Landlock only, until 2026-12-14)
+install -m 755 "$here/harness/probe.py" "$opt/bin/probe"
 install -m 644 "$here/harness/recorder.ts" /opt/devtools/pi-recorder.ts
+# the sandbox's refusal logs: outside every run's domain; one file per user, made by the harness
+install -d -m 711 -o root -g root /var/log/devtools
 for u in $worker $checker; do id "$u" >/dev/null 2>&1 || useradd -m -s /bin/bash "$u"; done
 
 # formwork at the frozen release (its example patches build the bases)

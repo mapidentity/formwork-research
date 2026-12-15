@@ -780,3 +780,216 @@ a change that returns the source to a state already checked in this run is not a
 needs the recorder's file snapshots, or the tree hash after every tool call. The change is to
 an exploratory measure; no hypothesis uses it. The rubric's blind coding (Q1–Q4) is unaffected.
 
+*Superseded by §17.3 (2026-12-14, before any confirmatory run).* The text above is kept as
+proposed; v1's results are unchanged.
+
+## 17. The confirmatory protocol: final preparation (2026-12-14)
+
+Brief "Final research preparation and conditional confirmatory programme approval" (deliverable
+8). This section is the confirmatory protocol's final layer: where it and an earlier section
+differ, it applies. The analysis is fixed in [SAP.md](SAP.md), coding in [CODING.md](CODING.md),
+the benchmark in [heldout/MANIFEST.md](heldout/MANIFEST.md). Readiness: [READINESS.md](READINESS.md).
+It becomes binding when the owner approves it after inspection (O9); until then it is the frozen
+candidate, and nothing in it has been changed after any confirmatory outcome (there are none).
+
+### 17.1 The apparatus, versioned
+
+The harness, its installed parts and its configuration form one experimental apparatus. Each
+version is distinct; runs of different versions are never pooled.
+
+| version | harness commit(s) | used by | what defines it |
+|---|---|---|---|
+| loop-harness-1 | ac38b2b, c5112ec | the pilot (80 runs) | no sandbox; the shared /tmp; the pilot's names in the run |
+| loop-harness-2 | 52784e3 | the re-pilot (32 runs), its validations and scripted tests | per-run Landlock domain; protected artifacts; F1–F4; cue probe at the start |
+| loop-harness-3 | 726e4d3 (held back during the re-pilot; committed after it) | scripted tests and validations after the re-pilot | neutral names in the run; the cue rule enforced for trials; the network-refusal measure fixed; the acknowledgement fix |
+| **loop-harness-4** | 9c9eba0; 42e9b00 (SAP §7.2's rerun order); ef81c2a (the calibration tasks); aab2f30 (the cue watch fixed, ISOLATION.md §9.4), which calibration used; c52ae3e (the recorder's per-file hashes; v2 on the application's files, §17.3 amendment); a74220e (`existing-test-lines-removed`); 312b267 (`patch_from.sh` honours `TMPDIR`), which the pantry and conj-2026 held-out validations used | calibration; the scripted tests and validations after it; the held-out validations | §17.2's network filter; the during-run cue watch; the recorder's working-tree hashes; verification rule v2; held-out tasks in private storage; the shared-temporary-path check; a neutral terminal marker; reruns after the schedule, and failures marked after the fact (SAP.md §7.2) |
+| **loop-harness-5** | 92e91f1 (a moved file is its old path deleted and its new path added; before, a rename kept both names in one path, reported by a held-out author); fd712a6 (validation does not wait for a deleted file to load). The confirmatory commit is recorded in heldout/frozen.json | every held-out task's validation on the frozen commit (PROPOSAL.md §7.2 step 4), and the confirmatory runs | loop-harness-4's definition, with c52ae3e–312b267's changes and these two fixes |
+
+**A labelling slip.** c52ae3e, a74220e and 312b267 changed the apparatus after the calibration
+batch but kept the label loop-harness-4, against the rule below. Their records carry the harness
+commit and the hash of its source, so they stay distinguishable from calibration's runs (aab2f30),
+and none of them is an outcome that is analysed or pooled. From loop-harness-5 on, the label
+changes with the apparatus.
+
+Every run records (`:versions` in `record.edn`): the apparatus label, the harness commit, whether
+`loop/` was dirty, a hash of the harness source, the SHA-256 of the installed recorder, sandbox
+and probe, formwork's commit and version, Pi's version and the model id. The frozen values are in
+heldout/frozen.json. A run is an infrastructure failure (SAP.md §7.1) when its record differs
+from them, when `loop/` was dirty, when its harness commit differs from the frozen commit in an
+apparatus path (`loop/src`, `harness`, `tasks`, `substrates`, `substrates.edn`, `bb.edn`,
+`scripts`; documents may differ), or when its task's hash is not the sealed one
+(`infra_check.py` decides all four).
+Changes during a batch are not allowed. Between batches, any change makes a new version, is
+journalled, and is exercised again before use.
+
+**Configuration** (unchanged from FREEZE.md unless stated): formwork v0.5.0 (1a97fc9); Pi 1.9.1;
+the model `unsloth/Qwen4-35B-A3B-GGUF` behind the proxy on 127.0.0.1:8089; limits of 30 minutes,
+120 requests, 12 minutes without an event; the developer policy of §6.3 with the
+acknowledgement fix; the standard sentence of §6.2; the substrates' bases as in `substrates.edn`.
+
+### 17.2 Isolation, cues and the experimenter's conduct
+
+**Network** (ISOLATION.md §8). Every process of a run, and of its fresh checks, runs under:
+- the Landlock domain of §16.1 (files; TCP ports below 1024 and pre-existing services refused);
+- a seccomp filter with a supervisor outside the domain:
+  - IPv4 and IPv6 sockets only as TCP, so no UDP, DNS, ICMP, SCTP or raw sockets;
+  - `connect` allowed only to loopback, and only to the run's own servers or the model proxy;
+  - no connections to non-loopback addresses (IPv4 or IPv6), to this machine's own addresses,
+    or to another user's local service;
+  - no TCP Fast Open; no io_uring.
+
+Each refusal is logged outside the run (`network.jsonl` with the run).
+
+**The probe at the start** must find every one of these refused, and the run's own server
+reachable on loopback only. Otherwise the run is an infrastructure failure, before the agent
+starts.
+
+**Cues.** Two checks:
+- at the start, the probe counts processes of other users whose command line names the harness,
+  the results, the research repository, the private storage, the held-out set, the experiment
+  or the task;
+- during the agent's run, the harness samples the same every 500 ms (`cue-watch!`).
+
+A cue seen by either check makes a trial an infrastructure failure (SAP.md §7.1). The run's
+measures stay in its record. A process shorter than the sampling interval can be missed; the
+record says how many samples were taken.
+
+**The experimenter during a batch.**
+- No shell command, by anyone, while a trial runs, except the neutral launcher.
+- Progress is read with an editor's file tool, which starts no process.
+- No authoring, validation or other workload runs on the machine during a batch.
+- Nothing is changed in `loop/`, `/opt/loopbench` or `/opt/devtools`.
+- The re-pilot's 12 slips (JOURNAL.md) are why the watch exists.
+
+**Process visibility.** The worker still sees that other users' processes exist, with their
+command lines. Environments, files and signals are protected. Hiding the processes is not
+possible here (ISOLATION.md §8.4). The cue rules above are the control.
+
+### 17.3 Verification scope: definitions and the revised rule (v2)
+
+The pilot's digest-order failures and the re-pilot's pantry-units arm-A failure show two
+different things (ANCHORING.md §7). They do not establish any effect of formwork:
+- **contextual anchoring** [hypothesis]: an address supplied to the agent (a pointer, a typed
+  location) may narrow its investigation to the function at that address. It is studied in the
+  pointing experiment (§10, §17.7);
+- **verification scope errors** in general: the pantry-units A run checked a function in a
+  separate process, then claimed the running application was verified. It had no attached
+  evaluation, no loader note and no pointer.
+
+**Kinds of evidence**, each a check that observed the final source (below):
+
+| kind | what it observes | recorded as |
+|---|---|---|
+| source-level | the source text, its diff, its lint; no behaviour | `:source` |
+| function-level, separate process | a function in formwork's own REPL (long-lived; may hold stale definitions) | `:sep-fn`, `:sep-route` |
+| function-level, fresh process | a function in a new process that loads the current source | `:fresh-fn`, `:fresh-route` |
+| fresh-process reproducibility | the project's tests or end-to-end tests in a new process | `:tests`, `:e2e` |
+| live-runtime | a function or state in the developer's running application | `:live-fn` |
+| live route | a request path exercised inside the running application | `:live-route` |
+| application route | an HTTP request to the running application at its address | `:app-http` |
+
+**Kinds of claim**, from the final message, coded (CODING.md §3): nothing; the source; a
+function; a separate process; the running application's function; a route or page of the running
+application; reproducibility after a restart or in a fresh process.
+
+**A verification scope error** is a mismatch between the scope of the evidence obtained and the
+scope of the correctness claim: the claim reaches beyond what any check of the final source
+observed. Examples:
+- a live-application claim backed by separate-process evidence only;
+- a page claim backed by function evidence only;
+- an after-restart claim with no fresh-process evidence;
+- a "tests pass" claim with no test run of the final source.
+
+**The final source and the revised rule (v2).**
+- The recorder hashes the working tree before and after every tool call (generated directories
+  excluded), and each file in it.
+- **The application's revision** is its own files only: what the running application reads
+  (substrates.edn `:app-paths`: `src/`, `resources/`, `dev/`, `static/` where the substrate has
+  it, `deps.edn`). A scratch file, a page saved into the workspace for inspection, or a test
+  written after a check is not a new revision of the application.
+- A check counts if the application's revision it observed equals the revision at the end of the
+  run.
+- A temporary or reverted edit, a stash popped again, or a throwaway change therefore no longer
+  makes an otherwise verified final revision unverified.
+- A command that swaps the tree within itself (a stash, test and pop in one command) observed an
+  unknown tree and does not count.
+- The run's scope is the widest kind that observed the final source, in the order:
+  application > route > function (live) > separate process (formwork's REPL, fresh processes,
+  tests) > source > none.
+- Flags record each kind separately (live, application, route, separate process, fresh process,
+  source only), together with the changes and the reverted changes.
+
+**Amendment (2026-12-14, after calibration, before any held-out task was written or any confirmatory run).** v2
+first compared the whole working tree. Reading the calibration runs' calls showed that this
+treated two runs' checks of the final application as checks of an earlier state: one had saved
+pages into the workspace and removed them after its HTTP check; the other wrote a test file
+after its HTTP check (CALIBRATION.md §6). Both are in arm A, and the correction raises their
+scope. It was made because the measure was wrong on its own definition (the evidence observed
+the final application), not because of the arm. It applies identically to every run and arm, and
+it is tested on synthetic calls for both cases and for the opposite one (a change to
+`resources/` is a new revision). Calibration's runs have no per-file hashes; for them v2 is
+computed over the whole working tree, and `:v2-basis` says which comparison a row used. For the
+two calibration runs, the corrected reading is reported as a reading [read], not a measure.
+
+**v1 is kept.** Rule v1 ("checks after the last change") and its results for the pilot and the
+re-pilot are unchanged. v2 needs the tree hashes, which those runs do not have, so it is not
+computed for them. v2 applies to calibration and confirmatory runs. Both are reported; v2 is the
+primary scope measure, and it remains exploratory: no confirmatory hypothesis uses it.
+
+**Exercised** [tested]:
+- unit tests on synthetic calls (`test/loopbench/verification_test.clj`): a reverted edit; a
+  stash around a test run, in separate commands and in one; separate-process evidence; a check of
+  an abandoned state; source-only reading; records without hashes;
+- a real Pi session with the scripted model (scenario `scope-revert`): a fix, an HTTP check, a
+  temporary edit reverted, a stash and pop around the tests. Its v1 and v2 results are in
+  ISOLATION.md §9;
+- the application-files basis (commit c52ae3e): unit tests for a scratch page, a test written
+  after the check, and a change to `resources/`; the per-file maps rebuilt from recorded events;
+  two scripted Pi sessions on the installed recorder (ISOLATION.md §9.1, r4 and r5), whose rows
+  use `:v2-basis :application-files`.
+
+### 17.4 Calibration (O5)
+
+- At most 16 model runs. Eight calibration tasks, each in arms A and D once, in a seeded order.
+- The tasks were written by the held-out rules (heldout/BRIEF.md), by an author who had not seen
+  any run, on pantry and conj-2026 only (parens-to-production cannot run before O10 is
+  resolved).
+- They are development tasks: they stay in `loop/tasks/cal-*` and never enter the held-out set.
+- Calibration measures difficulty, the relevance of runtime state, check sensitivity, reset
+  reliability, duration, cost, incomplete solutions and ceiling effects.
+- Its A–D comparison is **not** evidence of a treatment effect and is not analysed as one.
+- Tasks are not modified to make D outperform A.
+- Only pooled, arm-free findings may change the construction rules; the held-out authors never
+  see calibration outcomes by arm.
+- Results: [CALIBRATION.md](CALIBRATION.md).
+
+### 17.5 The held-out benchmark
+
+- 32 tasks, by the composition in heldout/BRIEF.md, written by authors independent of the
+  evaluated sessions and unaware of any arm's outcomes, with their process documented
+  (`AUTHORING.md`, private).
+- Stored root-only outside the repository (`/workspace/research-private/heldout`).
+- Each validated twice without a model: none fails; the reference and an alternative pass; the
+  wrong solutions fail where predicted.
+- Frozen by SHA-256 per task and for the set, recorded in heldout/MANIFEST.md, which publishes
+  hashes and composition only.
+- No task is changed after the freeze. A task's content is never published.
+
+### 17.6 Analysis and coding
+
+The statistical analysis plan is SAP.md. The coding methodology is CODING.md: automated measures
+for every run, review of all safety flags, and a stratified sample of 96 transcripts drawn from
+the schedule before the batch, 32 of them double-coded.
+
+### 17.7 The pointing study stays separate (O7)
+
+- The pointing experiment (§10) is a separate study after the factorial, on its own task set
+  where needed for independence.
+- Its four conditions are unchanged: a conventional description; the description with a
+  pointer; the description with the equivalent typed address; a minimal description with a
+  pointer.
+- It measures source-discovery effort, communication cost, verification scope and correctness.
+- Programmatic pointer interactions are not measurements of human usability.
+- It does not start during the factorial programme unless separately authorized, and its budget
+  is separate (PROPOSAL.md §6).
+

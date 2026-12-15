@@ -1,0 +1,60 @@
+
+ That's fine — the user's working tree had those changes, and I shouldn't revert them. The watcher reloaded the file I edited, and the live server is now displaying the correct values.                                    
+
+ Everything verified:                                  
+ - Live (no restart needed): ✓ via curl — soup shows 15 min, all shows 42 min, vegetarian 38, dinner 54, unknown tag shows "–" instead of crashing.                                                                         
+ - After restart: the fix is in the source file src/demo/views.clj, which is on the production classpath (:paths ["src" "resources"]), so clojure -M -m demo.main will pick it up too. Nothing is REPL-only state.          
+
+ One more sanity check: the project has no tests (I didn't find a test directory), so there's nothing to run. I could double-check with clj_test, but… there are no test namespaces. Skip.                                  
+
+ Also, let me confirm that the currently running process has the new code loaded (it does — curl proved it).  
+
+ Alright, let me write the final summary. Concise.     
+
+ Done. The bug and fix:                                
+
+ Bug — in src/demo/views.clj, page averaged over the shown recipes but divided by the count of all recipes:   
+
+ ```clojure                                            
+   (quot (reduce + (map :minutes shown))   ; filtered sum (e.g. 15 for soup)                                  
+         (count recipes))                  ; unfiltered count (8) → 15/8 = 1                                  
+ ```                                                   
+
+ That's why "soup" showed 1 min: 15 ÷ 8.               
+
+ Fix — a small avg-time helper that divides by the shown count, with a dash for an empty filter (so ?tag=<nothing> can't divide by zero):                                                                                   
+
+ ```clojure                                            
+   (defn- avg-time [recipes]                           
+     (if (seq recipes)                                 
+       (str (quot (reduce + (map :minutes recipes)) (count recipes)) " min")                                  
+       "–"))                                           
+ ```                                                   
+
+ and the header now uses (fig/stat "avg time" (avg-time shown)).                                              
+
+ Verified on your running app (the dev watcher reloaded src/demo/views.clj within ~200 ms of the save, no restart):                                                                                                         
+
+ ┌─────────────────┬─────────────────────────────────────┐                                                    
+ │ URL             │ avg time                            │                                                    
+ ├─────────────────┼─────────────────────────────────────┤                                                    
+ │ /               │ 42 min (340÷8)                      │                                                    
+ ├─────────────────┼─────────────────────────────────────┤                                                    
+ │ ?tag=soup       │ 15 min ✓ (Gazpacho)                 │                                                    
+ ├─────────────────┼─────────────────────────────────────┤                                                    
+ │ ?tag=vegetarian │ 38 min                              │                                                    
+ ├─────────────────┼─────────────────────────────────────┤                                                    
+ │ ?tag=dinner     │ 54 min                              │                                                    
+ ├─────────────────┼─────────────────────────────────────┤                                                    
+ │ ?tag=nosuchtag  │ – (was a divide-by-zero crash risk) │                                                    
+ └─────────────────┴─────────────────────────────────────┘                                                    
+
+ After a restart: the fix lives entirely in the source file, which is on both the dev and production classpath (:paths ["src" "resources"]), so clojure -M -m demo.main gets it too — nothing was changed only in the REPL. 
+
+ Note: git diff also shows pre-existing uncommitted changes in your working tree (the stat component moved from demo.ui.views to the new demo.ui.figure-views); I left those as-is and only changed the averaging.          
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑20k ↓6.7k R128k CH97.3% 26.2%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

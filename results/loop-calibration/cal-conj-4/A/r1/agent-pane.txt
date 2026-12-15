@@ -1,0 +1,60 @@
+ time)</dt><dd[^>]*>[^<]*'; echo "--- vegetarian:"; curl -s "http://localhost:8080/?tag=vegetarian" | grep -oE '(recipes|avg time)</dt><dd[^>]*>[^<]*'                                                                      
+
+ ... (4 earlier lines, ctrl+o to expand)               
+ recipes</dt><dd data-name="dd" data-src="demo/ui/figure_views.clj:9:4">8                                     
+ avg time</dt><dd data-name="dd" data-src="demo/ui/figure_views.clj:9:4">42 min                               
+ --- vegetarian:                                       
+ recipes</dt><dd data-name="dd" data-src="demo/ui/figure_views.clj:9:4">5                                     
+ avg time</dt><dd data-name="dd" data-src="demo/ui/figure_views.clj:9:4">38 min                               
+
+ Took 2.1s                                             
+
+
+ The running server has been reloaded (no restart needed): soup → 15 min (Gazpacho), all → 42 min (339/8 = 42.375 → 42), vegetarian → 5 recipes: Shakshuka 30, Ratatouille 60, Risotto 45, Gazpacho 15, Chana Masala 40 =   
+ 190/5 = 38. Correct.                                  
+
+ Also verified persistence after restart — the fix is in the source file, so it'll persist after restart. There might be tests, so should I run the tests? Let me check if tests exist. There's no test directory in src.   
+ The test target for clj_test might not exist. Let me check the git diff and wrap this up. Also, verify the final file contents once.                                                                                       
+
+ All verified. The fix is live without a restart, and the math checks out everywhere:                         
+
+ - soup → 1 recipe, 15 min (Gazpacho) ✓                
+ - all → 8 recipes, (30+25+60+35+45+90+15+40)/8 = 42 min ✓                                                    
+ - vegetarian → 5 recipes, (30+60+45+15+40)/5 = 38 min ✓                                                      
+
+ What was wrong                                        
+
+ In src/demo/views.clj, the page function computed the header's "avg time" as:                                
+
+ ```clojure                                            
+   (quot (reduce + (map :minutes shown)) (count recipes))                                                     
+ ```                                                   
+
+ The numerator averaged over the filtered recipes (shown), but the denominator counted all recipes. With ?tag=soup that was 15 ÷ 8 = 1 min. The recipe count next to it correctly used (count shown), which is why the two  
+ disagreed.                                            
+
+ The fix                                               
+
+ src/demo/views.clj now computes the average entirely over shown:                                             
+
+ ```clojure                                            
+   avg-time (if (seq shown)                            
+              (quot (reduce + (map :minutes shown)) (count shown))                                            
+              0)                                       
+   ...                                                 
+   (fig/stat "avg time" (str avg-time " min"))         
+ ```                                                   
+
+ The if guard also keeps an unknown tag from dividing by zero (previously impossible, since the old denominator was never empty).                                                                                           
+
+ Why it satisfies both requirements                    
+
+ - Without a restart: the running app is the dev REPL process, and dev.watcher's polling thread (every 200 ms) reloaded the changed demo.views namespace into it automatically — confirmed above by curl against the        
+   already-running server on port 8080.                
+ - After a restart: the change is in the source file itself, so any fresh start ((start!) or clojure -M -m demo.main) picks it up.                                                                                          
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑11k ↓4.0k R73k CH98.7% 15.0%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

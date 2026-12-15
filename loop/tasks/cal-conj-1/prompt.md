@@ -1,0 +1,1 @@
+I'm keeping a new recipe as a draft until it's ready, but it already shows on the site: not as a card, but the recipe count went up to 9, the average time changed, there are "dessert" and "baking" filters that lead to nothing, and the draft even became the recipe of the day. Drafts should stay out of everything until I take the mark off. I still want to see them with ?preview=1.

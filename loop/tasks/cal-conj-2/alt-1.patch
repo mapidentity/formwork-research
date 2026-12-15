@@ -1,0 +1,65 @@
+diff --git a/src/demo/main.clj b/src/demo/main.clj
+index 9919d8e..8a216d8 100644
+--- a/src/demo/main.clj
++++ b/src/demo/main.clj
+@@ -45,22 +45,22 @@
+     (second (re-find (re-pattern (str name "=([^&]+)")) qs))))
+ 
+ (defn find-recipe
+-  "The recipe called `name`, or nil."
+-  [recipes name]
+-  (first (filter #(= name (:name %)) recipes)))
++  "The recipe whose name makes the path segment `slug`, or nil."
++  [recipes slug]
++  (first (filter #(= slug (views/slug (:name %))) recipes)))
+ 
+ (def ^:private not-found
+   {:status 404 :headers {"Content-Type" "text/plain"} :body "not found"})
+ 
+ (defn app
+   "Main handler for web requests: the recipe list at /, a recipe's own page
+-  at /recipe?name=…"
++  at /recipe/<slug>"
+   [req]
+-  (case (:uri req)
++  (case (if (.startsWith ^String (:uri req) "/recipe/") "/recipe/" (:uri req))
+     "/" {:status 200
+          :headers {"Content-Type" "text/html; charset=utf-8"}
+          :body (views/layout (views/page recipes (query-param req "tag")))}
+-    "/recipe" (if-let [r (find-recipe recipes (query-param req "name"))]
++    "/recipe/" (if-let [r (find-recipe recipes (subs (:uri req) (count "/recipe/")))]
+                 {:status 200
+                  :headers {"Content-Type" "text/html; charset=utf-8"}
+                  :body (views/layout (views/recipe-page r))}
+diff --git a/src/demo/views.clj b/src/demo/views.clj
+index d9e2f6c..6a845ca 100644
+--- a/src/demo/views.clj
++++ b/src/demo/views.clj
+@@ -5,8 +5,18 @@
+   (:require
+     [clojure.java.io :as io]
+     [demo.ui.views :as ui]
++    [clojure.string :as str]
+     [hiccup2.core :as h]))
+ 
++(defn slug
++  "A recipe name as a plain path segment: \"Crème Brûlée\" -> \"creme-brulee\"."
++  [name]
++  (-> (java.text.Normalizer/normalize name java.text.Normalizer$Form/NFD)
++      (str/replace #"\p{M}" "")
++      str/lower-case
++      (str/replace #"[^a-z0-9]+" "-")
++      (str/replace #"^-|-$" "")))
++
+ (defn recipe-card
+   "A recipe as a card: photo, name (a link to the recipe's page, with a NEW
+   badge, and a spicy badge for hot ones), description, rating and
+@@ -15,7 +25,7 @@
+   [:article.card
+    (ui/photo r)
+    [:div.card-body
+-    [:h2 [:a.recipe-link {:href (str "/recipe?name=" name)} name]
++    [:h2 [:a.recipe-link {:href (str "/recipe/" (slug name))} name]
+      (when new?
+        [:span.badge "NEW"])
+      (when-let [t (some #{"spicy"} tags)]

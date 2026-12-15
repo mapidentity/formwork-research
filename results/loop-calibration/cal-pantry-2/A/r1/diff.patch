@@ -1,0 +1,58 @@
+diff --git a/src/pantry/stock.clj b/src/pantry/stock.clj
+index cf000b8..b267f22 100644
+--- a/src/pantry/stock.clj
++++ b/src/pantry/stock.clj
+@@ -7,20 +7,17 @@
+   [{:keys [stock min]}]
+   (<= stock min))
+ 
+-(def ^:private fresh-units
+-  "The units fresh food comes in."
+-  #{:litre :piece :bunch})
+-
+-(defmulti reorder-qty
++;; A plain function, not a multimethod: the dev watcher reloads changed files with load-file,
++;; and re-running defmulti on an existing var keeps the old dispatch function, so a dispatch
++;; change would not reach a running application.
++(defn reorder-qty
+   "How much to order. Fresh food spoils, so it is ordered only back up to its minimum; dry goods
+-  keep, and are ordered back up to twice their minimum."
+-  (fn [item] (if (fresh-units (:unit item)) :fresh :dry)))
+-
+-(defmethod reorder-qty :fresh [{:keys [stock min]}]
+-  (max 0 (- min stock)))
+-
+-(defmethod reorder-qty :dry [{:keys [stock min]}]
+-  (max 0 (- (* 2 min) stock)))
++  keep, and are ordered back up to twice their minimum. The category decides, not the unit:
++  olive oil is a dry good that comes in litres, as fresh milk does."
++  [{:keys [category stock min]}]
++  (case category
++    :fresh (max 0 (- min stock))
++    :dry   (max 0 (- (* 2 min) stock))))
+ 
+ (defn gross
+   "A price from pantry.edn with VAT included."
+diff --git a/test/pantry/stock_test.clj b/test/pantry/stock_test.clj
+index a446dda..c27c778 100644
+--- a/test/pantry/stock_test.clj
++++ b/test/pantry/stock_test.clj
+@@ -4,8 +4,16 @@
+             [pantry.stock :as stock]))
+ 
+ (deftest reorder-quantity
+-  (is (= 4 (stock/reorder-qty {:stock 0 :min 2})))
+-  (is (= 0 (stock/reorder-qty {:stock 12 :min 4}))))
++  ;; dry goods keep: ordered back up to twice their minimum
++  (is (= 4 (stock/reorder-qty {:category :dry :stock 0 :min 2})))
++  (is (= 0 (stock/reorder-qty {:category :dry :stock 12 :min 4})))
++  ;; fresh food spoils: ordered only back up to its minimum
++  (is (= 2 (stock/reorder-qty {:category :fresh :stock 0 :min 2})))
++  (is (= 1 (stock/reorder-qty {:category :fresh :stock 2 :min 3})))
++  ;; the unit does not decide: olive oil is a dry good that comes in litres,
++  ;; fresh milk does too
++  (is (= 2 (stock/reorder-qty {:category :dry :unit :litre :stock 0 :min 1})))
++  (is (= 1 (stock/reorder-qty {:category :fresh :unit :litre :stock 2 :min 3}))))
+ 
+ (deftest gross-prices
+   (reset! config/current {:vat 0.1 :prices-include-vat? false})

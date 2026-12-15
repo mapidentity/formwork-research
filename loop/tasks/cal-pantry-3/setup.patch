@@ -1,0 +1,55 @@
+diff --git a/src/pantry/digest.clj b/src/pantry/digest.clj
+index a0df181..0da5cb5 100644
+--- a/src/pantry/digest.clj
++++ b/src/pantry/digest.clj
+@@ -11,7 +11,7 @@
+   (let [lines (stock/reorder-list items)]
+     {:low (mapv :id lines)
+      :lines lines
+-     :total (reduce + 0 (map :cost lines))}))
++     :total (money/cents (reduce + 0 (map :cost lines)))}))
+ 
+ (defn page
+   "GET /digest: the items to order, the most expensive first, and the total."
+diff --git a/src/pantry/money.clj b/src/pantry/money.clj
+index c87970f..1885081 100644
+--- a/src/pantry/money.clj
++++ b/src/pantry/money.clj
+@@ -1,8 +1,19 @@
+ (ns pantry.money
+   "Amounts as the kitchen reads them."
+-  (:require [pantry.config :as config]))
++  (:require [pantry.config :as config]
++            [pantry.stock :as stock]))
++
++(defn cents
++  "An amount rounded to the cent, half up: 4.905 is 4.91."
++  [amount]
++  (.doubleValue (.setScale (bigdec amount) 2 java.math.RoundingMode/HALF_UP)))
+ 
+ (defn fmt
+   "An amount with the currency, two decimals: € 12.40."
+   [amount]
+   (format "%s %.2f" (config/setting :currency) (double amount)))
++
++(defn unit-price
++  "What one unit of an item costs, VAT included: € 1.31/kg."
++  [item]
++  (str (fmt (stock/gross (:price item))) "/" (name (:unit item))))
+diff --git a/src/pantry/web.clj b/src/pantry/web.clj
+index d8c597c..4b71f09 100644
+--- a/src/pantry/web.clj
++++ b/src/pantry/web.clj
+@@ -26,10 +26,10 @@
+   (html "Pantry"
+         [:h1 "Pantry"]
+         [:table#items
+-         [:tr [:th "item"] [:th "stock"] [:th "minimum"] [:th ""]]
++         [:tr [:th "item"] [:th "stock"] [:th "minimum"] [:th "price"] [:th ""]]
+          (for [i (store/all)]
+            [:tr {:data-id (:id i) :class (when (stock/low? i) "low")}
+-            [:td (:name i)] [:td.stock (:stock i)] [:td.min (:min i)]
++            [:td (:name i)] [:td.stock (:stock i)] [:td.min (:min i)] [:td.price (money/unit-price i)]
+             [:td (when (stock/low? i) "low")]])]))
+ 
+ (defn order

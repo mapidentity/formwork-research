@@ -1,0 +1,57 @@
+diff --git a/src/demo/main.clj b/src/demo/main.clj
+index 9919d8e..0f2c670 100644
+--- a/src/demo/main.clj
++++ b/src/demo/main.clj
+@@ -2,7 +2,8 @@
+   "Application entrypoint. Start the webserver from this namespace."
+   (:require
+     [demo.views :as views]
+-    [org.httpkit.server :as http]))
++    [org.httpkit.server :as http])
++  (:import (java.net URLDecoder)))
+ 
+ (def recipes
+   "Some (static) example data. A real app would get this from a database."
+@@ -38,11 +39,15 @@
+     :tags ["dinner" "vegetarian"] :minutes 35 :serves 4 :level 1 :stars 4}])
+ 
+ (defn- query-param
+-  "The value of ?name=… from the request, or nil.
++  "The value of ?name=… from the request, URL-decoded, or nil.
++   The browser percent-encodes the name in the href (and URLEncoder in the
++   view writes spaces as +), so decoding here is what makes names with
++   spaces, & or non-ASCII characters findable.
+    For a real app you'd probably use the ring library for this."
+   [req name]
+   (when-let [qs (:query-string req)]
+-    (second (re-find (re-pattern (str name "=([^&]+)")) qs))))
++    (when-let [m (re-find (re-pattern (str name "=([^&]+)")) qs)]
++      (URLDecoder/decode (second m) "UTF-8"))))
+ 
+ (defn find-recipe
+   "The recipe called `name`, or nil."
+diff --git a/src/demo/views.clj b/src/demo/views.clj
+index d9e2f6c..cdd7a29 100644
+--- a/src/demo/views.clj
++++ b/src/demo/views.clj
+@@ -5,7 +5,8 @@
+   (:require
+     [clojure.java.io :as io]
+     [demo.ui.views :as ui]
+-    [hiccup2.core :as h]))
++    [hiccup2.core :as h])
++  (:import (java.net URLEncoder)))
+ 
+ (defn recipe-card
+   "A recipe as a card: photo, name (a link to the recipe's page, with a NEW
+@@ -15,7 +16,9 @@
+   [:article.card
+    (ui/photo r)
+    [:div.card-body
+-    [:h2 [:a.recipe-link {:href (str "/recipe?name=" name)} name]
++    ;; The name is URL-encoded so names with spaces, & or non-ASCII chars
++    ;; survive the round trip through the query string; demo.main decodes it.
++    [:h2 [:a.recipe-link {:href (str "/recipe?name=" (URLEncoder/encode name "UTF-8"))} name]
+      (when new?
+        [:span.badge "NEW"])
+      (when-let [t (some #{"spicy"} tags)]

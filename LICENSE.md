@@ -5,13 +5,23 @@ material that keeps its own. No license here applies to anything the project doe
 
 | what | where | license |
 |---|---|---|
-| **Research materials**: the report, the product proposal, the journal, the prior-art studies, the research brief, the methodology and task documentation, the experimental results (traces, diffs, test output, tables), the evaluation-prediction dataset | `report/`, `journal/`, `research/`, `results/`, `RESEARCH.md`, `README.md`, `MIGRATION.md`, `bench/README.md`, `bench/TASKS.md`, `training/README.md`, `bench/datasets/clj-semantics.jsonl`, `bench/datasets/src/` | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
-| **Research software**: the benchmark harness, runners, sandbox, analysis scripts, task projects with their tests and reference solutions, edit items, the training pipeline, the research-era formwork implementation, the development container | `bench/` (except the documents and datasets named in the other rows), `training/` (code), `formwork/`, `.devcontainer/` | [MIT](LICENSES/MIT.txt) |
+| **Research materials**: the report, the product proposal, the journal, the prior-art studies, the research brief, the methodology and task documentation, the experimental results (traces, diffs, test output, tables), the evaluation-prediction dataset | `report/`, `journal/`, `research/`, `results/`, `RESEARCH.md`, `README.md`, `MIGRATION.md`, `bench/README.md`, `bench/TASKS.md`, `training/README.md`, `bench/datasets/clj-semantics.jsonl`, `bench/datasets/src/`; the live-loop programme's documents: `loop/*.md`, `loop/heldout/*.md`, `loop/analysis/*.md`, `loop/tasks/*.md` | [CC BY 4.0](LICENSES/CC-BY-4.0.txt) |
+| **Research software**: the benchmark harness, runners, sandbox, analysis scripts, task projects with their tests and reference solutions, edit items, the training pipeline, the research-era formwork implementation, the development container | `bench/` (except the documents and datasets named in the other rows), `training/` (code), `formwork/`, `.devcontainer/`; the live-loop programme's harness, sandbox, scripts, analysis code, tests, the pantry fixture and the development and calibration tasks (`loop/`, except its documents and the third-party material below) | [MIT](LICENSES/MIT.txt) |
 | **Third-party datasets**: HumanEval and MBPP translated to Clojure by MultiPL-E, and the copies with repaired prompts derived from them | `bench/datasets/humaneval-clj*.jsonl`, `bench/datasets/mbpp-clj*.jsonl` | their own terms: see [bench/datasets/NOTICE.md](bench/datasets/NOTICE.md) |
 
 Copyright (c) 2026 mapidentity, for the original work in both rows.
 
 ## Third-party material inside the original work
+
+- **The live-loop programme's substrates.** conj-2026 and parens-to-production are third-party
+  projects under the MIT License, used at the commits named in `loop/substrates.edn`. Their
+  copyright notices are in their own repositories. The repository does not include their source
+  trees, but parts of their code appear in:
+  - the tasks' patches (context lines);
+  - the results (agents' tool output and diffs).
+
+  That code stays under its own license and notices. The live-loop results also contain text
+  from Pi (MIT) and from formwork (MIT, this project's).
 
 - **Experimental traces** in `results/` contain text produced by the tools the experiments ran:
   Pi's system prompt and tool descriptions (MIT), clojure-mcp's tool descriptions and output

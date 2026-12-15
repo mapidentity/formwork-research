@@ -1,0 +1,152 @@
+diff --git a/README.md b/README.md
+index ccc55e0..b42c70e 100644
+--- a/README.md
++++ b/README.md
+@@ -9,7 +9,8 @@ clojure -M:dev:nrepl          # REPL server; then, in it:
+ clojure -M:test               # the tests
+ ```
+ 
+-Pages: `/` (items, low ones marked), `/order` (what to reorder, with costs), `/digest`.
++Pages: `/` (items, low ones marked), `/order` (what to reorder, with costs), `/digest`,
++`/screen` (the kitchen screen: how many days each item lasts).
+ Kitchen actions: `POST /use?id=eggs&qty=2`, `POST /deliver?id=milk&qty=6`.
+ Settings: `resources/config.edn`; a profile (`PANTRY_PROFILE=shop`) adds
+ `resources/profiles/shop.edn` on top.
+diff --git a/resources/pantry.edn b/resources/pantry.edn
+index 41b1dc0..b0acc51 100644
+--- a/resources/pantry.edn
++++ b/resources/pantry.edn
+@@ -1,8 +1,9 @@
+-;; The pantry at opening time. :stock and :min are in :unit; :price is per unit.
+-[{:id "flour" :name "Flour"     :category :dry   :unit :kg     :stock 5  :min 5  :price 1.20}
+- {:id "rice"  :name "Rice"      :category :dry   :unit :kg     :stock 12 :min 4  :price 2.10}
+- {:id "eggs"  :name "Eggs"      :category :fresh :unit :piece  :stock 6  :min 12 :price 0.25}
+- {:id "milk"  :name "Milk"      :category :fresh :unit :litre  :stock 2  :min 3  :price 1.05}
+- {:id "oil"   :name "Olive oil" :category :dry   :unit :litre  :stock 3  :min 1  :price 8.50}
+- {:id "salt"  :name "Salt"      :category :dry   :unit :kg     :stock 3  :min 1  :price 0.60}
+- {:id "basil" :name "Basil"     :category :fresh :unit :bunch  :stock 0  :min 2  :price 1.80}]
++;; The pantry at opening time. :stock, :min and :daily (the usual use per day) are in :unit;
++;; :price is per unit.
++[{:id "flour" :name "Flour"     :category :dry   :unit :kg     :stock 5  :min 5  :price 1.20 :daily 1}
++ {:id "rice"  :name "Rice"      :category :dry   :unit :kg     :stock 12 :min 4  :price 2.10 :daily 2}
++ {:id "eggs"  :name "Eggs"      :category :fresh :unit :piece  :stock 6  :min 12 :price 0.25 :daily 3}
++ {:id "milk"  :name "Milk"      :category :fresh :unit :litre  :stock 2  :min 3  :price 1.05 :daily 1}
++ {:id "oil"   :name "Olive oil" :category :dry   :unit :litre  :stock 3  :min 1  :price 8.50 :daily 0.25}
++ {:id "salt"  :name "Salt"      :category :dry   :unit :kg     :stock 3  :min 1  :price 0.60 :daily 0.5}
++ {:id "basil" :name "Basil"     :category :fresh :unit :bunch  :stock 0  :min 2  :price 1.80 :daily 1}]
+diff --git a/src/pantry/screen.clj b/src/pantry/screen.clj
+new file mode 100644
+index 0000000..6a43993
+--- /dev/null
++++ b/src/pantry/screen.clj
+@@ -0,0 +1,35 @@
++(ns pantry.screen
++  "The kitchen screen (GET /screen): how many days each item lasts at its usual daily use. The
++  screen in the kitchen reloads every second, so its lines are prepared in the background: every
++  two seconds, the lines of the items whose stock changed are made again."
++  (:require [pantry.stock :as stock]
++            [pantry.store :as store]))
++
++(defonce ^{:doc "id -> the item's line on the screen."} lines (atom (sorted-map)))
++
++(defonce ^{:private true :doc "id -> the stock the item's line was made for."} made-for (atom {}))
++
++(defn line
++  "An item's line on the screen."
++  [item]
++  {:id (:id item) :name (:name item) :stock (:stock item) :unit (:unit item)
++   :days (stock/days-left item)})
++
++(defn refresh!
++  "Makes the lines of the items whose stock changed since their line was made."
++  []
++  (doseq [item (store/all)
++          :when (not= (:stock item) (get @made-for (:id item)))]
++    (swap! lines assoc (:id item) (line item))
++    (swap! made-for assoc (:id item) (:stock item))))
++
++(defonce ^:private worker (atom nil))
++
++(defn start!
++  "Starts preparing the lines in the background (once)."
++  []
++  (when-not @worker
++    (reset! worker (future
++                     (while true
++                       (try (refresh!) (catch Throwable t (println "screen:" (.getMessage t))))
++                       (Thread/sleep 2000))))))
+diff --git a/src/pantry/stock.clj b/src/pantry/stock.clj
+index 62d4ca2..ac7367f 100644
+--- a/src/pantry/stock.clj
++++ b/src/pantry/stock.clj
+@@ -30,3 +30,8 @@
+   "The lines to order, for the low items among `items`."
+   [items]
+   (->> items (filter low?) (map reorder-line) (filter (comp pos? :qty))))
++
++(defn days-left
++  "How many whole days the stock lasts at the item's usual daily use."
++  [{:keys [stock min daily]}]
++  (max 0 (long (Math/floor (/ (- stock min) daily)))))
+diff --git a/src/pantry/system.clj b/src/pantry/system.clj
+index cb2550c..a00ea91 100644
+--- a/src/pantry/system.clj
++++ b/src/pantry/system.clj
+@@ -2,17 +2,19 @@
+   "Starting and stopping the application."
+   (:require [org.httpkit.server :as http]
+             [pantry.config :as config]
++            [pantry.screen :as screen]
+             [pantry.store :as store]
+             [pantry.web :as web]))
+ 
+ (defonce ^{:doc "http-kit's stop function while the server runs."} server (atom nil))
+ 
+ (defn start!
+-  "Reads the settings, fills the pantry with the opening stock, and serves on the configured port."
++  "Reads the settings, fills the pantry with the opening stock, starts preparing the kitchen\n  screen, and serves on the configured port."
+   []
+   (when-not @server
+     (config/init!)
+     (store/seed!)
++    (screen/start!)
+     (reset! server (http/run-server #'web/handler {:ip "127.0.0.1" :port (config/setting :port)}))
+     (println (str "pantry on http://127.0.0.1:" (config/setting :port)
+                   (when-let [p (config/setting :profile)] (str " (profile " p ")"))))))
+diff --git a/src/pantry/web.clj b/src/pantry/web.clj
+index d8c597c..b10b4ce 100644
+--- a/src/pantry/web.clj
++++ b/src/pantry/web.clj
+@@ -4,6 +4,7 @@
+             [hiccup2.core :as h]
+             [pantry.digest :as digest]
+             [pantry.money :as money]
++            [pantry.screen :as screen]
+             [pantry.stock :as stock]
+             [pantry.store :as store]))
+ 
+@@ -43,6 +44,16 @@
+              [:tr {:data-id (:id l)} [:td (:name l)] [:td.qty (:qty l)] [:td.cost (money/fmt (:cost l))]])]
+           [:p "Total: " [:span#total (money/fmt (reduce + 0 (map :cost lines)))]])))
+ 
++(defn kitchen-screen
++  "GET /screen: how long each item lasts, as prepared in the background."
++  [_req]
++  (html "Kitchen screen"
++        [:h1 "How long it lasts"]
++        [:table#screen
++         [:tr [:th "item"] [:th "stock"] [:th "days"]]
++         (for [l (vals @screen/lines)]
++           [:tr {:data-id (:id l)} [:td (:name l)] [:td.stock (:stock l) " " (name (:unit l))] [:td.days (:days l)]])]))
++
+ (defn- kitchen-action
+   "POST /use?id=…&qty=… and POST /deliver?id=…&qty=…"
+   [f req]
+@@ -57,6 +68,7 @@
+   {[:get "/"] index
+    [:get "/order"] order
+    [:get "/digest"] digest/page
++   [:get "/screen"] kitchen-screen
+    [:post "/use"] (partial kitchen-action store/use!)
+    [:post "/deliver"] (partial kitchen-action store/deliver!)})
+ 

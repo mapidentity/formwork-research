@@ -1,0 +1,69 @@
+diff --git a/src/pantry/money.clj b/src/pantry/money.clj
+index 1885081..8d666d3 100644
+--- a/src/pantry/money.clj
++++ b/src/pantry/money.clj
+@@ -6,7 +6,7 @@
+ (defn cents
+   "An amount rounded to the cent, half up: 4.905 is 4.91."
+   [amount]
+-  (.doubleValue (.setScale (bigdec amount) 2 java.math.RoundingMode/HALF_UP)))
++  (stock/round-cent amount))
+ 
+ (defn fmt
+   "An amount with the currency, two decimals: € 12.40."
+diff --git a/src/pantry/stock.clj b/src/pantry/stock.clj
+index 62d4ca2..a1278ea 100644
+--- a/src/pantry/stock.clj
++++ b/src/pantry/stock.clj
+@@ -19,12 +19,19 @@
+     price
+     (* price (+ 1 (config/setting :vat)))))
+ 
++(defn round-cent
++  "An amount rounded to the cent, half up: 4.905 is 4.91."
++  [amount]
++  (.doubleValue (.setScale (bigdec amount) 2 java.math.RoundingMode/HALF_UP)))
++
+ (defn reorder-line
+-  "One line of the reorder list: the item, the quantity, and the cost with VAT."
++  "One line of the reorder list: the item, the quantity, and the cost with VAT.
++  The cost is rounded to the cent, the way the supplier bills each line; totals
++  are the sum of these rounded lines."
+   [item]
+   (let [qty (reorder-qty item)]
+     {:id (:id item) :name (:name item) :unit (:unit item) :qty qty
+-     :cost (* qty (gross (:price item)))}))
++     :cost (round-cent (* qty (gross (:price item))))}))
+ 
+ (defn reorder-list
+   "The lines to order, for the low items among `items`."
+diff --git a/src/pantry/web.clj b/src/pantry/web.clj
+index 4b71f09..9dbe0d3 100644
+--- a/src/pantry/web.clj
++++ b/src/pantry/web.clj
+@@ -41,7 +41,7 @@
+           [:table#order
+            (for [l lines]
+              [:tr {:data-id (:id l)} [:td (:name l)] [:td.qty (:qty l)] [:td.cost (money/fmt (:cost l))]])]
+-          [:p "Total: " [:span#total (money/fmt (reduce + 0 (map :cost lines)))]])))
++          [:p "Total: " [:span#total (money/fmt (money/cents (reduce + 0 (map :cost lines))))]])))
+ 
+ (defn- kitchen-action
+   "POST /use?id=…&qty=… and POST /deliver?id=…&qty=…"
+diff --git a/test/pantry/stock_test.clj b/test/pantry/stock_test.clj
+index a446dda..1a5be41 100644
+--- a/test/pantry/stock_test.clj
++++ b/test/pantry/stock_test.clj
+@@ -7,6 +7,12 @@
+   (is (= 4 (stock/reorder-qty {:stock 0 :min 2})))
+   (is (= 0 (stock/reorder-qty {:stock 12 :min 4}))))
+ 
++(deftest reorder-line-costs-are-rounded
++  ;; The supplier bills each line rounded to the cent; totals sum those lines.
++  (reset! config/current {:vat 0.09 :prices-include-vat? false})
++  ;; eggs: qty 18 at 0.25 -> 18 * 0.2725 = 4.905 -> 4.91, not 4.90
++  (is (= 4.91 (:cost (stock/reorder-line {:id "eggs" :stock 6 :min 12 :price 0.25})))))
++
+ (deftest gross-prices
+   (reset! config/current {:vat 0.1 :prices-include-vat? false})
+   (is (< (abs (- 2.2 (stock/gross 2.0))) 1e-9))

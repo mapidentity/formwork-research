@@ -1,0 +1,60 @@
+
+ All correct. Next, verify persistence after restart: the fix is in the source file, and since the watcher loaded it via load-file, a restart will freshly compile from source. Also, the test suite passes (already ran it 
+ — 3 tests, 9 assertions, all passing).                
+
+ Another sanity check: confirm that the source file on disk is the fixed version, and that the test run used it (already done — clj_test passed after the edit).                                                            
+
+ Also, should I double-check that the other pages aren't affected? days-left is only used in screen. No problem.                                                                                                            
+
+ Let me show the final state of the fixed function and wrap up. Also mention that the fix survives restarts (because it's in the source; a restart re-seeds and rebuilds the rows from scratch, and the background worker   
+ computes days using the fixed function).              
+
+ Clean up /tmp/nrepl_eval.py? It's in /tmp and harmless. Leave it (might be useful) — no, let's keep the workspace clean; it's outside the project so it's fine.                                                            
+
+ Final summary for the user.                           
+
+ All fixed and verified. The screen now shows the right numbers:                                              
+
+ ┌───────────┬──────────┬──────┬─────────────┐         
+ │ item      │ stock    │ days │ check       │         
+ ├───────────┼──────────┼──────┼─────────────┤         
+ │ Flour     │ 5 kg     │ 5    │ 5 ÷ 1/day ✓ │         
+ ├───────────┼──────────┼──────┼─────────────┤         
+ │ Rice      │ 12 kg    │ 6    │ 12 ÷ 2 ✓    │         
+ ├───────────┼──────────┼──────┼─────────────┤         
+ │ Eggs      │ 18 pcs   │ 6    │ 18 ÷ 3 ✓    │         
+ ├───────────┼──────────┼──────┼─────────────┤         
+ │ Milk      │ 1 litre  │ 1    │ 1 ÷ 1 ✓     │         
+ ├───────────┼──────────┼──────┼─────────────┤         
+ │ Olive oil │ 3 litres │ 12   │ 3 ÷ 0.25 ✓  │         
+ ├───────────┼──────────┼──────┼─────────────┤         
+ │ Salt      │ 3 kg     │ 6    │ 3 ÷ 0.5 ✓   │         
+ ├───────────┼──────────┼──────┼─────────────┤         
+ │ Basil     │ 0        │ 0    │ ✓           │         
+ └───────────┴──────────┴──────┴─────────────┘         
+
+ What was wrong: in src/pantry/stock.clj, days-left computed (stock − min) / daily, subtracting the item's minimum (the reorder threshold — stock that is never used). Flour's minimum equals its stock, hence 0 days.      
+
+ The fix (src/pantry/stock.clj):                       
+
+ ```clojure                                            
+   (defn days-left                                     
+     "How many whole days the stock lasts at the item's usual daily use."                                     
+     [{:keys [stock daily]}]                           
+     (max 0 (long (Math/floor (/ stock daily)))))      
+ ```                                                   
+
+ Also added a days-left test in test/pantry/stock_test.clj — all tests pass (9 assertions).                   
+
+ How it reached your running app, no restart:          
+ 1. The edit to stock.clj was picked up automatically by the app's file watcher (it polls src/ and reloads changed files) — confirmed the running process returns 5 for flour.                                              
+ 2. One extra step was needed: the screen memoizes each line by stock (made-for), and no stock had changed, so the old lines would have lingered. I connected to the app's nREPL (port 34855, the one its tmux session      
+    runs) and cleared that memo state, so the background worker rebuilt all 7 lines with the new code.        
+
+ After a restart: the fix lives in the source file, so a fresh start compiles it and the screen worker computes the days correctly from the start — nothing else needed.                                                    
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑34k ↓17k R469k CH99.8% 45.8%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

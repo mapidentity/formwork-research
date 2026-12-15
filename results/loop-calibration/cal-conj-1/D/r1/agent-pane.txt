@@ -1,0 +1,60 @@
+ - live-avg: "42 min" — need to verify this is the average excluding the draft. Recipes excluding the draft: Shakshuka 30, Pad Thai 25, Ratatouille 60, Okonomiyaki 35, Risotto 45, Tacos 90, Gazpacho 15, Chana 40 → total 
+   = 30+25+60+35+45+90+15+40 = 340. 340/8 = 42.5 → quot = 42. ✓ ("42 min")                                    
+ - draft-in-live?: false ✓ (Lemon Tart is not displayed)                                                      
+ - dessert/baking tags are gone ✓                      
+ - featured-is-draft?: false ✓ — but wait, my regex was checking whether "recipe of the day</div><article" was followed within 400 chars by "Lemon Tart". The featured card's markup might have the class attribute and     
+   such. cards-live is 9? Hmm — cards-live counts occurrences of "<article" in html-main = 9. But the grid should have 8 cards, plus 1 featured card = 9 <article tags total. ✓ Correct: featured (1 article) + 8 grid      
+   cards = 9 articles, and no Lemon Tart anywhere.     
+ - preview: count 9, cards 10 (featured + 9), has draft + DRAFT badge ✓.                                      
+
+ Wait — in preview mode, featured is still Pad Thai (the first new? one in list order — Lemon Tart is new? true and first, so in preview Lemon Tart becomes featured). Either way, no problem.                              
+
+ Also verifying the featured recipe in live mode: featured-is-draft? false means Lemon Tart is not within 400 chars after the featured label. Just to be safe, should I check what the featured one actually is? The regex  
+ might be fragile due to attribute ordering. Let me quickly check: in live, the featured should be Pad Thai (first new? in list order — Lemon Tart removed). Actually, should I check whether html-main contains "Pad Thai" 
+ right after the featured label, or more simply: check that the featured section contains "Pad Thai". Let me run another simple check… actually, the fact that "Lemon Tart" doesn't appear anywhere in html-main already    
+ proves that the draft is not featured. Good enough.   
+
+ Also confirmed that tag filters work: no links to dessert/baking. ✓                                          
+
+ After restart: this change is purely source-only, and -main loads the same source. No runtime state involved. Since recipes data is unchanged and views are computed at request time, restart is fine too.                 
+
+ One more thing: the user asked that the change "work there without a restart, and also after a restart" — the watcher has already reloaded it (confirmed in the header: "after its load of src/demo/views.clj"). And since 
+ it's a source change, it's preserved after a restart. 
+
+ Should I also run the tests? No test directory exists. Skip.                                                 
+
+ Let me show the final diff of the changes.            
+
+ Everything checks out in the live process. Here's the final state of the fix:                                
+
+
+ read ~/work/conj-2026/src/demo/views.clj:62-89        
+
+
+ Done. Summary:                                        
+
+ - Root cause: page was only excluding drafts from the grid, and was computing the tag list, stats, and featured slot from the raw recipes.                                                                                 
+ - Fix: Compute listed first, and derive tags, both stats, and featured from it. Added a divide-by-zero guard for the case where everything is a draft.                                                                     
+ - Live: The watcher reloaded src/demo/views.clj at 23:19:06 (no restart needed). Confirmed via live eval: count 8, avg 42 minutes, no Lemon Tart / dessert / baking anywhere, featured is not a draft. In preview, all 9   
+   items show with the DRAFT badge.                    
+ - After restart: Pure source change, no runtime state, so -main picks it up on startup.                      
+
+ Fixed. The problem was in demo.views/page (src/demo/views.clj): only the card grid filtered out drafts, while the tag list, the hero stats, and the "recipe of the day" slot were all computed from the raw recipes        
+ collection — so the draft leaked into the count (9), the average time, the dead "dessert"/"baking" filters, and even the featured slot.                                                                                    
+
+ The change — one list now feeds everything:           
+ - listed (drafts removed unless ?preview=1) is computed first, and tags, both stats (count, avg time) and featured all derive from it.                                                                                     
+ - Added a small divide-by-zero guard on the average, since excluding drafts can now in principle empty the list.                                                                                                           
+ - Updated the docstring to state drafts count for nothing until the mark is taken off.                       
+
+ Verified live, no restart: the dev watcher loaded your edit at 23:19:06, and I checked the running process's rendered pages directly:                                                                                      
+ - Normal page: recipe count 8, avg time 42 min, no "Lemon Tart" anywhere, no "dessert"/"baking" filters, featured is no longer the draft.                                                                                  
+ - ?preview=1: all 9 recipes show, draft carries its DRAFT badge, count back to 9.                            
+
+ After a restart: this is a pure source change with no runtime state involved — demo.main/-main loads the same files on boot, so it behaves identically.                                                                    
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑9.9k ↓6.6k R78k CH97.8% 16.0%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

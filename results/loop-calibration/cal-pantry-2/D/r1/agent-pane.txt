@@ -1,0 +1,60 @@
+ Ran 2 tests containing 8 assertions: all passed.      
+
+
+ All done. Let me summarize the whole story for the user:                                                     
+
+ 1. Root cause of the original bug: reorder-qty was dispatching on unit (:litre, :piece, :bunch = fresh), so olive oil (:category :dry, :unit :litre) was being treated as fresh. Fixed on disk: dispatch now uses          
+    :category.                                         
+
+ 2. Tests updated: the test cases now include :category. All 2 tests / 8 assertions pass.                     
+
+ 3. The tricky part — the running app: the watcher did in fact reload the edited file (verified via hash), but the running app still exhibited the old behavior. Root cause: defmulti's redefinition guard in Clojure       
+    1.12.4 — the expansion of defmulti is as follows:  
+    ```clojure                                         
+      (let [v (def foo)]                               
+        (when-not (and (.hasRoot v) (instance? MultiFn (deref v)))                                            
+          (def foo (new MultiFn foo ...))))            
+    ```                                                
+    If the var already has a MultiFn root, the new MultiFn (with the new dispatch function) is never created. defmethod re-registers methods on the old object, but the dispatch logic is fixed at MultiFn construction     
+    time. So the reload was a no-op with respect to the dispatch function.                                    
+
+ 4. Fix in the running process: (ns-unmap 'pantry.stock 'reorder-qty) — remove the var so that the next watcher reload passes the guard — then bump the file's mtime to trigger the project's own watcher. Result: new      
+    MultiFn with category dispatch; oil is now 2 (2× minimum), fresh items stay at minimum. Verified via the live HTTP endpoint (/order shows oil 2, total €31.77).                                                         
+
+ 5. After restart: the source file on disk contains the fix, so a fresh load produces the new behavior (tests prove this in a fresh process).                                                                               
+
+ Keep the summary concise.                             
+
+ All done. Everything is green and the live app shows the new behaviour.                                      
+
+ Summary                                               
+
+ The fix (src/pantry/stock.clj): reorder-qty dispatched on unit (#{:litre :piece :bunch} = fresh), so olive oil (:category :dry, :unit :litre) was wrongly treated as fresh. Dispatch now uses :category: dry goods         
+ (including oil) order up to 2× minimum, fresh food (milk, eggs, basil) only up to minimum. Tests updated with explicit categories — 2 tests, 8 assertions, all pass.                                                       
+
+ Why the running app didn't pick it up (the interesting part): the watcher did reload the file every time (hashes matched), but the old behaviour persisted. Root cause is defmulti's redefinition guard in Clojure 1.12.4  
+ — its expansion is:                                   
+
+ ```clojure                                            
+   (let [v (def foo)]                                  
+     (when-not (and (.hasRoot v) (instance? clojure.lang.MultiFn (deref v)))                                  
+       (def foo (new clojure.lang.MultiFn foo ...))))  
+ ```                                                   
+
+ Since the var already held a MultiFn, the reload skipped creating a new multimethod — defmethod re-registered methods on the old object, but the dispatch logic (the part I changed) is frozen at MultiFn construction.    
+ Verified by reproducing it in isolation: reloading a file with defmulti via load-file never replaces the multimethod object.                                                                                               
+
+ The live fix, no restart: in the running process I ran (ns-unmap 'pantry.stock 'reorder-qty) (removes the var so the guard passes on next load), then bumped the file's mtime so the project's own watcher reloaded it.    
+ The header confirmed the fresh load, and:             
+
+ - dispatch now returns :dry for oil; oil qty = 2 (0 stock, min 1 → 2×1−0)                                    
+ - milk stays 1 (min-only)                             
+ - GET /order now shows Olive oil qty 2, total €31.77 (was 1 / €22.51)                                        
+
+ Survives restart: the on-disk source has the fix, and a fresh process (tests) loads it correctly. Diagnostic probe files were cleaned up; only src/pantry/stock.clj and test/pantry/stock_test.clj are modified.           
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑82k ↓95k R2.4M CH100.0% 65.3%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

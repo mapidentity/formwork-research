@@ -1,0 +1,1 @@
+When I pick a tag, the recipe count in the header follows it, but the average time is far too low: with "soup" it says 1 min, and our only soup, Gazpacho, takes 15. It should be the average of the recipes shown.

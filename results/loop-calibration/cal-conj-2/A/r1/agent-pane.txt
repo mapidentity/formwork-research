@@ -1,0 +1,60 @@
+ pad thai: 200                                         
+
+ Took 1.1s                                             
+
+
+ The temporary instance on port 8091 is still running (pid 3171512) — my kill didn't work (nohup + background job within a subshell). Let me properly kill it by specifying the PID.                                        
+
+ The temp instance didn't die — let me kill it by pid: 
+
+
+ $ kill 3171512; sleep 1; ss -tlnp 2>/dev/null | grep -E '8080|8091'; curl -s -o /dev/null -w 'original app home: %{http_code}\n' http://localhost:8080/                                                                    
+
+ LISTEN 0      50                      *:8080             *:*    users:(("java",pid=3170403,fd=21))           
+ original app home: 200                                
+
+ Took 1.1s                                             
+
+
+ Clean: only the original app (pid 3170403) is listening on 8080, and the temporary 8091 instance is gone.    
+
+ Summary of what was done:                             
+
+ Root cause: The recipe card links were being built with raw, unencoded recipe names (/recipe?name=Pad Thai), and the server-side query-param wasn't URL-decoding anything. Browsers percent-encode spaces (%20/+) and      
+ accented characters, and & breaks the query string — so find-recipe couldn't match the encoded name against the actual name → 404. Only single-word, ASCII-only names (Shakshuka, Gazpacho) worked.                        
+
+ Fix (2 files):                                        
+ 1. src/demo/views.clj — recipe-card now percent-encodes the name with java.net.URLEncoder/encode (UTF-8).    
+ 2. src/demo/main.clj — query-param now decodes with java.net.URLDecoder/decode (UTF-8), symmetric with the encoder.                                                                                                        
+
+ Verified:                                             
+ - Live (no restart): the running app's dev watcher picked up both files automatically; the homepage now outputs encoded hrefs, and all 10 recipe cards → 200 with correct content. Tag filtering and 404 behavior          
+   unchanged.                                          
+ - After restart: a freshly launched instance from disk (production classpath, clojure -M -m demo.main) — all 10 recipes → 200. The temporary instance was cleaned up.                                                      
+
+ The changes are in the source files, so they persist across any restart (in-process user/restart! or a full process restart).                                                                                              
+
+ Done. All fixed and verified.                         
+
+ Root cause                                            
+
+ The card links embedded recipe names raw into the URL (/recipe?name=Pad Thai), and the server read query params without URL-decoding. Browsers percent-encode spaces and accented characters (and & truncates the query    
+ string at Mac & Cheese), so the server compared Pad%20Thai/Mac/Cr%C3%A8me... against the real names and found nothing → "not found". Only Shakshuka and Gazpacho — single ASCII words — survived untouched.                
+
+ The fix (two symmetric changes)                       
+
+ - src/demo/views.clj (recipe-card): the name is now percent-encoded into the href with java.net.URLEncoder/encode (UTF-8) → href="/recipe?name=Pad+Thai", name=Mac+%26+Cheese, name=Cr%C3%A8me+Br%C3%BBl%C3%A9e.           
+ - src/demo/main.clj (query-param): the captured param is now decoded with java.net.URLDecoder/decode (UTF-8), so find-recipe sees the name exactly as written. This also covers ?tag= consistently.                        
+
+ Verified                                              
+
+ - Without restart: the running app's dev watcher picked up both edits automatically (it reloads views.clj via tr-load!, preserving inspector source tags). All 10 cards now return 200 with the right recipe content; tag  
+   filtering, the featured card, and the 404 for unknown names all still behave as before.                    
+ - After restart: I booted a throwaway instance from the changed sources on port 8091 (clojure -M -m demo.main, production classpath) — all 10 recipes resolved — then removed it. Your original app on 8080 is untouched   
+   and still running. Since the fix lives in the source files, any restart (in-process restart! or a fresh process) keeps it.                                                                                               
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑26k ↓13k R536k CH99.8% 38.9%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

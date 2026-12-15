@@ -1,0 +1,60 @@
+ $ cd /home/agent160/work/pantry && git diff --stat && git diff src/pantry/stock.clj test/pantry/stock_test.clj | head -80                                                                                                  
+
+ ... (65 earlier lines, ctrl+o to expand)              
+ +  (is (= 2 (stock/reorder-qty {:category :dry :unit :litre :stock 0 :min 1})))                              
+ +  (is (= 1 (stock/reorder-qty {:category :fresh :unit :litre :stock 2 :min 3}))))                           
+                                                       
+  (deftest gross-prices                                
+    (reset! config/current {:vat 0.1 :prices-include-vat? false})                                             
+
+ Took 0.0s                                             
+
+
+ Everything is done and verified. Let me write up a summary for the user.                                     
+
+ Summary:                                              
+ 1. Bug: reorder-qty was dispatching fresh vs. storable by :unit (#{:litre :piece :bunch}). Olive oil is a :dry category good sold in :litre, so it was being treated as fresh food and only ordered up to its minimum      
+    (1L). Milk is also :litre and :fresh — unit can't distinguish the two. Category can.                      
+
+ 2. The hot-reload trap: The obvious fix (changing the dispatch to (:category item)) does work after a restart, but doesn't work in the running app: the watcher load-files the changed file, but Clojure's defmulti        
+    doesn't recreate the multimethod if that var already holds one — the old dispatch function survives. I verified this in the running process (the formwork event showed :loaded and a matching hash, but /order was      
+    still showing 1). So I rewrote reorder-qty as a plain defn using case — defn always replaces the var, so the watcher's reload takes effect immediately. I left a comment explaining the reason.                         
+
+ 3. Verified:                                          
+     - Running app, no restart needed: /order shows olive oil quantity 2 (€18.53), total €31.77; milk 1, eggs 6, basil 2 unchanged; /digest also matches. The watcher's event log shows the load of the current file hash,  
+       :loaded, no errors.                             
+     - Tests: all 8 assertions pass in a new process (= what a restart compiles).                             
+     - I did not restart the app (the kitchen's current stock state — olive oil at 0 — is preserved), and I didn't touch pantry.edn either.                                                                                 
+
+ Note on the restart caveat: after a restart, the pantry is re-seeded from pantry.edn (the opening stock, olive oil = 3), so the oil row disappears until it becomes low again — this is the app's designed behavior. The   
+ fix itself is in the source, so it applies to any restart.                                                   
+
+ Keep it concise.                                      
+
+ Done and verified. Summary:                           
+
+ The bug                                               
+
+ reorder-qty in src/pantry/stock.clj decided fresh-vs-dry by unit (#{:litre :piece :bunch}). Olive oil is a :dry category good sold in :litre, so it was treated as fresh and ordered only up to its minimum (1 litre). The 
+ unit can't be the discriminator — fresh milk is also :litre. The :category already in the data can.          
+
+ The hot-reload trap (why the obvious fix wasn't enough)                                                      
+
+ I first just changed the dispatch to (:category item). The watcher loaded it (its event log shows :loaded with a matching hash), but /order still said 1. Cause: Clojure's defmulti expansion skips creation when the var  
+ already holds a multimethod — on load-file reload, the old dispatch function survives and only the method bodies get re-applied. So that fix would have worked after a restart but never in the running process.           
+
+ reorder-qty is therefore now a plain defn with a case on :category — defn always replaces the var's root, so the watcher's reload takes effect immediately (with a comment explaining why it's not a multimethod, so       
+ nobody "helpfully" converts it back).                 
+
+ Verified                                              
+
+ - Running app, no restart: /order → Olive oil qty 2 (€18.53), total €31.77; milk 1, eggs 6, basil 2, flour 5 unchanged. /digest agrees. The watcher's last load event hash matches the file on disk exactly.               
+ - After a restart: the full test suite (8 assertions, incl. new regression cases: dry-good-in-litres → 2×min, fresh-in-litres → min) passes in a fresh process, which compiles from src/ just like a restart does.         
+ - I didn't restart the app or touch pantry.edn — the kitchen's live stock (oil at 0) is preserved. One note: a future restart re-seeds from opening stock (oil = 3, not low), so the oil line reappears on /order only     
+   when it's low again — that's the app's designed behavior, with the fixed ordering rule in place.           
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑25k ↓43k R1.3M CH98.4% 65.4%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

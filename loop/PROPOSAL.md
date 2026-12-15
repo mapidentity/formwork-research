@@ -229,3 +229,154 @@ There is no interim look at outcomes.
 - the analysis plan and code (a named commit);
 - the held-out tasks' hashes;
 - n and r.
+
+*Superseded in detail by SAP.md §7–§8 (2026-12-14), which these rules summarize.*
+
+## 7. Final resource estimate and execution procedure (2026-12-14)
+
+Brief "Final research preparation" §14, deliverable 11. It replaces §4's projections where they
+differ. Calibration's actual costs are in CALIBRATION.md §5; the estimate below uses them.
+
+### 7.1 What the confirmatory programme needs
+
+**Runs.** 384 scheduled (32 tasks × 3 repetitions × arms A–D), at most 423 with reruns of
+infrastructure failures (SAP.md §7.2), and no more. Calibration's 16 runs are not part of it.
+
+**The measured basis** [measured, CALIBRATION.md §5]. Calibration's 16 runs used arms A and D
+only, on tasks that turned out easier than intended. Per run, on average:
+- 2.1 minutes, of which 1.8 were the agent's;
+- 22 model requests;
+- 18,000 output tokens;
+- 0.51 M prompt tokens processed.
+
+The held-out tasks are meant to be harder (CALIBRATION.md §7), so the estimate scales the
+agent's share by 1 (as in calibration), 2 (central) and 3 (high) [judgment]. Arms B and C did not
+run in calibration; their costs are assumed to lie between A's and D's [judgment].
+
+| resource | as calibration | central | high | how it scales |
+|---|---|---|---|---|
+| elapsed time, 384 runs | 13 h | 25 h | 37 h | 2.1 / 3.9 / 5.7 min per run, one at a time |
+| elapsed time, 423 runs | 15 h | 28 h | 40 h | the same |
+| model requests, 423 runs | 9,300 | 18,600 | 27,900 | 22 per run × factor |
+| output tokens, 423 runs | 7.7 M | 15 M | 23 M | 18,000 per run × factor |
+| prompt tokens processed, 423 runs | 0.22 G | 0.4–0.9 G | 0.6–1.9 G | they grow faster than the requests, since each request re-sends a longer context [judgment] |
+| storage of the run records | 0.11 GB | 0.2 GB | 0.3 GB | 0.27 MB per run measured, more for longer runs; doubled again by the private originals kept before redaction |
+
+- **The bound.** The limits bound the worst case: every run at 30 minutes would take 423 × 31
+  minutes, about 9 days. No calibration run came near a limit (max 9 minutes).
+- **Compute.** The model is served on the local model server, so tokens carry no charge. The cost
+  is the server's time for the batch, during which it serves nothing else (§7.2, step 6). The
+  container runs one application, one agent and the checks at a time.
+- **Disk.** 342 GB free; the whole `results/` tree is 128 MB [measured].
+
+**Before the batch** (no model):
+- held-out validation: 32 tasks × 2 passes × about 6 solutions (none, reference, an alternative,
+  three wrong), at 10–40 s each: 2–4 hours of machine time;
+- the final apparatus check of §7.2: under an hour.
+
+**The experimenter.**
+- About 4 hours watching the batch's apparatus fields and handling pauses.
+- About a day for the confirmatory analysis and its report.
+
+**Coding** (CODING.md §6): about 77 coder-hours:
+- two coders, trained on the 16 calibration transcripts;
+- a stratified sample of 96, of which 32 are double-coded;
+- the review of every safety flag (about 110 runs) and of the ambiguous cases.
+
+**The pointing study** is budgeted separately (§7.5).
+
+### 7.2 Prerequisites, in order
+
+Nothing below starts before the owner authorizes the confirmatory execution separately
+(READINESS.md).
+
+1. **The owner's decisions:**
+   - O10 resolved (ISOLATION.md §10.2), and `watch_check.py agent160 2000` succeeds;
+   - the isolation residuals accepted (ISOLATION.md §8.3–§8.4);
+   - the protocol, SAP and coding methodology inspected and approved (O9);
+   - the remaining decisions R1–R6 and R10 (DECISIONS.md).
+2. **parens-to-production revalidated** on the final apparatus:
+   - one development task's `validate`;
+   - the scripted isolation scenario;
+   - application start, file watching (an edit that the loader reloads), and a clean shutdown
+     (no leftover process of the worker or the checker, no leftover temporary path).
+3. **The held-out set sealed:**
+   - the parens-to-production tasks validated twice, on the frozen commit (step 4); a check
+     that misbehaves is fixed by the task's author, as heldout/BRIEF.md allows, and both
+     repetitions run again;
+   - every task's hash, and the set's, in heldout/MANIFEST.md and `heldout/frozen.json`,
+     committed. pantry and conj-2026 are sealed already (MANIFEST.md §3).
+4. **The frozen apparatus written down and exercised:**
+   - `heldout/frozen.json` (candidate committed): the apparatus fields of the frozen commit
+     (apparatus, harness-src, recorder, sandbox, probe, formwork, formwork-version, pi, model),
+     the commit itself (`frozen-commit`) and the sealed task hashes (`task-hashes`).
+     `infra_check.py` reads it. The harness commit is not frozen as such: a later commit that
+     changes only documents is the same apparatus;
+   - every held-out task validated once more on that commit, all its solutions, with the same
+     levels and failing checks as its sealed validations; the scripted isolation scenario run on
+     it;
+   - before every launch, a resumed batch included: `git status --porcelain` and
+     `git diff --quiet <frozen-commit> HEAD`, both on `loop/src loop/harness loop/tasks
+     loop/substrates loop/substrates.edn loop/bb.edn loop/scripts`, show nothing.
+5. **The coding sample drawn** from the schedule, before the batch (CODING.md §3). It is stored
+   privately; its hash goes in MANIFEST.md.
+6. **The machine prepared:**
+   - the scripted model stopped;
+   - the model proxy started and answering;
+   - no other workload, validation or authoring session running;
+   - the editor session detached if the owner so decides (R4).
+
+### 7.3 Execution (one to two days)
+
+- **The launcher.** One neutral launcher (`bb /root/r/<name>.clj`, root's, mode 700) runs:
+
+  ```
+  loopbench.run exp --exp <name> --tasks <the 32 ids> --arms A,B,C,D --reps 3 --seed <MANIFEST seed> --budget 423
+  ```
+
+  It writes the schedule first, then runs in blocks by repetition.
+- **The experimenter's conduct.**
+  - Starts it, then runs no shell command until the batch ends or pauses.
+  - Reads progress only through the launcher's log, with a file-reading tool.
+  - Looks only at apparatus fields: run counts, infrastructure errors, the end reason, isolation
+    and cue records, safety flags (SAP.md §8).
+  - Never looks at verified or token outcomes by arm.
+- **A pause** (an infrastructure failure):
+  1. read the failed run's `harness.log` and `record.edn` apparatus fields;
+  2. write the cause in the journal;
+  3. check the 10% rule;
+  4. fix nothing in the apparatus, unless the cause is a defect, in which case SAP §7.4 and §8
+     apply;
+  5. start the launcher again: the batch goes on with its schedule.
+- **A stop** (SAP.md §8): the owner is told, and nothing resumes without the conditions of §8.
+- **After the schedule:**
+  1. `infra_check.py RESULTS/<name> frozen.json --mark` decides criteria 4 and 5 from apparatus
+     records;
+  2. the launcher is started once more, and makes the reruns (at most once each, within 423);
+  3. then the batch is complete.
+- **Machine failure** (a reboot, a crashed proxy):
+  - the run in progress has no record, or an infrastructure failure;
+  - the launcher, started again, continues the same schedule.
+
+  Nothing else is needed: the schedule and every record are on disk.
+
+### 7.4 Afterwards
+
+1. Redaction for publication (originals kept privately).
+2. `bb -m loopbench.analyze`, then `analysis/sap.py` on `runs.csv`: the confirmatory report.
+3. The coding of CODING.md:
+   - automated measures over all runs;
+   - review of every safety flag;
+   - the stratified sample, with its double-coded subset.
+4. The pointing study: separate, only if authorized (§7.5).
+
+### 7.5 The pointing study's budget, kept separate (O7)
+
+- **Size.** As proposed in §1: 8 tasks × 4 conditions (P0, P1, P1t, P2; PROTOCOL.md §10) × 4
+  runs = 128 runs, in arm D.
+- **Tasks.** Visible-element tasks, on a set separate from the factorial's held-out tasks where
+  independence needs it.
+- **Cost.** About 4.5–12 h of elapsed time at §7.1's per-run figures (2.1–5.7 minutes), plus its own reruns (at most 13),
+  validation and analysis.
+- **Authorization.** It is not covered by the factorial's approval or its budget, and it does
+  not start during the factorial programme.

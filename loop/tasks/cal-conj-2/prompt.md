@@ -1,0 +1,1 @@
+Clicking a recipe's name on the home page should open the recipe's own page. It does for Shakshuka and Gazpacho, but for most of the others, Pad Thai for one, I just get a page saying "not found". Every card should open its recipe.

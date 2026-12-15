@@ -1,0 +1,60 @@
+ Interesting point: eggs is now at stock 18, milk is at 1 — these differ from the pantry.edn opening stock (eggs 6, milk 2), so the live inventory has drifted since startup due to POST /use and /deliver. No problem — my 
+ calculation: eggs 18/3 = 6 ✓, milk 1/1 = 1 ✓, flour 5/1 = 5 ✓, rice 12/2 = 6 ✓, oil 3/0.25 = 12 ✓, salt 3/0.5 = 6 ✓, basil 0/1 = 0 ✓.                                                                                      
+
+ Next, I'll verify that the /screen page itself is serving the new numbers — I'll curl http://127.0.0.1:8090/screen from this machine.                                                                                      
+
+ The running process has loaded the new code, and all the rows have been reconstructed (the live stock differs slightly from the opening file — since eggs are now 18 and milk is 1, these reflect actual kitchen usage,    
+ and the day counts are correctly calculated from those: 18÷3=6, 1÷1=1). Finally, let's do a last check to see whether the actual page is serving the new numbers:                                                          
+
+
+ $ curl -s http://127.0.0.1:8090/screen | grep -oP '(?<=<td class="days">)\d+' ; echo ---; curl -s http://127.0.0.1:8090/screen | sed 's/></>\n</g' | grep -A4 'data-id'                                                    
+
+ ... (38 earlier lines, ctrl+o to expand)              
+ <tr data-id="salt">                                   
+ <td>Salt</td>                                         
+ <td class="stock">3 kg</td>                           
+ <td class="days">6</td>                               
+ </tr>                                                 
+
+ Took 0.1s                                             
+
+
+ Everything confirmed:                                 
+
+ - Flour displays as 5 days.                           
+ - All items display the day count until they run out: eggs 18/3=6, milk 1/1=1, oil 3/0.25=12, rice 12/2=6, salt 3/0.5=6, basil 0/1=0.                                                                                      
+ - Works without a restart (the watcher loaded the new stock.clj, and since I regenerated all lines by resetting the cache's made-for, the currently displayed page has been updated).                                      
+ - Works after a restart too: the source fix is in the file, and a fresh boot reads pantry.edn and computes the same numbers. Plus, there's a test that pins down this behavior.                                            
+
+ Summarize concisely: the bug, the fix, how to verify it, and the caveat that the live cache had to be flushed. Should I commit? The user didn't ask. The git tree had one "work in progress" commit, and the changes are   
+ uncommitted. I'll leave it uncommitted but mention it. Actually — keep it brief; maybe just a brief mention is enough. Since it wasn't requested, I'll omit the commit suggestion.                                         
+
+ Done — /screen now shows 5 days for flour, and the same fix corrects every item.                             
+
+ The bug — days-left in src/pantry/stock.clj subtracted the reorder minimum before dividing:                  
+
+ ```clojure                                            
+   (max 0 (long (Math/floor (/ (- stock min) daily))))   ; days until stock falls to its minimum              
+ ```                                                   
+
+ For flour that's (5 − 5) ÷ 1 = 0. The number you asked for is days until the stock runs out (zero), so the fix is:                                                                                                         
+
+ ```clojure                                            
+   (max 0 (long (Math/floor (/ stock daily))))         
+ ```                                                   
+
+ What I did:                                           
+ 1. Fixed days-left in src/pantry/stock.clj and updated its docstring; added a days-left test in test/pantry/stock_test.clj covering flour, rice, eggs (below minimum), milk, oil, basil. All 3 test fns / 10 assertions    
+    pass in a fresh process.                           
+ 2. Without a restart: the app's watcher loaded the new file automatically, but the screen's background worker only rebuilds a line when an item's stock changes — so the already-cached lines would have stayed stale on   
+    their own. I reset the made-for cache in the running process and triggered a refresh, so all lines were regenerated with the new logic. Confirmed against the live page: flour 5, eggs 18→6 (live stock, not the        
+    opening 6), rice 6, oil 12, salt 6, milk 1, basil 0.                                                      
+ 3. After a restart: the fix lives in the source file, so a fresh start computes the same numbers — and the new test guards the behavior.                                                                                   
+
+ Note the changes are uncommitted in git (the tree was clean before); say the word if you'd like a commit.    
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/pantry (master)
+↑7.6k ↓6.8k R90k CH97.7% 14.1%/102k (auto)                                                                                                                                               unsloth/Qwen4-35B-A3B-GGUF • medium

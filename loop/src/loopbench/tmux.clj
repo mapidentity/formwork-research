@@ -16,7 +16,7 @@
         full (str "cd " (q dir) " && " (when (seq assigns) (str "env " assigns " ")) cmd)]
     ;; the first session starts the run's tmux server inside the sandbox; every later session
     ;; (the agent, the developer's terminal) is forked by that server and shares its domain
-    (env/as! w (str env/sandbox " --allow-port " env/model-port
+    (env/as! w (str env/sandbox " --allow-port " env/model-port " --log " (env/net-log w)
                     " -- tmux new-session -d -s " name " -x 220 -y 60 " (q full)))))
 
 (defn alive? [w name]

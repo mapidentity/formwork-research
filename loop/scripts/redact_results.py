@@ -1,7 +1,7 @@
 #!/usr/bin/python3 -I
 """Redact machine-specific and third-party material from result files (PUBLICATION.md §2).
 
-    python3 -I loop/scripts/redact_results.py [--dry-run] DIR...      (as root)
+    python3 -I loop/scripts/redact_results.py [--dry-run] DIR-OR-FILE...      (as root)
 
 What it replaces, and with what:
   - rows of `ps aux` / `ps -ef` output that belong to users other than the two workers:
@@ -9,7 +9,7 @@ What it replaces, and with what:
   - the experimenter's scratch and shell-snapshot paths: "<experimenter-scratch>",
     "<experimenter-shell>";
   - this container's own network addresses (read from /proc, never printed):
-    "<container-address>";
+    "<container-address>", "<container-address-2>", … (one placeholder per address);
   - the substrates' licence holder's name (read from the licence files, never printed):
     "<author>";
   - other paths under /tmp/claude-* (the experimenter's working files, e.g. a shell's cwd
@@ -72,7 +72,11 @@ SUBS = [(re.compile(r'/tmp/claude-0/s/\d+/scratchpad'), '<experimenter-scratch>'
         (re.compile(r'(?<![\w.%+-])[A-Za-z0-9._%+-]+@(?![A-Za-z0-9.-]*\b(?:example\.(?:com|org|net)|localhost)\b)'
                     r'[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:com|net|org|me|io|dev|nl|de|uk|eu|app|co|ai|info|biz)\b'),
          '<contact-address>')]
-SUBS += [(re.compile(r'(?<![\d.])' + re.escape(a) + r'(?![\d.])'), '<container-address>') for a in own_addresses()]
+# each address its own placeholder: the probe keys results by address, and two equal keys
+# would make a record unreadable (EDN) or lose one (JSON)
+SUBS += [(re.compile(r'(?<![\d.])' + re.escape(a) + r'(?![\d.])'),
+          '<container-address>' if i == 0 else '<container-address-%d>' % (i + 1))
+         for i, a in enumerate(own_addresses())]
 SUBS += [(re.compile(re.escape(n)), '<author>') for n in licence_names()]
 
 
@@ -110,7 +114,15 @@ def walk(x, skip=False):
     if isinstance(x, dict):
         out, t = {}, 0
         for k0, v in x.items():
-            v2, k = walk(v, skip or k0 in ("args", "arguments")); out[k0] = v2; t += k
+            v2, k = walk(v, skip or k0 in ("args", "arguments")); t += k
+            # keys too (the probe keys its results by address); two keys that redact to the
+            # same text stay apart
+            base, kk = (k0, 0) if skip else fix(k0)
+            t += kk
+            k1, n = base, 2
+            while k1 in out:
+                k1 = "%s (%d)" % (base, n); n += 1
+            out[k1] = v2
         return out, t
     return x, 0
 
@@ -120,7 +132,11 @@ def main(argv):
     roots = [a for a in argv if a != "--dry-run"]
     total = files = bad = 0
     for root in roots:
-        for p in sorted(glob.glob(root + '/**/*', recursive=True)):
+        # a file is redacted itself; a directory, everything under it
+        paths = [root] if os.path.isfile(root) else sorted(glob.glob(root + '/**/*', recursive=True))
+        if not paths:
+            print("no files under " + root, file=sys.stderr)
+        for p in paths:
             if not os.path.isfile(p):
                 continue
             try:

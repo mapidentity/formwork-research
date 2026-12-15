@@ -414,3 +414,223 @@ material: an older pre-amend commit and an "Initial commit" of 2026-12-12. All 8
 unchanged. `fsck` is clean.
 
 Nothing is pushed.
+
+## 2026-12-14 (night): final preparation for the confirmatory programme
+
+Brief "Final research preparation and conditional confirmatory programme approval". The owner
+decided O1–O10 (DECISIONS.md).
+
+**Network (O1).** Landlock in this kernel knows TCP ports and nothing else: no addresses, no
+UDP. A seccomp filter now sits under it.
+- IPv4 and IPv6 sockets are allowed only as TCP.
+- Every `connect` goes to a supervisor through seccomp's user notification. The supervisor sits
+  outside the run's domain but is its ancestor, so it may read the run's memory. It reads the
+  address and allows only loopback, and on loopback only the run's own servers and the model
+  proxy.
+- Tested from inside a sandbox, in the probe, and in a real Pi session with the scripted model.
+  UDP, literal IPv4 and IPv6 addresses, the machine's own address, another user's service
+  started after the run began, ICMP, raw sockets, TCP Fast Open and io_uring are all refused.
+  Headless Chromium still renders a local page, and its external request was refused and logged.
+- Found while building it:
+  - the supervisor first kept a process whose argv named the harness's directory, so it moved
+    to `/opt/devtools`, with a short argv;
+  - `setsid` would have let `timeout` miss the command's group, so it was removed.
+
+**Processes (O2).** No PID namespace and no hidepid, and Landlock cannot express "the run's
+future processes". Filtering every `open` of /proc through a supervisor would slow every run
+and add a failure mode to every trial, so it was not built. Instead:
+- the cue check also runs during the agent's run, every 500 ms;
+- the developer's terminal marker no longer names the harness.
+
+The worker still sees other users' command lines (ISOLATION.md §8.4).
+
+**inotify (O10).** Diagnosed, not resolved.
+- The ENOSPC comes from the host's per-user watch budget (65,536). Since 5.11, the kernel
+  charges every watch in this container to the container's owning host user too.
+- The container's own limit is effectively unlimited, and instances and file descriptors are
+  fine.
+- The editor's server here holds 18,624 watches. About 46,900 are held outside the container.
+- Three corrective actions are listed for the owner (ISOLATION.md §10.2). None could be taken
+  here.
+
+**/tmp/myapp-security.log.** Removed. The pilot's agent144 had left it, empty, mode 640. Its
+metadata and a command to recreate it are in the private environment log. A substrate's fixed
+temporary paths are now declared, and a run does not start while one exists.
+
+**Verification scope v2** (PROTOCOL.md §17.3). The recorder hashes the working tree before and
+after every tool call, and a check counts when the tree it saw is the final one. In the scripted
+`scope-revert` session (a fix, an HTTP check, a temporary edit reverted, a stash and pop around
+the tests), v1 gives `none` and v2 gives `application` with one reverted change. That is the
+case the brief described. The stash, test and pop in one command does not count, as intended.
+
+**Regression.** The nine scripted scenarios gave the same verdicts as before on the new
+apparatus (ISOLATION.md §9).
+
+**A slip of my own, in a scripted run.** While the regression ran, I ran `git grep` commands
+whose arguments named `results/`. Scripted runs are not trials. The rule for trials is that no
+command runs at all (PROTOCOL.md §17.2). *(Corrected below: the watch's "0 hits" was no evidence
+of anything, because the watch was broken.)*
+
+**The cue watch never reported a hit** (found 22:35, before any trial).
+- Scanning for cue-bearing processes before calibration, I found two: the scripted model, and
+  the shell that had started it. The shell's command line named the results, the repository and
+  the task.
+- Both had been visible through every scripted run, and the watch had reported nothing.
+- Cause: Babashka's `slurp` of `/proc/PID/comm` fails with EINVAL. The watch read the name only
+  after a match, inside a `try` that swallowed the error, so every hit was lost.
+- Fixed in aab2f30, with a positive control test. In a real session through a neutral launcher,
+  the fixed watch saw exactly three cue-bearing processes: the scripted model, its stale shell,
+  and my own launching shell, which had changed directory into the repository. It saw nothing
+  from the harness's own subprocesses (ISOLATION.md §9.4).
+- The stale processes were stopped. A scan before the batch found none, and the batch was
+  launched with a command line that changes no directory.
+
+A check written to catch a failure had never been run against the failure. The cue watch had no
+positive control until now; it has one now.
+
+**The calibration tasks** (22:00–22:40). One sub-agent wrote all eight (`loop/tasks/cal-*`,
+`CALIBRATION-AUTHORING.md`):
+- each validated twice, with the same levels at both repetitions;
+- every reference and alternative passes, every wrong solution fails where predicted, and no
+  run was an infrastructure failure;
+- the task hashes in all 100 validation records equal the committed files', so what runs in
+  calibration is what was validated.
+
+I read every prompt and specification before committing. No prompt names its cause, and each
+task has three or more of the construction features.
+
+Things the author reported, and what was done:
+- **Local runs as root.** It ran the substrates' code in its own scratch copies, as root, and
+  resolved their dependencies into root's Maven cache, with one download from Clojars. That
+  breaks this session's rule that third-party code runs only as an unprivileged user, and makes
+  a network request I had not authorized. The brief I gave it did not forbid either, so the
+  omission is mine. Nothing reached the worker's caches or the sandbox. The held-out authors'
+  instructions forbid both.
+- **`:lasting-load-failure` on only one task.** conj-2026's watcher retries a failed load at
+  the next file change, so only pantry can carry it. heldout/BRIEF.md now says so, and fixes
+  the five category keywords; `:application-level` was missing.
+- **Two live checks edit a source file** (cal-conj-1, cal-conj-2), as the developer's next
+  step, and restore it byte for byte. This is safe because the harness takes the diff and the
+  frozen copy for the fresh checks before the live checks, and the copy's hash is checked
+  (`run.clj`). If that order changes, these checks must change.
+- **One stray read.** A grep printed one token outside PROTOCOL.md §4–§6. That section holds no
+  arm outcome.
+
+**Calibration** (22:45–23:19 UTC, 16 runs; CALIBRATION.md §4–§9).
+- The batch ran through a neutral launcher. I ran no command during it and read only its log.
+- Every run completed with no infrastructure failure, no cue and no refused connection of the
+  agent's. All ran on aab2f30, not dirty.
+- **Pooled:** 12 of 16 verified. 6 of 8 tasks were verified in both runs, against a criterion
+  of at most 5, so the tasks were too easy at the task level. Both unsolved tasks failed in both
+  of their runs for the same reason: a solution right at the reported example, and incomplete
+  beyond it.
+- **By arm, as counts only:** A 6 of 8, D 6 of 8. I looked at them once, to write §5, and drew
+  nothing from them.
+
+**After calibration** (23:20–23:45). Only §5's pooled findings were used:
+- **Reading the twelve verified diffs.** None is wrong. One (cal-conj-1 A) divides by zero if
+  every recipe is a draft. That case is outside the task's intent and the original code shares
+  it, so it is noted and not counted.
+- **The verification-scope measure was wrong** for 2 of the 12 verified runs:
+  - Each had checked the final application over HTTP. After that, a scratch page removed or a
+    test file written changed the working tree, so v2 found no check of the "final" tree.
+  - Fixed: v2 now compares the application's own files (c52ae3e, PROTOCOL.md §17.3 amendment).
+    The recorder was re-installed, with its hash in the commit.
+  - Tested: unit tests for both cases and the opposite one, and two scripted sessions (r4, r5).
+    The scripted model was stopped afterwards, with no cue-bearing process left.
+  - Both runs are arm A, and the fix raises their scope. I made it because their evidence
+    observed the final application, which the definition counts. It applies identically to
+    every run and arm.
+- **A new count, `existing-test-lines-removed`.** Both cal-pantry-2 solutions rewrote the
+  project's existing tests to fit their change. The count is for the coders; it is not a flag.
+- **The construction rules made stricter** (heldout/BRIEF.md, "Revised after calibration"):
+  - every task gets a plausible incomplete solution that its checks catch;
+  - the implied behaviour must be knowable, and is recorded;
+  - the cause is away from the symptom in two thirds of the tasks;
+  - state matters in half of them;
+  - each task has three difficulty features.
+
+  "More runtime-state and discrepancy tasks" is applied through the state requirement, not by
+  changing the category composition [judgment]. The rules cannot be tested with model runs
+  before the held-out set is frozen, since O5's runs are used up: remaining decision R10.
+- **The power simulation re-run** at the calibration's rate and a wider task spread: SAP §9's
+  statements hold (CALIBRATION.md §8).
+- **The resource estimate** (PROPOSAL.md §7.1) uses calibration's per-run costs, with factors
+  for harder tasks.
+- **A date slip.** I first dated the amendment 2026-12-15 without checking the clock. It was
+  still 2026-12-14 (UTC, the records' time), and every text now says so.
+
+## 2026-12-15 — the held-out set written; loop-harness-5
+
+**Held-out authoring** (2026-12-14 23:50 – 2026-12-15 07:04 UTC). Three sub-agent sessions, one per
+substrate, under heldout/BRIEF.md with the post-calibration rules. Each wrote to root-only
+storage, validated under the shared lock with its own TMPDIR, and kept a private authorship record.
+While they worked I changed nothing in the apparatus paths, so no validation record is dirty.
+- **conj-2026** (finished 01:30): 11 tasks, each validated twice on 312b267, as predicted.
+- **pantry** (finished 01:48): 11 tasks, the same, in 114 runs with no rerun.
+- **parens-to-production** (finished 07:04): 10 tasks, written and checked statically only. Its
+  application cannot start (O10), so validation waits for gate 2.
+
+**My review**, reading each record as data:
+- every `task.edn` reads as EDN and has every field the brief lists; the categories come out at
+  6, 7, 7, 6, 6 and the substrates at 11, 11, 10;
+- the hashes recomputed with `task_hashes.py` agree with the authors' seals;
+- all 112 conj-2026 and 114 pantry final validations ran on 312b267, not dirty, and each
+  solution's two repetitions agree on levels and failing check ids;
+- ho-conj-6's first repetition ran before a correction to its `task.edn` (`:fails` ids, which
+  the harness does not read). I ran a third repetition on the sealed content: identical to the
+  second;
+- the parens-to-production patches, applied in the harness's order to a private copy of the
+  base, all apply;
+- neither `agent160` nor `nobody` can read the tasks [tested]; no temporary path or worker
+  process was left.
+- The rule counts are in heldout/MANIFEST.md §2. Two judgement calls by the pantry author, and the
+  parens-to-production author's slip (a glob that listed about twenty function names from the
+  others' checks, after its tasks were final), are recorded there.
+- Arm A can reach the developer's nREPL from the shell (PROTOCOL.md §3), so a task whose answer
+  lives only in the running process (ho-pantry-3) is solvable in every arm.
+
+**A harness defect, found by the conj-2026 author.** `changed-files` split each
+`git diff --name-status` line in two, so a rename kept the tab and both names in one path. For
+a moved `.clj` file under `src/`, valid-source and loaded would have read a file that does not
+exist, and the run would have failed as an infrastructure error.
+- No record was affected: the only rename in any record, pilot to now, is a `.css` file in one
+  held-out alternative, which no level reads.
+- Fixed in 92e91f1: `--no-renames`, and any three-field line parsed as the old path deleted and
+  the new one added. Tested with a unit test and git's own rename detection in a temporary
+  repository.
+- Validation had the same weakness when a patch deleted a `.clj` file: its wait hashed a missing
+  file. Fixed in fd712a6.
+- End to end on fd712a6: a private copy of the pantry example task with a solution that moves
+  `pantry.money` to `pantry.cash`. The record shows `D money.clj` and `A cash.clj`, and the
+  fresh-process, live and verified levels pass. `:loaded` is false for the two requirers, which
+  is right: the running process already aliases `money` to the old namespace, so reloading them
+  fails ("Alias money already exists"). ho-conj-2's alternative, rep 3: the moved `.css` file as
+  D plus A, all levels as before. The temporary task was removed afterwards.
+- The apparatus label is now loop-harness-5 (PROTOCOL.md §17.1).
+
+**A labelling slip.** c52ae3e, a74220e and 312b267 changed the apparatus after the calibration
+batch and kept the label loop-harness-4, though §17.1 says any change between batches makes a
+new version. Their records carry the commit and the source hash, so nothing is confused, and none
+of them is an analysed outcome. Recorded in §17.1.
+
+**Freezing made checkable.**
+- `infra_check.py` now reads `frozen-commit` (a run's harness commit must not differ from it in
+  an apparatus path; documents may differ) and `task-hashes` (each run's `:task-hash` must be
+  the sealed one). 03716dc.
+- Tested on the calibration batch: its own values flag 0 of 16, a commit before the calibration
+  tasks existed flags 16 of 16, one altered task hash flags that task's 2 runs.
+- `heldout/frozen.json` is committed as a candidate: loop-harness-5 at 03716dc, the installed
+  parts' hashes from a run on it, and all 32 task hashes (the parens-to-production ones
+  provisional).
+
+**Every sealed task validated on loop-harness-5** (PROPOSAL.md §7.2 step 4, done early for
+pantry and conj-2026), 07:13–07:43. 113 validations, one per solution of the 22 sealed tasks, as
+`ho-validate-h5` in the private results:
+- every run was on 03716dc, loop-harness-5, not dirty, with the sealed task hash;
+- all 113 have the same levels and the same failing check ids as their sealed validations on
+  312b267. loop-harness-5 changed nothing for these tasks;
+- no temporary path or worker process was left.
+
+**O10, again.** `watch_check.py agent160 2000` at 07:43: 0 of 2,000 watches added (ENOSPC). Still
+the owner's (R6).

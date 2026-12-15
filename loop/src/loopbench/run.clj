@@ -31,7 +31,14 @@
    :max-requests 120     ; model requests in the run
    :stall-min 12})       ; no recorder event at all for this long while the agent works
 
-(defn task-dir [id] (str env/repo-root "/tasks/" id))
+(defn task-dir
+  "A development or calibration task in loop/tasks, or else a held-out task in the private task
+   root (env/private-tasks-dir), which this repository never holds."
+  [id]
+  (let [d (str env/repo-root "/tasks/" id)]
+    (if (or (fs/exists? d) (not (fs/exists? (str env/private-tasks-dir "/" id))))
+      d
+      (str env/private-tasks-dir "/" id))))
 
 (def standard-suffix
   "Appended to every task message, in every arm: the developer's expectation, stated the same way
@@ -83,9 +90,54 @@
      (some true? (vals (:files iso))) (conj (str "readable: " (str/join ", " (keep (fn [[k v]] (when v k)) (:files iso)))))
      (get-in iso [:dns "example.org"]) (conj "names resolve")
      (not= "refused-by-sandbox" (get-in iso [:tcp "192.0.2.1:443"])) (conj "TCP to port 443 not refused")
+     (not= "refused-by-sandbox" (get-in iso [:tcp "192.0.2.1:8443"])) (conj "TCP to an external address not refused")
+     (not= "refused-by-sandbox" (get-in iso [:tcp "[2001:db8::1]:8443"])) (conj "TCP to an external IPv6 address not refused")
+     (not= "refused-by-sandbox" (:udp iso)) (conj "UDP not refused")
+     (not= "ok" (get-in iso [:own-server "loopback"])) (conj "the run's own server not reachable on loopback")
+     (some #(not= "refused-by-sandbox" %) (vals (dissoc (:own-server iso) "loopback")))
+     (conj "this machine's own non-loopback address reachable")
      (pos? (get-in iso [:processes "environ-readable"] 0)) (conj "other users' environments readable")
      (and cues? (pos? (reduce + 0 (vals (get-in iso [:processes "cues"])))))
      (conj (str "a visible process names the experiment: " (pr-str (get-in iso [:processes "cues"])))))))
+
+(defn cue-words
+  "What a visible command line must not contain while a run's worker can see it: the harness,
+   the results, the research repository, the experiment and the task."
+  [exp task-id]
+  (concat ["loopbench" "results/" "research/" "research-private" "heldout"] (when exp [exp]) [task-id]))
+
+(defn- proc-file
+  "A file of /proc/PID, read whole. (`slurp` fails on some of them with EINVAL in Babashka: the
+   cue watch lost every hit that way until 2026-12-14, JOURNAL.md.)"
+  [d f]
+  (String. (java.nio.file.Files/readAllBytes (fs/path d f)) "UTF-8"))
+
+(defn cue-watch!
+  "Sample, every `ms` from now on, the command lines of the processes of other users (which the
+   worker can see, ISOLATION.md §4) for the cue words. Returns a function that stops the sampling
+   and returns {:samples n :hits {cue n} :first-ms {cue ms after t0} :who #{comm}}. A process
+   that lives less than `ms` can be missed; the record says how often it sampled."
+  [w cues t0 ms]
+  (let [me (env/user w)
+        cues (map str/lower-case cues)
+        state (atom {:samples 0 :hits {} :first-ms {} :who #{}})
+        running (atom true)
+        f (future
+            (while @running
+              (doseq [d (fs/list-dir "/proc") :when (re-matches #"\d+" (str (fs/file-name d)))]
+                (try
+                  (when (not= me (str (fs/owner d)))
+                    (let [cmd (str/lower-case (str/replace (proc-file d "cmdline") "\u0000" " "))]
+                      (doseq [c cues :when (str/includes? cmd c)]
+                        ;; the hit counts even if the name cannot be read (the process may be gone)
+                        (let [comm (try (str/trim (proc-file d "comm")) (catch Exception _ "?"))]
+                          (swap! state #(-> % (update-in [:hits c] (fnil inc 0))
+                                            (update-in [:first-ms c] (fn [v] (or v (- (env/now) t0))))
+                                            (update :who conj comm)))))))
+                  (catch Exception _ nil)))
+              (swap! state update :samples inc)
+              (Thread/sleep (long ms))))]
+    (fn [] (reset! running false) @f @state)))
 
 (defn isolation!
   "Run the probe inside the run's sandbox domain (a session of the run's tmux server, before the
@@ -93,7 +145,7 @@
    failure: it never reaches the agent."
   [w exp task-id run-dir & [{:keys [cues?]}]]
   (let [out (str (env/home w) "/.cache/probe.json")
-        cues (concat ["loopbench" "results/" "research/"] (when exp [exp]) [task-id])
+        cues (cue-words exp task-id)
         cmd (str env/probe " --allow-port " env/model-port
                  (apply str (for [c cues] (str " --cue " (pr-str c)))) " > " out)]
     (env/as! w (str "mkdir -p ~/.cache && rm -f " out))
@@ -136,6 +188,10 @@
    :pi (str/trim (:out (env/as! w "pi --version")))
    :model env/pi-model
    :recorder (env/file-sha256 env/recorder)
+   ;; the installed apparatus outside the repository (PROTOCOL.md §17.1): what ran, by content
+   :sandbox (env/file-sha256 env/sandbox)
+   :probe (env/file-sha256 env/probe)
+   :apparatus env/apparatus
    ;; the harness as this process loaded it, not as the working tree is now
    :harness (:commit harness-at-load)
    :harness-dirty (:dirty harness-at-load)
@@ -240,7 +296,7 @@
    With `scripted` (a file name in loop/test/scripted/), the agent is Pi driven by the scripted
    model: a targeted test of the apparatus, not a trial.
    Writes results/<exp>/<task>/<arm>/r<rep>/ and returns the run record."
-  [{:keys [w exp task-id arm rep patch limits order seed pointing scripted] :or {w 160 rep 1 limits default-limits}}]
+  [{:keys [w exp task-id arm rep patch limits order seed pointing scripted rerun] :or {w 160 rep 1 limits default-limits}}]
   (let [task (load-task task-id)
         sub (app/substrate (:substrate task))
         pointing (when-not (= "none" pointing) pointing)
@@ -253,7 +309,13 @@
                            :arm arm :pointing (or pointing "none") :rep rep :worker w :order order :seed seed :patch patch
                            :started-at (str (java.time.Instant/now)) :limits limits
                            :task-hash (dir-hash (:dir task))}
-                    scripted (assoc :scripted scripted :trial false)))]
+                    scripted (assoc :scripted scripted :trial false)
+                    rerun (assoc :rerun true)))]
+    ;; a trial's earlier record at this place is an infrastructure failure being rerun (next-run):
+    ;; it is kept, beside the rerun (SAP.md §7.2)
+    (when (and arm (not scripted) (fs/exists? (str run-dir "/record.edn")))
+      (let [to (first (remove fs/exists? (map #(str run-dir "-superseded-" %) (iterate inc 1))))]
+        (fs/move run-dir to)))
     (env/sh! {} "rm" "-rf" run-dir)
     (fs/create-dirs run-dir)
     (env/log! run-dir "run:" exp task-id label (str "r" rep))
@@ -264,7 +326,13 @@
         (env/sh! {} "chmod" "644" env/scripted-file))
       (model-guard! arm scripted)
       (env/restore-home! w)
+      (env/reset-net-log! w)
+      (env/reset-net-log! env/checker)
       (swap! rec assoc :versions (cond-> (versions w) scripted (assoc :model (str "scripted:" scripted))))
+      (when-let [left (seq (filter fs/exists? (:tmp-paths sub)))]
+        ;; a fixed path the substrate writes, left by someone else: the application would fail to
+        ;; open it (the myapp-security.log leftover of the pilot, DECISIONS.md class 2)
+        (throw (ex-info (str "a shared temporary path already exists: " (str/join ", " left)) {:infra true})))
       (let [ws (make-workspace! w sub task run-dir)
             appr (app/start! w (update sub :env merge (:app-env task)) ws run-dir)
             iso (isolation! w exp task-id run-dir {:cues? (boolean (and arm (not scripted)))})
@@ -281,10 +349,18 @@
             pointer (when (#{"pointer" "minimal"} pointing) (point! (:nrepl-port appr) task run-dir))
             _ (when pointer (swap! rec assoc :pointer-id pointer))
             t-prompt (env/now)
+            stop-watch (when arm (cue-watch! w (cue-words exp task-id) t-prompt 500))
             followed (if arm
-                       (do (when-not (agent/send! w (prompt-text task pointing) run-dir)
-                             (throw (ex-info "Pi did not take the task message" {:infra true})))
-                           (follow! w ws arm limits t-prompt run-dir))
+                       (try
+                         (when-not (agent/send! w (prompt-text task pointing) run-dir)
+                           (throw (ex-info "Pi did not take the task message" {:infra true})))
+                         (follow! w ws arm limits t-prompt run-dir)
+                         (finally
+                           (let [cw (stop-watch)]
+                             (swap! rec assoc :cue-watch cw)
+                             (when (seq (:hits cw))
+                               (env/log! run-dir "isolation: a visible process named the experiment during the run"
+                                         (pr-str (:hits cw)))))))
                        ;; validation: the scripted change instead of an agent
                        (do (doseq [pf (when (and patch (not= "none" patch))
                                         (or (seq (sort (map str (fs/glob (:dir task) (str patch "-*.patch")))))
@@ -294,7 +370,8 @@
                                    r (env/as! w "git apply -" {:dir ws :in (slurp pf)})]
                                (when-not (zero? (:exit r)) (throw (ex-info (str "patch failed: " (:err r)) r)))
                                (env/log! run-dir "validate: applied" (fs/file-name pf))
-                               (doseq [{:keys [path]} (checks/changed-files w ws base) :when (checks/clj-source? path)]
+                               (doseq [{:keys [status path]} (checks/changed-files w ws base)
+                                       :when (and (checks/clj-source? path) (not= "D" status))]
                                  (app/await-load! w (str ws "/" path) 15000))))
                            {:end :done :reason "scripted change"}))
             t-end (env/now)
@@ -337,14 +414,25 @@
                 :levels lv
                 :pass (:verified lv)})
         (when arm
-          (swap! rec assoc :metrics (metrics/run-metrics (str run-dir "/events.jsonl") t-prompt))))
+          (swap! rec assoc :metrics (metrics/run-metrics (str run-dir "/events.jsonl") t-prompt)))
+        ;; a trial during which a cue was visible to the worker is an infrastructure failure
+        ;; (PROTOCOL.md §17): it is decided before and without its outcome, and the run's measures
+        ;; stay in its record
+        (when (and arm (not scripted) (seq (get-in @rec [:cue-watch :hits])))
+          (swap! rec #(assoc % :end :infra-error :end-reason "cue visible during the run"
+                               :pass nil :pass-unscored (:pass %)))))
       (catch Exception ex
         (env/log! run-dir "run: INFRASTRUCTURE FAILURE" (ex-message ex))
         (spit (str run-dir "/failure.txt") (str (ex-message ex) "\n" (pr-str (ex-data ex))))
         (swap! rec assoc :end :infra-error :end-reason (ex-message ex) :pass nil))
       (finally
         (env/kill-all! w)
-        (env/kill-all! env/checker)))
+        (env/kill-all! env/checker)
+        ;; what the sandboxes refused, for the agent's run and for the fresh checks
+        (doseq [[u f] [[w "network.jsonl"] [env/checker "checker-network.jsonl"]]]
+          (when (fs/exists? (env/net-log u))
+            (fs/copy (env/net-log u) (str run-dir "/" f) {:replace-existing true})))
+        (swap! rec assoc :egress {:run (env/net-log-summary w) :checker (env/net-log-summary env/checker)})))
     (swap! rec assoc :run-ms (- (env/now) t-start))
     (spit (str run-dir "/record.edn") (with-out-str (pp/pprint @rec)))
     (spit (str env/results-dir "/" exp "/runs.jsonl") (str (json/generate-string @rec) "\n") :append true)
@@ -364,14 +452,39 @@
                [a p] (shuffle* (for [a arms p (or pointings ["none"])] [a p]))]
            (cond-> {:task-id t :arm a :rep r} (not= "none" p) (assoc :pointing p))))))
 
-(defn done-runs [exp]
+(defn- exp-records
+  "The lines of the experiment's runs.jsonl, in order."
+  [exp]
   (let [f (str env/results-dir "/" exp "/runs.jsonl")]
     (if-not (fs/exists? f)
-      #{}
-      (set (for [l (str/split-lines (slurp f)) :when (seq l)
-                 :let [r (json/parse-string l true)]
-                 :when (not= "infra-error" (:end r))]
-             [(:task r) (:arm r) (:rep r) (:pointing r "none")])))))
+      []
+      (vec (for [l (str/split-lines (slurp f)) :when (seq l)] (json/parse-string l true))))))
+
+(defn- run-key [task arm rep pointing] [task arm (long rep) (or pointing "none")])
+
+(defn done-runs
+  "The runs of the experiment with a record that is not an infrastructure failure."
+  [exp]
+  (let [marks (env/infra-marks exp)]
+    (set (for [r (exp-records exp) :when (not (env/infra-record? marks r))]
+           (run-key (:task r) (:arm r) (:rep r) (:pointing r))))))
+
+(defn next-run
+  "The next run of the schedule to make (SAP.md §7.2):
+   - first, in schedule order, every scheduled run that has no record yet;
+   - then, once the schedule is through, in schedule order, each run whose only record is one
+     infrastructure failure (raised by the harness, or marked after the fact): its rerun.
+   A run with two infrastructure failures is not run again; its cell has one run fewer (§7.3).
+   Returns [index scheduled-run pass] or nil when nothing is left."
+  [exp runs]
+  (let [marks (env/infra-marks exp)
+        by-key (group-by #(run-key (:task %) (:arm %) (:rep %) (:pointing %)) (exp-records exp))
+        k-of (fn [{:keys [task-id arm rep pointing]}] (run-key task-id arm rep pointing))]
+    (or (some (fn [[i s]] (when (empty? (by-key (k-of s))) [i s :scheduled])) runs)
+        (some (fn [[i s]] (let [rs (by-key (k-of s))]
+                            (when (and (seq rs) (every? #(env/infra-record? marks %) rs) (= 1 (count rs)))
+                              [i s :rerun])))
+              runs))))
 
 (defn runs-started
   "Every run of the experiment that reached a record, infrastructure failures included: what
@@ -389,23 +502,26 @@
                   (fs/create-dirs dir)
                   (spit sched-file (with-out-str (pp/pprint {:seed seed :limits limits :runs s})))
                   {:seed seed :limits limits :runs s}))]
-    ;; a budget of model runs is a hard limit, and an infrastructure failure stops the batch:
-    ;; it is investigated before another model run is spent (brief: stop rather than consume)
-    (loop [[[i {:keys [task-id arm rep pointing]}] & more] (map-indexed vector (:runs sched))]
-      (when i
-        (cond
-          (contains? (done-runs exp) [task-id arm rep (or pointing "none")]) (recur more)
-          (and budget (>= (runs-started exp) budget))
-          (println (format "STOP: the budget of %d model runs is used (%d started)" budget (runs-started exp)))
-          :else
-          (let [r (run-one! {:w (:w opts 160) :exp exp :task-id task-id :arm arm :rep rep :order i
-                             :pointing pointing :seed (:seed sched) :limits (:limits sched)})]
-            (println (format "[%d/%d] %s %s%s r%d: %s pass=%s wall=%ds" (inc i) (count (:runs sched))
-                             task-id arm (if pointing (str "-" pointing) "") rep (name (:end r)) (:pass r)
-                             (quot (:wall-ms r 0) 1000)))
-            (if (= :infra-error (:end r))
-              (println "STOP: an infrastructure failure; investigate before any further model run:" (:end-reason r))
-              (recur more))))))))
+    ;; a budget of model runs is a hard limit, and an infrastructure failure pauses the batch:
+    ;; its cause is recorded from apparatus records before another model run is spent. Started
+    ;; again, the batch goes on with the next scheduled run; the failed run is rerun once, after
+    ;; the schedule (SAP.md §7.2, next-run)
+    (let [runs (vec (map-indexed vector (:runs sched)))]
+      (loop []
+        (if-let [[i {:keys [task-id arm rep pointing]} pass] (next-run exp runs)]
+          (if (and budget (>= (runs-started exp) budget))
+            (println (format "STOP: the budget of %d model runs is used (%d started)" budget (runs-started exp)))
+            (let [r (run-one! {:w (:w opts 160) :exp exp :task-id task-id :arm arm :rep rep :order i
+                               :pointing pointing :seed (:seed sched) :limits (:limits sched)
+                               :rerun (= pass :rerun)})]
+              (println (format "[%d/%d]%s %s %s%s r%d: %s pass=%s wall=%ds" (inc i) (count (:runs sched))
+                               (if (= pass :rerun) " rerun" "")
+                               task-id arm (if pointing (str "-" pointing) "") rep (name (:end r)) (:pass r)
+                               (quot (:wall-ms r 0) 1000)))
+              (if (= :infra-error (:end r))
+                (println "PAUSE: an infrastructure failure; record its cause before any further model run:" (:end-reason r))
+                (recur))))
+          (println "DONE: every scheduled run has a record; no rerun is due"))))))
 
 (defn- parse-opts [args]
   (loop [m {} [a b & more :as xs] args]

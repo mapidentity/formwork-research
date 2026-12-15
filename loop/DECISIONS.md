@@ -1,7 +1,75 @@
-# Decision register: D1–D17 after the pilot review
+# Decision register: D1–D17 after the pilot review; O1–O10 decided
 
-Status: 2026-12-14, brief "Pilot review, experimental isolation and bounded re-pilot" §3 (deliverables 5 and 17). It
-replaces the open list in PILOT.md §8. PILOT.md keeps its original recommendations for the record.
+Status: 2026-12-14.
+- First written for the brief "Pilot review, experimental isolation and bounded re-pilot" §3
+  (deliverables 5 and 17). It replaces the open list in PILOT.md §8, which keeps its original
+  recommendations for the record.
+- Updated for the brief "Final research preparation and conditional confirmatory programme
+  approval" §1 (deliverables 1 and 15): the owner decided O1–O10. What was done for each is in
+  §"Owner decisions of 2026-12-14"; the decisions still open are in §"Remaining owner decisions".
+- The text below that section is the register as it stood before those decisions.
+
+## Owner decisions of 2026-12-14
+
+| | the owner's decision (brief §1) | what was done | status |
+|---|---|---|---|
+| **O1** | make a final focused attempt to close the remaining network isolation gap | a seccomp filter with a supervisor, added to the per-run Landlock sandbox. It refuses UDP, literal IPv4 and IPv6 destinations, this machine's own addresses, other users' local services whenever they started, TCP Fast Open and io_uring. It was tested from inside a sandbox, by the probe of every run, and in a real agent session (ISOLATION.md §8.2, §9) | **done**. Residual: a deliberate race on the checked address; inbound connections from the container's networks (ISOLATION.md §8.3). To close: the owner accepts the residual (gate 1, READINESS.md) |
+| **O2** | establish per-run process isolation where practical | re-examined: no PID namespace, no hidepid, and Landlock cannot hide /proc. A seccomp supervisor over every `open` would be impractical (ISOLATION.md §8.4). Put in place instead: neutral names throughout the run (the sandbox, its supervisor, the developer's terminal marker), a cue watch every 500 ms during the agent's run, and no experimenter commands during a batch | **done where practical**. Residual: other users' command lines are visible. To close: the owner accepts it, or provides a per-run container (gate 1) |
+| **O3** | provisionally approve design B: 32 tasks × 3 repetitions × 4 arms | the design is fixed in SAP.md and PROTOCOL.md §17: 384 planned trials, at most 423 with reruns | **adopted, not started**. Execution needs a separate authorization after READINESS.md |
+| **O4** | use independently constructed held-out tasks | authors are AI sessions (Claude, sub-agents of the experimenter's session), each started without any run outcome, under heldout/BRIEF.md's reading restrictions, one per substrate, with their process recorded in a private AUTHORING.md. Tasks are stored outside the repository (PROTOCOL.md §17.5) | **written** (2026-12-14 23:50 – 2026-12-15 07:04): 32 tasks; pantry and conj-2026 validated twice and sealed; parens-to-production pending validation (O10). Composition, rule counts and hashes in heldout/MANIFEST.md. Limitation: the authors share a model family with the experimenter's session; they are independent of the evaluated sessions and of the outcomes (remaining decision R2) |
+| **O5** | authorize at most 16 separate calibration runs | 8 calibration tasks by an independent author, each in A and D once (CALIBRATION.md) | **done**: 16 runs, no infrastructure failure. The task-level ceiling criterion failed (6 of 8 tasks verified in both runs), so the held-out construction rules were made stricter before any held-out task was written (CALIBRATION.md §7). The stricter rules are untested against model runs (remaining decision R10) |
+| **O6** | automated objective measurements and a stratified qualitative coding strategy | CODING.md: automated measures for every run; review of every safety flag and consequential ambiguous case; 96 transcripts stratified by arm × category, drawn from the schedule before the batch, 32 double-coded. About 77 coder-hours instead of 155 | **specified**. Who codes is open (remaining decision R3) |
+| **O7** | preserve the pointing experiment as a separate later study | PROTOCOL.md §17.7: the four conditions unchanged; a separate task set where needed; a separate budget (PROPOSAL.md §6); not during the factorial | **adopted** |
+| **O8** | approve the sanitized publication approach, subject to final audit and owner review | a publication candidate in a clean clone, audited over its whole reachable history (PUBLICATION.md §7) | **candidate ready; waits for the owner's review and approval**. Nothing pushed |
+| **O9** | approve the reported methodological direction, subject to final protocol inspection | PROTOCOL.md §17, SAP.md and CODING.md are the frozen candidate. Their methodological revisions are listed as class 3 below (C1–C5) | **waits for the owner's inspection** (remaining decision R1) |
+| **O10** | resolve the inotify blocker before confirmatory execution | diagnosed exactly: the watch budget of the container's owning host user (65,536 in the host's namespace) is exhausted, mostly outside the container. Not instances, not file descriptors, not a container restriction (ISOLATION.md §10). Three corrective actions are given for the owner; none could be taken here | **blocked on the owner**. parens-to-production cannot be validated or run until then (gate 2) |
+
+## Remaining owner decisions (deliverable 15)
+
+None of these could be taken here. The confirmatory execution needs R1–R6, R9 and R10; R7 is
+needed for publication; R8 is separate.
+
+| | decision | options | recommendation [judgment] |
+|---|---|---|---|
+| **R1** | approve the final protocol after inspection (O9): PROTOCOL.md §17, SAP.md, CODING.md, with class 3 revisions C1–C5 | approve; approve with changes (made before the freeze); reject | approve: none of the revisions uses a confirmatory outcome |
+| **R2** | accept AI-authored held-out tasks as "independently constructed" (O4) | (a) accept, with the limitation reported; (b) have a person author or review some or all tasks before the freeze; (c) a person audits a random subset against the brief | (a), or (c) if a person is available. The authors never saw outcomes, but they share a model family with the experimenter's session, and the evaluated model is a different family |
+| **R3** | who codes the stratified sample (CODING.md) | two people; one person plus a validated model coder for the second coding; a model coder for both, validated against a person on 32 transcripts | two people, about 77 coder-hours. A model coder only as CODING.md §5 allows: validated against the human codes first, and never reported as an independent human observation |
+| **R4** | the editor session during the confirmatory batch | detach it (fewer visible processes, and about 18,600 fewer inotify watches charged to the host user); keep it | detach it for the batch's duration |
+| **R5** | accept the isolation residuals (ISOLATION.md §8.3–§8.4) | accept; provide a per-run container or VM; run the batch with nothing else in the container | accept: the remaining network exposure needs deliberate work against the filter and would be logged; process visibility applies to every arm alike |
+| **R6** | resolve O10 (ISOLATION.md §10.2) | close the outside holders; exclude the editor's large trees from its watcher; raise the host's limit | the first, together with R4; the third if that is not enough |
+| **R7** | publish `loop-public` (O8) | approve the candidate and the push command in PUBLICATION.md §7; ask for changes; keep it private | review the items listed there (the development and calibration tasks' checks, the hostname token, the credential files' names, the licensing rows); then approve |
+| **R8** | the pointing study (O7) | authorize it later, separately; not at all | decide after the factorial's report |
+| **R9** | authorize the confirmatory execution (384 trials, cap 423) | authorize when every gate of READINESS.md is met; ask for more preparation | authorize only after R1–R6, R10 and READINESS.md's open gates are closed |
+| **R10** | the stricter construction rules after calibration (CALIBRATION.md §7) were not tested against model runs, because O5's 16 runs are used up | (a) accept the risk, which is reported; the confirmatory report gives the arm-A rate whatever it is. (b) A second calibration: new development tasks written under the stricter rules, at most 16 runs in A and D, the same pooled criteria; if it fails again, the rules are revised and the held-out tasks are revised under them before the freeze becomes final. (c) As (a), and also move tasks from source-determined towards discrepancy and runtime-dependent (the pre-specified consequence read literally) | (b): it costs about an hour of model time and an author's work, against 384 runs that would carry little information at a ceiling. The held-out tasks are written now under the stricter rules; (b) would test the rules on separate tasks, never on the held-out ones |
+
+**Class 3 revisions made for the final preparation** (they become binding with O9):
+- **C1.** The confirmatory test is the task-level t procedure that the design's sensitivity was
+  simulated for; the two-stage bootstrap becomes a sensitivity analysis (SAP.md §13).
+- **C2.** H2 is uninformative below 10 events, a threshold fixed in advance (SAP.md §3.1).
+- **C3.** A cue seen during a trial makes it an infrastructure failure, as one seen at its start
+  already did (SAP.md §7.1, PROTOCOL.md §17.2).
+- **C4.** Verification scope rule v2 and the definition of a verification scope error
+  (PROTOCOL.md §17.3); v1 and its results are kept. After calibration, v2 compares the
+  application's own files rather than the whole working tree (§17.3, amendment; CALIBRATION.md
+  §6.1).
+- **C6.** The held-out construction rules made stricter after calibration (heldout/BRIEF.md,
+  "Revised after calibration"). The brief required this if calibration found the tasks too easy
+  (§7); how the pre-specified consequence was applied is R10.
+- **C5.** Coded outcomes on a stratified sample of 96, not on every run (CODING.md).
+
+**Class 2 changes made for the final preparation** (implementation details, journalled):
+- the network filter and its refusal log;
+- the cue watch;
+- the recorder's working-tree hashes;
+- the neutral marker in the developer's terminal;
+- held-out tasks in private storage, with `LOOP_RESULTS_DIR` for their validation runs;
+- the shared-temporary-path check, and the removal of the pilot's leftover log;
+- the apparatus label and the installed files' hashes in every record;
+- `infra_check.py` and `watch_check.py`;
+- reruns after the schedule and failures marked after the fact (SAP.md §7.2);
+- the cue watch's repair (ISOLATION.md §9.4);
+- the recorder's per-file hashes;
+- the count of lines removed from the project's existing tests (CODING.md §1).
 
 Every decision is in exactly one of four classes. **No decision is treated as approved because it
 is listed here.**
@@ -102,6 +170,8 @@ is listed here.**
 | new | a measure's false positives | `network-refusals` matched "ENOTFOUND" case-insensitively, so the "eNotFound" in `FileNotFoundException` counted as a network refusal (3 of the re-pilot's 4 counts). Now a case-sensitive word. The pilot's tables are unchanged; the re-pilot's are regenerated (JOURNAL.md) |
 | new | a leftover in the shared /tmp | `/tmp/myapp-security.log`, an empty file of an earlier experiment's worker (agent144, mode 640). parens-to-production's security log cannot open it, in all 16 pilot and all 8 re-pilot runs of that substrate, in every arm alike. Proposed: remove it before the held-out validation, so the substrate logs as written; recorded as a substrate change. Not done yet, so that the re-pilot stays comparable with the pilot |
 | new | the acknowledgement branch | The harness now answers formwork's "Type yes:" and checks that the acknowledgement took effect before it tells the agent. Before, it told the agent it had acknowledged when it had not (found by a scripted test, PILOT.md §9) |
+| new | a moved file (loop-harness-5) | `changed-files` read a rename as one path holding both names, so a moved `.clj` file would have failed the run (found by a held-out author; no record affected). A move is now the old path deleted and the new one added; validation no longer waits for a deleted file to load (PROTOCOL.md §17.1) |
+| new | the freeze checked by code | `infra_check.py` compares each run's harness commit with `frozen-commit` on the apparatus paths only, so a later commit that changes only documents is the same apparatus, and each run's task hash with the sealed one (`heldout/frozen.json`) |
 
 ## Class 3: methodological revisions (proposals until the owner approves the protocol)
 

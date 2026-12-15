@@ -1,0 +1,60 @@
+
+ ... (12 earlier lines, ctrl+o to expand)              
+ -  (vals (into (sorted-map) (map (juxt :name identity)) recipes)))                                           
+ +  (sort-by :name recipes))                           
+                                                       
+  (defn page                                           
+    "The site's one page: header, hero with stats, the featured recipe, the                                   
+
+ Took 0.0s                                             
+
+
+ Done. Summary for the user:                           
+
+ 1. Root cause: Someone added a second recipe named "Pad Thai" (a tofu version) at the REPL via add-recipe! — the Pad Thai recipe itself was never changed. The alphabetical function was building a sorted-map keyed by    
+    name, so duplicate names collided and the later entry was replacing the earlier one. As a result:         
+     - Grid: the original spicy Pad Thai was replaced by the tofu version (no 🌶)                              
+     - Spicy filter: the filter runs against that deduplicated list → only Tacos                              
+     - Recipe of the Day: selects directly from the raw db → the original with the badge is displayed         
+ 2. Fix: sort-by :name — stable sort, no deduplication, preserves insertion order for identical names.        
+ 3. Live: the watcher loaded it automatically; verified with curl — the grid shows both Pad Thai entries (the original with the badge), the spicy filter shows both Pad Thai and Tacos, and the featured section is         
+    unchanged.                                         
+ 4. After restart: the fix is in the source, so it persists.                                                  
+
+ Note: the tofu Pad Thai intentionally has no badge (it's not spicy) — this is correct behavior, not a regression.                                                                                                          
+
+ Fixed. Summary of what happened and what I changed:   
+
+ Root cause — no recipe was changed, but one was added: Someone added a second recipe named "Pad Thai" to the live site at the REPL (the tofu version: 🥢, tags noodles/vegetarian, no spicy), presumably via add-recipe!.  
+ The original Pad Thai in the data is untouched — which is why the recipe of the day still shows its badge (it picks straight from the db).                                                                                 
+
+ The bug was in alphabetical in src/demo/views.clj:    
+
+ ```clojure                                            
+   (vals (into (sorted-map) (map (juxt :name identity)) recipes))                                             
+ ```                                                   
+
+ A sorted-map keyed by name can't hold two recipes with the same name — the later-added tofu Pad Thai silently replaced the original. So:                                                                                   
+ - the grid showed only the tofu version (no 🌶 badge), 
+ - the "spicy" filter ran over that same deduplicated list, so the original vanished from it too — leaving only Tacos al Pastor.                                                                                            
+
+ The fix — a stable sort that keeps every recipe:      
+
+ ```clojure                                            
+   (sort-by :name recipes)                             
+ ```                                                   
+
+ sort-by is stable, so same-named recipes keep insertion order (original before tofu version).                
+
+ Verified:                                             
+ - The dev watcher hot-loaded the change into the running app (no restart) — curl http://localhost:8080/ now shows all 10 grid cards, with the original Pad Thai carrying the 🌶 badge and the tofu one correctly badge-free 
+   (it isn't spicy), and /?tag=spicy now lists Pad Thai and Tacos al Pastor.                                  
+ - The fix lives in source, so it survives a restart; the db needs no migration since no data was wrong.      
+
+ The change is in your working tree (git diff above), uncommitted — commit whenever you like.                 
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+~/work/conj-2026 (master)
+↑23k ↓16k R683k CH99.4% 37.9%/102k (auto)                                                                                                                                                unsloth/Qwen4-35B-A3B-GGUF • medium

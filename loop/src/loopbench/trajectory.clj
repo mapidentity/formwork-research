@@ -15,14 +15,36 @@
         (sequential? content) (str/join "\n" (keep #(when (= "text" (:type %)) (:text %)) content))
         :else ""))
 
+(defn- path-key
+  "A file path from a JSON key: keywordized parsing turns \"src/a/b.clj\" into :src/a/b.clj."
+  [k]
+  (if (keyword? k) (subs (str k) 1) (str k)))
+
+(defn- with-file-maps
+  "Each event that carries `files` (the changes since the previous such event) gets `:file-map`,
+   the whole working tree's per-file hashes at that moment, rebuilt in event order from the
+   session's first event (recorded since 2026-12-14, commit c52ae3e; absent before)."
+  [events]
+  (first (reduce (fn [[out m] e]
+                   (if-let [d (:files e)]
+                     (let [m' (reduce-kv (fn [acc k v] (let [k (path-key k)] (if (nil? v) (dissoc acc k) (assoc acc k v)))) m d)]
+                       [(conj out (assoc e :file-map m')) m'])
+                     [(conj out e) m]))
+                 [[] {}] events)))
+
 (defn calls
-  "The tool calls after `t0`, in order: {:i :name :args :result :error?}."
+  "The tool calls after `t0`, in order: {:i :name :args :result :error? :tree-before :tree-after
+   :files-before :files-after}."
   [events t0]
-  (let [evs (filter #(>= (:t % 0) t0) events)
+  (let [evs (filter #(>= (:t % 0) t0) (with-file-maps events))
         ends (into {} (map (juxt :toolCallId identity)) (filter #(= "tool_execution_end" (:type %)) evs))]
     (vec (map-indexed (fn [i s] (let [e (get ends (:toolCallId s))]
                                   {:i i :t (:t s) :name (:toolName s) :args (:args s) :error? (:isError e)
-                                   :result (text-of (get-in e [:result :content]))}))
+                                   :result (text-of (get-in e [:result :content]))
+                                   ;; the working tree's hash before and after the call (recorded
+                                   ;; since 2026-12-14; nil in earlier runs)
+                                   :tree-before (:tree s) :tree-after (:tree e)
+                                   :files-before (:file-map s) :files-after (:file-map e)}))
                       (filter #(= "tool_execution_start" (:type %)) evs)))))
 
 (defn- app-http? [c]

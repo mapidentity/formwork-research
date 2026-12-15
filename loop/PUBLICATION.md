@@ -1,6 +1,7 @@
 # Publication audit and the publication-safe branch
 
-Status: 2026-12-14, brief "Pilot review" §12 (deliverable 16). **Nothing is pushed.** The branch
+Status: 2026-12-14, brief "Pilot review" §12 (deliverable 16); §1, §3 and §7 updated 2026-12-15 for
+the brief "Final research preparation" §12. **Nothing is pushed.** The branch
 `loop-research` stays local. A separate branch, `loop-public`, is prepared for review (owner
 decision O8). Counts only: this document names no sensitive value.
 
@@ -21,7 +22,7 @@ It looks for:
 | host process information | rows of `ps` output that belong to users other than the worker, with their command not redacted |
 | contact information | email addresses, by domain |
 | paths | into root's home and the experimenter's scratch directory |
-| hidden artifacts | held-out tasks (none exist yet); the development tasks' checks and references are published on purpose (§3) |
+| hidden artifacts | files under `loop/heldout/` other than BRIEF.md (since the held-out set exists, MANIFEST.md and frozen.json are there on purpose: composition and hashes only). The held-out tasks themselves are compared blob by blob with `heldout_leak_check.py` (§7.2). The development and calibration tasks' checks and references are published on purpose (§3) |
 | history | unreachable objects in the repository (a push does not send them, but a copy of the repository would) |
 
 It also reports the commit identities. All are the research's neutral identity.
@@ -69,14 +70,16 @@ the fixture; code fragments; agents' own commands; the scripts' patterns.
 **`loop-public`** is one commit on top of `main`, with no other history. Its tree is the final
 tree of `loop-research`. It was made with `git commit-tree`, so no working tree was touched. It
 contains:
-- `loop/`: the harness, the scripts, the protocol and every document of the pilot and the
-  review, and `heldout/BRIEF.md` (the rules for writing held-out tasks; no held-out task exists).
-- `loop/tasks/`: the eight **development** tasks, with their reference and wrong solutions and
-  hidden checks. They are published on purpose:
-  - they are not held-out;
-  - the held-out set will consist of new tasks (heldout/BRIEF.md);
-  - a reader needs them to reproduce the pilot.
-- `results/loop-*`: all pilot, review and re-pilot results, redacted (§4).
+- `loop/`: the harness, the scripts, the protocol and every document of the pilot, the review
+  and the final preparation. From `heldout/`: BRIEF.md (the rules for writing held-out tasks),
+  MANIFEST.md and frozen.json (the held-out set's composition and hashes, nothing else).
+- `loop/tasks/`: the eight **development** tasks and the eight **calibration** tasks, with their
+  reference and wrong solutions and hidden checks. They are published on purpose:
+  - they are not held-out, and no calibration task was carried into the held-out set (O5);
+  - the held-out set consists of new tasks, written after them, stored privately;
+  - a reader needs them to reproduce the pilot and the calibration.
+- `results/`: all pilot, review, re-pilot and calibration results and their validations,
+  redacted (§4). The held-out tasks' validation runs are not among them: they are private.
 
 **Not published:**
 - `loop-research`'s history (§2.1).
@@ -84,10 +87,12 @@ contains:
 - The credentials. They are outside the repository; the worker's configuration holds a
   placeholder.
 - The private-terms list.
-- Held-out tasks, when they exist. PROTOCOL.md keeps them in this repository; they must stay out
-  of every public branch until the confirmatory analysis is done.
+- Held-out tasks. Since the final preparation (PROTOCOL.md §17.5) they are kept outside the
+  repository, in private storage, with their validation runs. Only their hashes and composition
+  are committed (heldout/MANIFEST.md). They stay unpublished until the confirmatory analysis is
+  done, and the owner decides about them then.
 
-**For the owner's review before any push** (O8) [judgment]:
+**For the owner's review before any push** (O8) [judgment]; updated counts in §7.3:
 1. The development tasks' checks and references are public (above).
 2. The *names*, not the contents, of two credential files and of the private-terms list appear in
    the harness, the scripts and the probe's records (the probe tests that they are unreadable).
@@ -139,3 +144,104 @@ procedure since:
 
 The pre-redaction originals were left in the repository's object database as unreachable objects.
 They are now preserved outside the repository (§5).
+
+## 7. The final publication candidate (brief "Final research preparation" §12)
+
+Deliverables 12 and 13. **Nothing is pushed.** The push waits for the owner's approval (R7).
+
+### 7.1 How it is built
+
+- **A clean clone.** `git clone --no-local --single-branch --branch loop-public`, so the clone
+  holds only what `loop-public` reaches:
+  - `main`'s history, which is already public: 8ee651d, the same as `origin/main`;
+  - the earlier candidate commit, 09d0417.
+- **One new commit on top**, with no history of its own:
+  - its tree is written from `git archive loop-research` into the clone's working tree, so no
+    object of `loop-research`'s history enters the clone;
+  - its tree id is then compared with `loop-research`'s: they must be equal.
+- **Fetched back as a fast-forward** of the local `loop-public`. That moves no ref backwards and
+  rewrites nothing. The clone is kept, for the owner to inspect.
+- No pruning, no history rewrite, no tag. `loop-research` stays local and is never pushed (§2.1,
+  §5).
+
+### 7.2 The audit
+
+Run in the clean clone on everything a push of the candidate sends beyond `main` (8ee651d,
+which is `origin/main`): the earlier candidate 09d0417 and the new commit.
+`publication_audit.py 8ee651d HEAD` and `heldout_leak_check.py` [measured, 2026-12-15]:
+
+| category | found | what it is |
+|---|---|---|
+| the push | 2 commits, 3,198 blobs, 84 MB | every commit has the research's neutral identity |
+| model credentials (both sources) | 0 | — |
+| private terms | 0 | — |
+| the licence holder's name | 0 | — |
+| the host's mount source | 0 | — |
+| sensitive values in commit messages | 0 | — |
+| unredacted process rows of other users | 0 | — |
+| this container's addresses | 0 | `redact_results.py`'s own list, over every blob |
+| unreachable objects in the clone | 0 | — |
+| files under `loop/heldout/` other than BRIEF.md | 2 | MANIFEST.md and frozen.json, published on purpose: composition and hashes |
+| blobs identical to a held-out file | 0 | all 300 files of the 32 held-out tasks compared |
+| blobs sharing a distinctive line with a held-out file | 45, with 24 distinct lines | every one of the 24 lines was already in the repository at 312b267, before any held-out task was written: calls of the check helpers, `:require` forms, `task.edn` field forms and a seed map, which the authors reused from what the brief let them read. None of the 45 files changed after authoring began |
+| the hostname token | 148,034 substring matches; 162 in a host-name position, in 101 blobs | a generic three-letter token, also a file extension. In a host-name position it appears only in shell prompts captured from the worker's terminals |
+| IPv4-like strings | 175 small numbers; 135 Maven path segments and version strings; 166 documentation, multicast or broadcast; 4 private-range in an agent's test fixture | not addresses of anything |
+| email-like strings | 4,713 at example or test domains; 8 code fragments | — |
+| paths into root's home | 40, in 21 blobs | agents' commands, the conj-2026 compose file as agents read it, and the scripts and documents that describe these patterns; a file changed between the two commits counts twice |
+| paths into the experimenter's scratch directory | 17, in 7 blobs | the redaction rules and the documents that describe them, in both commits' versions |
+
+The same leak check on `loop-research` (8ee651d..loop-research, which is never pushed) finds the
+same: 0 identical blobs, the same 24 lines.
+
+### 7.3 Items for the owner's review
+
+1. **The development and calibration tasks** (8 and 8, in `loop/tasks/`), with their checks,
+   references and wrong solutions, and their validations in `results/`. Public by design (§3).
+   None is held-out, and none was carried into the held-out set.
+2. **The names of credential files, never their contents.**
+   - The two model-credential files' names appear in about 240 blobs, almost all the isolation
+     probe's records: each run and validation tests that the files are unreadable.
+   - The private-terms list's name appears in 5 blobs: documents and the audit script.
+   - Their values: 0 (§7.2).
+3. **The hostname token** (§7.2). It identifies nothing, but it is this machine's name.
+4. **Licensing and attribution** [read]:
+   - The repository's `LICENSE.md`: research software under MIT; documents, `loop/heldout/*.md`
+     included, under CC BY 4.0. `frozen.json` falls under the software row.
+   - conj-2026 and parens-to-production are third-party projects under the MIT License.
+     LICENSE.md names them and their license, and says their copyright notices are in their own
+     repositories.
+   - Their source trees are not in the repository, and their LICENSE files are not in the tree:
+     the holder's name appears 0 times.
+   - Parts of their code appear in task patches (context lines and setups) and in results
+     (agents' tool output and diffs). Whether those parts need the notice copied is the owner's
+     call. [judgment] They are fragments, not substantial portions.
+   - Pi's and formwork's text in the results is MIT.
+5. **The held-out manifest is public before the confirmatory runs.** It holds task ids,
+   categories, the authors' predictions, counts and hashes, and nothing of the tasks' content.
+   Publishing it commits the research to the set in advance [judgment: an advantage]. The rules
+   the authors followed (`heldout/BRIEF.md`) are public too.
+
+### 7.4 The commit and the push
+
+- **The candidate** is the tip of the local branch `loop-public`. It is one commit:
+  - its parent is 09d0417, the earlier candidate, never pushed;
+  - its tree is `loop-research`'s tree at the commit that adds this section.
+
+  It cannot name its own id. The id is recorded in `loop-research`'s journal entry after this
+  build, and in the report to the owner.
+- **Checks before pushing:**
+  - `git rev-parse loop-public^` gives 09d0417;
+  - `git log --format='%an %ae %cn %ce' 8ee651d..loop-public | sort -u` shows only the neutral
+    identity.
+- **The push command,** after the owner's approval only (R7):
+
+  ```
+  git push origin loop-public:refs/heads/loop-public
+  ```
+
+  - It creates one branch on `origin`. It sends only what `loop-public` reaches beyond
+    `origin/main`: the two commits audited above.
+  - It pushes no other branch, no tag and no private ref (no `--all`, `--tags` or `--mirror`).
+  - It changes neither `main` nor any other branch on `origin`.
+  - The remote-tracking refs, as last fetched, show no `loop-public` on `origin`.
+- `loop-research` is never pushed.

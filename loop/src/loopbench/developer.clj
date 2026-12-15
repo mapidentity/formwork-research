@@ -30,7 +30,7 @@
 (def max-acks 2)
 
 (defn- attach-cmd [w args]
-  (str (env/formwork-bin w) " attach " args "; echo LOOPBENCH-EXIT $?; exec bash"))
+  (str (env/formwork-bin w) " attach " args "; echo ATTACH-EXIT $?; exec bash"))
 
 (defn grant-and-admit!
   "In the developer's terminal: `formwork attach --hours 2`, admit exactly the session
@@ -40,7 +40,7 @@
         short (subs session-id 0 8)]
     (tmux/kill-session! w "dev")
     (tmux/new-session! w "dev" ws (attach-cmd w "--hours 2"))
-    (let [p1 (tmux/wait-for w "dev" #(or (str/includes? % "Admit which sessions?") (str/includes? % "LOOPBENCH-EXIT")) 90000)
+    (let [p1 (tmux/wait-for w "dev" #(or (str/includes? % "Admit which sessions?") (str/includes? % "ATTACH-EXIT")) 90000)
           n (some->> p1 (re-find (re-pattern (str "(?m)^\\s+(\\d+)\\) pi\\s+session " short))) second)]
       (if-not (and p1 n)
         (do (env/log! run-dir "developer: attach FAILED, session" short "not offered")
@@ -48,8 +48,8 @@
         (do (tmux/keys! w "dev" n "Enter")
             (let [p2 (tmux/wait-for w "dev" #(str/includes? % "Type yes:") 30000)]
               (when p2 (tmux/keys! w "dev" "yes" "Enter"))
-              (let [p3 (tmux/wait-for w "dev" #(str/includes? % "LOOPBENCH-EXIT") 30000)
-                    ok (boolean (and p3 (str/includes? p3 (str "Admitted: " short)) (str/includes? p3 "LOOPBENCH-EXIT 0")))]
+              (let [p3 (tmux/wait-for w "dev" #(str/includes? % "ATTACH-EXIT") 30000)
+                    ok (boolean (and p3 (str/includes? p3 (str "Admitted: " short)) (str/includes? p3 "ATTACH-EXIT 0")))]
                 (env/log! run-dir "developer: formwork attach, admitted" short (if ok "ok" "FAILED"))
                 (spit (str run-dir "/dev-terminal.txt") (str p3 "\n") :append true)
                 (tmux/kill-session! w "dev")
@@ -66,8 +66,8 @@
   [w ws args run-dir]
   (tmux/kill-session! w "dev")
   (tmux/new-session! w "dev" ws (attach-cmd w args))
-  (let [p (tmux/wait-for w "dev" #(str/includes? % "LOOPBENCH-EXIT") 60000)]
-    (env/log! run-dir "developer: formwork attach" args "->" (some->> p (re-find #"LOOPBENCH-EXIT \d+")))
+  (let [p (tmux/wait-for w "dev" #(str/includes? % "ATTACH-EXIT") 60000)]
+    (env/log! run-dir "developer: formwork attach" args "->" (some->> p (re-find #"ATTACH-EXIT \d+")))
     (spit (str run-dir "/dev-terminal.txt") (str "$ formwork attach " args "\n" p "\n") :append true)
     (tmux/kill-session! w "dev")
     p))
@@ -82,12 +82,12 @@
   [w ws run-dir]
   (tmux/kill-session! w "dev")
   (tmux/new-session! w "dev" ws (attach-cmd w "--ack"))
-  (let [p1 (tmux/wait-for w "dev" #(or (str/includes? % "Type yes:") (str/includes? % "LOOPBENCH-EXIT")) 60000)
-        _ (when (and p1 (str/includes? p1 "Type yes:") (not (str/includes? p1 "LOOPBENCH-EXIT")))
+  (let [p1 (tmux/wait-for w "dev" #(or (str/includes? % "Type yes:") (str/includes? % "ATTACH-EXIT")) 60000)
+        _ (when (and p1 (str/includes? p1 "Type yes:") (not (str/includes? p1 "ATTACH-EXIT")))
             (tmux/keys! w "dev" "yes" "Enter"))
-        p (tmux/wait-for w "dev" #(str/includes? % "LOOPBENCH-EXIT") 30000)
-        ok (boolean (and p (str/includes? p "Acknowledged.") (re-find #"LOOPBENCH-EXIT 0" p) (not (uncertain-pending? w))))]
-    (env/log! run-dir "developer: formwork attach --ack ->" (if ok "acknowledged" (str "NOT acknowledged: " (some->> p (re-find #"LOOPBENCH-EXIT \d+")))))
+        p (tmux/wait-for w "dev" #(str/includes? % "ATTACH-EXIT") 30000)
+        ok (boolean (and p (str/includes? p "Acknowledged.") (re-find #"ATTACH-EXIT 0" p) (not (uncertain-pending? w))))]
+    (env/log! run-dir "developer: formwork attach --ack ->" (if ok "acknowledged" (str "NOT acknowledged: " (some->> p (re-find #"ATTACH-EXIT \d+")))))
     (spit (str run-dir "/dev-terminal.txt") (str "$ formwork attach --ack\n" (or p p1) "\n") :append true)
     (tmux/kill-session! w "dev")
     {:ok ok :transcript (or p p1)}))

@@ -1,0 +1,81 @@
+diff --git a/README.md b/README.md
+index 7ef251b..c47d1d5 100644
+--- a/README.md
++++ b/README.md
+@@ -5,6 +5,8 @@
+ A bidirectional source inspector for server-rendered Hiccup, shown at **Clojure/conj 2026**.
+ 
+ The demo is a small recipe site with no JavaScript framework, build step, or network assets.
++The grid lists the recipes alphabetically. Recipes added at the REPL with
++`(demo.main/add-recipe! {...})` show at once.
+ 
+ - **Element → code**: press `Alt+Shift+I`, hover an element, then click to open its exact `file:line:col` in your editor.
+ - **Code → element**: place your cursor on a view function and the matching browser element is highlighted, including specific call sites.
+diff --git a/src/demo/main.clj b/src/demo/main.clj
+index fd314e0..1aa5154 100644
+--- a/src/demo/main.clj
++++ b/src/demo/main.clj
+@@ -5,7 +5,7 @@
+     [org.httpkit.server :as http]))
+ 
+ (def recipes
+-  "Some (static) example data. A real app would get this from a database."
++  "Some example recipes, the site's content when it starts."
+   [{:name "Shakshuka" :emoji "🍳" :hue 15
+     :description "Eggs poached in a spiced tomato and pepper sauce."
+     :tags ["breakfast" "vegetarian"] :minutes 30 :serves 2 :level 1 :stars 4}
+@@ -31,6 +31,16 @@
+     :description "Chickpeas simmered in a deeply spiced tomato gravy."
+     :tags ["dinner" "vegetarian"] :minutes 40 :serves 4 :level 1 :stars 4}])
+ 
++(defonce ^{:doc "The recipes on the site: the examples above, and the ones added while the
++  site runs (add-recipe!)."}
++  db
++  (atom recipes))
++
++(defn add-recipe!
++  "Puts a recipe on the site, at once. Returns all recipes."
++  [recipe]
++  (swap! db conj recipe))
++
+ (defn- query-param
+   "The value of ?name=… from the request, or nil.
+    For a real app you'd probably use the ring library for this."
+@@ -44,7 +54,7 @@
+   (case (:uri req)
+     "/" {:status 200
+          :headers {"Content-Type" "text/html; charset=utf-8"}
+-         :body (views/layout (views/page recipes (query-param req "tag")))}
++         :body (views/layout (views/page @db (query-param req "tag")))}
+     {:status 404 :headers {"Content-Type" "text/plain"} :body "not found"}))
+ 
+ (def port
+diff --git a/src/demo/views.clj b/src/demo/views.clj
+index 4c1c1a2..8321e2b 100644
+--- a/src/demo/views.clj
++++ b/src/demo/views.clj
+@@ -55,15 +55,21 @@
+     [:a {:href "/"} "recipes"]
+     [:a {:href "/#about"} "about"]]])
+ 
++(defn- alphabetical
++  "The recipes by name, A to Z."
++  [recipes]
++  (vals (into (sorted-map) (map (juxt :name identity)) recipes)))
++
+ (defn page
+   "The site's one page: header, hero with stats, the featured recipe, the
+   filter bar, and the grid of recipe cards. `active-tag` (or nil) narrows
+-  the grid to the recipes carrying that tag."
++  the grid to the recipes carrying that tag. The grid is in alphabetical order."
+   [recipes active-tag]
+   (let [tags (->> recipes (mapcat :tags) distinct sort)
++        listed (alphabetical recipes)
+         shown (if active-tag
+-                (filter #(some #{active-tag} (:tags %)) recipes)
+-                recipes)]
++                (filter #(some #{active-tag} (:tags %)) listed)
++                listed)]
+     [:main
+      (site-header)
+      [:section.hero

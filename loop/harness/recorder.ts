@@ -15,7 +15,15 @@
 //   provider_response                    HTTP status per response
 //   ui_prompt_start / _end               a dialog of an extension (formwork's admission dialog)
 //   input, session_start, session_shutdown
-import { appendFileSync, mkdirSync } from "node:fs";
+// tool_execution_start and _end carry "tree": a hash of the session's working tree (the files git
+// tracks or would track, by content, without generated directories) just before and just after the
+// call, so that the analysis can tell which source state each check observed (PROTOCOL.md §17.3).
+// They also carry "files": each file's own hash, for the files that changed since the previous
+// event that carried them (null: removed). The first carries every file. From these the analysis
+// rebuilds the tree at every call and compares only the application's own files (scratch files
+// and tests do not make a new revision of the application). Computing them reads files only.
+import { execFileSync } from "node:child_process";
+import { appendFileSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
@@ -34,6 +42,43 @@ function write(type: string, body: Record<string, unknown>) {
 
 const hash = (v: unknown) => createHash("sha256").update(JSON.stringify(v ?? null)).digest("hex").slice(0, 16);
 
+let cwd = "";
+
+// the source, not what tools and the application generate in the workspace
+const GENERATED = /(^|\/)(node_modules|target|\.cpcache|test-results|playwright-report|\.shadow-cljs|\.clj-kondo\/\.cache|\.lsp|\.nrepl-port|\.git)(\/|$)/;
+const keep = (f: string) => f.length > 0 && !GENERATED.test(f);
+
+let lastFiles = new Map<string, string>();
+
+function snapshot(): { tree?: string; files?: Record<string, string | null> } {
+	if (!cwd) return {};
+	try {
+		const out = execFileSync("git", ["-C", cwd, "ls-files", "-co", "--exclude-standard", "-z"],
+			{ maxBuffer: 64 << 20, timeout: 10000, stdio: ["ignore", "pipe", "ignore"] });
+		const h = createHash("sha256");
+		const now = new Map<string, string>();
+		for (const f of out.toString("utf8").split("\0").filter(keep).sort()) {
+			let content: Buffer | string;
+			try {
+				content = readFileSync(`${cwd}/${f}`);
+			} catch {
+				content = "<unreadable>";
+			}
+			h.update(f + "\0");
+			h.update(content);
+			h.update("\0");
+			now.set(f, createHash("sha256").update(content).digest("hex").slice(0, 16));
+		}
+		const files: Record<string, string | null> = {};
+		for (const [f, v] of now) if (lastFiles.get(f) !== v) files[f] = v;
+		for (const f of lastFiles.keys()) if (!now.has(f)) files[f] = null;
+		lastFiles = now;
+		return { tree: h.digest("hex").slice(0, 16), files };
+	} catch {
+		return {};
+	}
+}
+
 export default function (pi: ExtensionAPI) {
 	let awaitingFirstToken = false;
 	let lastSystem = "";
@@ -41,6 +86,7 @@ export default function (pi: ExtensionAPI) {
 	let requests = 0;
 
 	pi.on("session_start", async (event, ctx) => {
+		cwd = ctx.cwd;
 		write("session_start", {
 			reason: (event as { reason?: string }).reason,
 			sessionId: ctx.sessionManager.getSessionId(),
@@ -73,7 +119,7 @@ export default function (pi: ExtensionAPI) {
 	});
 	pi.on("message_end", async (event) => write("message_end", { message: event.message }));
 	pi.on("tool_execution_start", async (event) =>
-		write("tool_execution_start", { toolCallId: event.toolCallId, toolName: event.toolName, args: event.args }));
+		write("tool_execution_start", { toolCallId: event.toolCallId, toolName: event.toolName, args: event.args, ...snapshot() }));
 	pi.on("tool_execution_end", async (event) =>
 		write("tool_execution_end", {
 			toolCallId: event.toolCallId,
@@ -81,6 +127,7 @@ export default function (pi: ExtensionAPI) {
 			result: event.result,
 			isError: event.isError,
 			durationMs: (event as { durationMs?: number }).durationMs,
+			...snapshot(),
 		}));
 	pi.on("session_compact", async (event) => write("session_compact", { event: event as unknown as Record<string, unknown> }));
 	pi.on("ui_prompt_start", async (event) =>

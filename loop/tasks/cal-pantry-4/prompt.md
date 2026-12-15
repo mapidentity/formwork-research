@@ -1,0 +1,1 @@
+The kitchen screen (/screen) says flour lasts 0 days. We have 5 kg and use about a kilo a day, so it should say 5: the number should be how many whole days until we run out, at the usual daily use. The other items look off the same way.
