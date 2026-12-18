@@ -292,7 +292,7 @@ Nothing below starts before the owner authorizes the confirmatory execution sepa
 
 1. **The owner's decisions:**
    - O10 resolved (ISOLATION.md §10.2), and `watch_check.py agent160 2000` succeeds;
-   - the isolation residuals accepted (ISOLATION.md §8.3–§8.4);
+   - the isolation residuals accepted (ISOLATION.md §11, which summarises §8.3–§8.4);
    - the protocol, SAP and coding methodology inspected and approved (O9);
    - the remaining decisions R1–R6 and R10 (DECISIONS.md).
 2. **parens-to-production revalidated** on the final apparatus:
@@ -324,11 +324,13 @@ Nothing below starts before the owner authorizes the confirmatory execution sepa
    - the scripted model stopped;
    - the model proxy started and answering;
    - no other workload, validation or authoring session running;
-   - the editor session detached if the owner so decides (R4).
+   - unnecessary editor services detached where practical (R4, adopted 2026-12-15): the owner
+     closes editor windows attached to this container for the batch. It is not required; what
+     stays visible is listed in ISOLATION.md §11.
 
 ### 7.3 Execution (one to two days)
 
-- **The launcher.** One neutral launcher (`bb /root/r/<name>.clj`, root's, mode 700) runs:
+- **The launcher.** One neutral launcher (`bb <experimenter-dir>/<name>.clj`, root's, mode 700) runs:
 
   ```
   loopbench.run exp --exp <name> --tasks <the 32 ids> --arms A,B,C,D --reps 3 --seed <MANIFEST seed> --budget 423

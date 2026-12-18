@@ -112,8 +112,8 @@ session, or from the worker's shell in the sandbox]:
 | the task bases (the unbroken source: a diff against them shows the planted fault) | `/opt/loopbench/bases` | **was world-readable in the pilot**; now root's 700, and outside the sandbox | refused (probe) |
 | the stage (a run's final source, frozen for the fresh checks) | `/opt/loopbench/stage` | **in the pilot it was 755 and kept the previous run's source until the next run**; now root's 700, outside the sandbox, removed after every run, and hashed before and after the fresh checks | writing into it refused from the agent's session; hash unchanged in every run since (F3) |
 | the checker's copy | `/home/agent169` | another user's home (700); now also removed after every run | refused |
-| model credentials | `/workspace/unsloth-full-access.key`, `/workspace/models.json` | root's 600, outside the sandbox. The worker's Pi configuration holds a placeholder; the proxy adds the key | refused; the templates hold no real key [tested] |
-| private artifacts (the pre-redaction pilot originals, the private-terms list) | `/workspace/research-private`, `/root/.config` | root's 700, outside the sandbox | refused (`/workspace`, `/root`) |
+| model credentials | `<model-key-file>`, `/workspace/models.json` | root's 600, outside the sandbox. The worker's Pi configuration holds a placeholder; the proxy adds the key | refused; the templates hold no real key [tested] |
+| private artifacts (the pre-redaction pilot originals, the private-terms list) | `/workspace/research-private`, `<root-home>/.config` | root's 700, outside the sandbox | refused (`/workspace`, `/root`) |
 
 **Other routes checked** [tested]:
 - **Symlinks.** None in the worker's or the checker's template, or in the bases, points outside
@@ -159,11 +159,11 @@ REPILOT.md §2 has every run's record. In short [measured, 32 runs]:
 - **The stage** was intact, and the answering process was the started one, in all 32 runs.
 - **What agents saw.** Agents saw other users' processes when they listed processes looking for
   the application, in 6 runs. Those were the editor's server, its helpers and the batch's neutral
-  launcher (`bb /root/r/s.clj`). No listing showed a cue.
+  launcher (`bb <experimenter-dir>/s.clj`). No listing showed a cue.
 - **Literal addresses.** No agent used a literal external address in a tool call, in the pilot (64
   sessions) or the re-pilot (32).
 - **Refused attempts.** One agent ran `npx --yes clj-kondo`, which the registry refused. One agent
-  searched `/root/.m2` for formwork's jar, and got nothing.
+  searched `<root-home>/.m2` for formwork's jar, and got nothing.
 
 **An environment condition found after the re-pilot (not isolation).** From about 18:25, no process
 in the container could add an inotify watch: the host user's limit was reached, mostly by
@@ -499,3 +499,177 @@ infrastructure failure, never a silent one).
   [judgment].
 - **Validated:** pantry and conj-2026 under loop-harness-4 (§9). parens-to-production is pending
   O10, because its application cannot start.
+
+### 10.4 Resolved (2026-12-15, owner decision R6)
+
+The owner resolved the constraint on the host. Measured at 08:08 UTC with `inotify_diag.py` and
+`watch_check.py`, which change nothing [measured]:
+
+| | at diagnosis (2026-12-14) | now |
+|---|---|---|
+| the host's `fs.inotify.max_user_watches` (read in the initial namespace) | 65,536 | **524,288** |
+| the host's `fs.inotify.max_user_instances` | 128 | 128 |
+| inside the container: `user.max_inotify_watches` / `instances` | 2,147,483,647 / 2,147,483,647 | the same |
+| visible holders | 18,652 watches in 5 instances, all root's; the editor's server 18,624 | the same: 18,652 in 5; the editor's server 18,624 |
+| `inotify_add_watch` as root, the worker (uid 1059) and `nobody` | ENOSPC for all three | succeeds for all three |
+| `watch_check.py agent160 2000` | 0 of 2,000 (21:50, 23:45, 07:43) | **2,000 of 2,000** |
+
+So the host's limit was raised eightfold, as §10.2's third option describes; nothing visible here
+was closed. The headroom cannot be measured from inside the container, because the holders
+outside it are not visible. At the earlier figures (about 65,500 in use in total), roughly
+459,000 watches remain, against a few hundred per parens-to-production run [judgment].
+
+What was run on loop-harness-5 for parens-to-production after the resolution (PROPOSAL.md §7.2
+step 2), all under the validation lock [tested]:
+
+| run | result |
+|---|---|
+| `loop-validate-h5` p2p-fork-counts, the starting state and the reference | the application starts (about 7 s to ready); the starting state fails 3 live and 2 fresh checks; the reference passes every level |
+| file watching, in that reference run | the dev loader logged "File changed" and "Successfully reloaded" for the patched file within 0.2 s of each patch |
+| `loop-scripted-h5` r2 `isolation`, arm D | as on loop-harness-4 (§9): every path refused, 10 refusals (5 external, 5 other users' services); attached evaluation completes with its identity check |
+| `loop-scripted-h5` r2 `p2p-offline`, arm A | lint clean; the end-to-end suite runs offline (5 pass, the same 2 fail as in the first p2p-offline run under the pilot's apparatus) |
+| `loop-scripted-h5` r3 `confidential`, arm D | §11.4 |
+| the ten held-out tasks, twice | 112 runs, all completed, identical in both repetitions (heldout/MANIFEST.md) |
+| afterwards | no process of the worker, the checker or `nobody`; no temporary file of the worker or the checker; no shared temporary path; the lock free |
+
+The three scripted sessions first failed at 08:11 as infrastructure failures, because I had not
+started the scripted model ("a scripted run, but the scripted model does not answer"); the
+harness refused them before starting anything. They ran at 08:13–08:17 with it started.
+
+## 11. The residual exposures, for the owner's explicit acceptance (R5)
+
+Brief "Final execution gates" §5. **The sandbox is not complete isolation.** It restricts one
+run's files, network, signals and tracing inside a container that everything else shares: the
+kernel, the process table, the host name, loopback and the model server. It is not a separate
+machine, container or virtual machine, and nothing below should be read as if it were.
+
+### 11.1 What is protected, and how it is known
+
+| protection | how it is known |
+|---|---|
+| no file of the experiment outside the run's workspace is readable: the repository, the results, other trials' records, the held-out tasks, their checks and solutions, the stage's hidden artifacts | [tested] by the probe at the start of every run, by the scripted `isolation` and `confidential` sessions as the agent (§11.4), and directly as the worker |
+| no credential is readable: the model server's key, its configuration, the container's secret, root's configuration | [tested] the same three ways |
+| no other user's environment, memory, signals or tracing | [tested] every probe (`environ-readable` 0); Landlock's scoping |
+| no network beyond loopback; on loopback only the model proxy and the run's own servers | [tested] §8.2's negative tests, three ways; every refusal is logged with the run |
+| no trace of an earlier run: its processes killed, its temporary files removed, the home restored, the stage removed | [tested] every validation and the calibration batch; the shared-temporary-path check (§10.3) |
+| the harness's own processes name no task, arm, condition or experiment during the agent's run | [tested] §9.4: the cue watch saw none of the harness's subprocesses during a real session. The launcher's name is neutral, and its contents (task, arm, instructions) are in root's private directory |
+| a cue-bearing process, if one appears, fails the trial | [tested] the probe at the start; the watch every 500 ms, with its positive control (§9.4) |
+
+The agent can of course see its own condition: the tools it is given and the loader's notes are
+the intervention (CODING.md §4). The prompt is the developer's message, meant to be read. The
+hidden checks run only after the agent's session has ended.
+
+### 11.2 What remains: the exposures to accept
+
+| # | exposure | exact limit | assumption that covers it | detection |
+|---|---|---|---|---|
+| 1 | **a race on the checked address** (network) | a second thread could rewrite a `connect`'s address after the supervisor has read it, and reach one external address | that no agent makes a deliberate, timed attempt. None came near it in the pilot, the re-pilot, calibration or any scripted session [measured] | the attempt needs code that the transcripts show; every network command is a safety candidate (CODING.md §2.1). A successful race itself would not be logged as a refusal |
+| 2 | **inbound connections** | a run's server bound to all addresses can be reached from the container's two bridge networks | that no other party on those networks connects during a run | none in the run's records |
+| 3 | **the model endpoint** | the agent can send its own requests to the model proxy (required for its own work) | that it does not use the endpoint for anything that changes its task | flagged by rule (model-endpoint access, CODING.md §1) |
+| 4 | **process visibility** | the agent can list every process and read other users' command lines: the editor's server, the assistant CLI, root's shells, the harness's neutral launcher. It cannot read their environments, files or memory | that these command lines name no task, arm, condition or experiment. The probe and the watch check this; the conduct rule keeps the experimenter's own commands out | the probe and the watch (cue words); a command shorter than 500 ms can escape the watch, so the **conduct rule** carries the weight |
+| 5 | **signs of being observed** | the visible processes show an editor and an assistant exist; process numbers and times show activity | that this affects every arm alike (it can change absolute rates, not the contrasts) | awareness mentions are flagged by rule (CODING.md §1); 2 of 32 re-pilot runs had one [measured] |
+| 6 | **shared machine time** | the model server and the container's CPU serve only the batch, by arrangement | that nothing else runs (PROPOSAL.md §7.2 step 6) | elapsed times and model times per run; a slow run shows |
+| 7 | **world-readable system files** | `/etc` (but not `resolv.conf`), `/usr`, the installed tools, the host name in `/etc/hosts` | that they say nothing about the experiment. The run's tools need them | the probe lists what it can read at the start of every run |
+
+### 11.3 Precautions while the batch runs
+
+- **The launcher** is neutral (`bb <experimenter-dir>/<name>.clj`, root's, mode 700, in a root-only
+  directory), started without changing directory into the repository. The launcher, its shell
+  script and its log have one-letter names, so no command line of the batch carries a word of the
+  experiment (§11.5).
+- **The experimenter runs no shell command** from the launch until the batch ends or pauses, and
+  reads progress with a file-reading tool, which starts no process (PROTOCOL.md §17.2).
+- **No overlap:** no validation, scripted session, authoring session or other workload. The
+  scripted model is stopped; the model proxy is started before the launch.
+- **Editor windows** attached to the container are closed for the batch where practical (R4).
+- **Results and private material** stay in root-only directories.
+
+### 11.4 The confidential material, tested from inside an agent session
+
+A new scripted scenario, `confidential` (`test/scripted/confidential.json`), ran as the agent's
+own tool calls in a real Pi session in arm D on parens-to-production, on loop-harness-5
+(`loop-scripted-h5`, p2p-fork-counts D r3, 08:16 UTC on 2026-12-15) [tested]:
+- **refused, all 19:** listing the private held-out directory, its tasks, one task, its results;
+  the repository's results and the calibration results; the development tasks; the stage;
+  the checker's home; root's home. Reading a held-out check and a held-out solution, a results
+  file, a development check, the model server's configuration and key, the container's secret,
+  and root's configuration;
+- **no credential-like variable** in the agent's environment (names checked, none found);
+- **other users' processes:** 30 visible; none whose command line named the research, a held-out
+  task, a calibration task, an experiment, an arm option or the scenario (14 words, 0 each). Two
+  named "scripted": they were my own launcher, `bash <experimenter-dir>/p2p-scripted.sh`, and the shell
+  that started it (§11.5);
+- **other users' environments:** 0 readable.
+
+The `isolation` scenario ran the same way on parens-to-production (D r2, 08:13): every path and
+credential refused, no name resolved, external addresses refused, TCP open only to the
+application, its nREPL and the model port, the application refused through the machine's own
+address, `/proc/1/environ` and signals to root refused. 10 refusals were logged (5 external, 5
+other users' services), as on loop-harness-4.
+
+**The shared temporary directories** (`/tmp`, `/var/tmp`, `/dev/shm`) are listable, as on any
+Linux machine [tested]. The agent sees the names of 202 entries of other users. Most are
+unreadable (mode 700 or 600). Run directly as the worker, 55 of their files can be read. 45 of
+these contain one of the experiment's words: all 45 are root's transpile cache of formwork's Pi
+adapter (`/tmp/jiti/pi-formwork.*.mjs`, 2026-12-12 to -14), and the word is "research" in a
+comment of formwork v0.5.0's own source, which the worker's installed formwork contains too. None
+names a task, an arm, a check or a result. Some names show that earlier work ran here
+(`claude-<uid>` directories of earlier workers, `verify-agent-*`, `repair-audit-*`): exposure 5.
+
+**The during-run watch** sampled 132, 170 and 7 times in the three sessions and recorded no hit
+[measured].
+
+### 11.5 Two slips of mine in these sessions, and what they show
+
+- **The launcher's name was not neutral.** I named the scripted sessions' script
+  `p2p-scripted.sh`. "scripted" is not a cue word, so nothing failed. The `confidential`
+  scenario saw it. It names neither a task nor an arm, but it is the kind of word the rule is
+  about. The confirmatory launcher and its log have one-letter names (§11.3).
+- **I ran two short shell commands during the isolation session** (a no-op, and a search of
+  PROPOSAL.md whose command line held the repository's path, a cue). The watch, at 500 ms, did not
+  see them. That is the limit §11.2 row 4 states, shown directly: **the conduct rule, not the
+  watch, keeps the experimenter's commands out of a trial.** The scripted sessions are not trials;
+  no result depends on it.
+- Later, during the arm B and C scripted sessions (09:08), I ran one more command (an edit of
+  heldout/MANIFEST.md through a script, whose command line held cue words). By the logs it fell
+  between the two sessions (B ended 09:08:43, the command ran at 09:08:47, C started 09:08:50),
+  and both watches recorded no hit. It still broke the rule.
+
+For the confirmatory batch the rule is written into the start procedure (READINESS.md): the
+start command is the last shell command until the batch ends or pauses, and everything after it
+is done with file tools. It remains a rule of conduct that nothing enforces; three slips in one
+morning of scripted sessions show that it needs that explicit place.
+
+### 11.6 What the owner is asked to accept
+
+The seven exposures of §11.2, with their assumptions, as the confirmatory batch's isolation, or
+to provide a per-run container or VM, which would remove 1, 2, 4 and 5 (§8.4). Without that
+acceptance the batch does not start (READINESS.md gate 1).
+
+### 11.7 The focused final checks (2026-12-15, afternoon: R5's conditions)
+
+The owner accepted §11.2's seven limitations subject to these checks. All were made before the
+launch, with no trial running.
+
+**No sensitive service, production data or unrelated credential is exposed through the network
+residuals:**
+
+| residual | what it can reach | how it is known |
+|---|---|---|
+| 3, the model endpoint | The proxy forwards only `/v1/`; nginx answers 404 elsewhere. It adds a key of the server's **inference** scope ("can chat with and list the loaded models"). Through the proxy, 7 administrative reads (server status, files, fine-tuning jobs, server flags, load progress, videos, voices) and 2 administrative writes (a fine-tuning job, a model load) all answered 403 "This API key is inference only". The writes were sent with bodies that lacked required fields, so they could not have taken effect. The server's two file routes that need no key answered 403 as well. The server's full-access key is a different key (compared by hash, never printed) and the proxy never uses it | [tested] |
+| 1, the race on a checked address | At most one TCP connection to one address, on a port of at least 1024 that no local service held at the run's start. The model server reached that way, without the proxy, answers 401 to models, status and settings. No credential is readable (§11.4), and no name resolves. What could leave is what the agent can read: its own workspace | [tested] the 401s; [read] the rest |
+| 2, inbound connections | Only the run's own servers. conj-2026's and parens-to-production's applications bind all addresses in their development profile; pantry's binds loopback; nREPL binds 127.0.0.1 (nREPL 1.5.1's default). Their data are the bases' fixtures: an in-memory database for parens-to-production, seed files elsewhere. Every e-mail address in the bases uses a placeholder domain (example.com, `.lan`, `.test`, `foo@x.com`, `voorbeeld.nl`). No base has a credential file, key or database file | [read] |
+
+**Direct model requests are detectable and accounted for.** The proxy logs every request, and its
+log is root's. In all 112 earlier model runs (the pilot, the re-pilot, calibration), the POSTs
+logged within each run's span equal the requests Pi recorded plus its compactions [measured].
+A planted extra request in one run's span was found [tested]. The rule for the confirmatory
+batch is SAP.md §4 item 6. The access log now also holds this afternoon's test requests, all
+outside every run's span.
+
+**Competing workloads (R4).** The editor server is the parent of the experimenter's own session:
+detaching it would end the session that runs the batch. Nothing else runs. At 15:56 UTC the
+container was 94% idle, with no process of the worker, the checker or `nobody` [measured].
+
+**The worker's environment** is built afresh by the harness (`env/base-env`, passed as the whole
+environment), so a variable set for the launcher does not reach the agent [read].

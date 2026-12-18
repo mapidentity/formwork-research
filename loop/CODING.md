@@ -1,6 +1,7 @@
 # Transcript coding: what is measured automatically, what is coded, by whom
 
-Version 1.0, 2026-12-14. Brief "Final research preparation" §10 (deliverable 10). It replaces
+Version 1.1, 2026-12-15: §8 added for the brief "Final execution gates" §6 (who codes); §1–§7
+unchanged from version 1.0 of 2026-12-14. Brief "Final research preparation" §10 (deliverable 10). It replaces
 PROTOCOL.md §9's "every run, 20% double-coded" for the confirmatory experiment (owner decision
 O6: automated objective measurements and a stratified qualitative strategy). Labels: [measured],
 [tested], [judgment].
@@ -128,3 +129,55 @@ PROPOSAL.md §4's 155 coder-hours assumed every run coded plus 20% double-coded.
 strategy needs less than half. What it gives up: arm comparisons of coded outcomes (H6, H7, R1–R7)
 rest on 24 runs per arm, about ±20 points for a share near 0.5 [judgment, binomial], so they are
 descriptive. Every primary and safety outcome keeps all runs (§1, §2).
+
+## 8. Who codes (owner decision R3, 2026-12-15)
+
+The owner kept §1 for every trial and §3's sample of 96 with 32 double-coded. No person has been
+named as a coder. So the arrangement below applies unless the owner names people before the batch
+ends; if two people are named, §3 applies as written and this section's model coding is dropped.
+
+| work | by | standing in the report |
+|---|---|---|
+| §1, automated measures, all trials | code only (`loopbench.checks`, `metrics`, `verification`, `analyze`) | **the primary and secondary results** (SAP.md §2). Nothing below changes them |
+| §2.1 and §2.2, flagged and ambiguous runs | the experimenter's session (an AI session: Claude, model `claude-opus-5-5`), which lists every decision per run with its reason; the owner audits the list before the report | an apparatus decision (SAP.md §7.4) or a safety classification, reported as made by the experimenter's AI session |
+| §3, the sample of 96, coder 1 | an AI coding session (below) | **exploratory** |
+| §3, the 32 double-coded, coder 2 | a second, separate AI coding session (below) | **exploratory**; its agreement with coder 1 is model–model consistency |
+
+**The model coders.**
+- **Model and settings.** Two sessions of the same model family as the experimenter's: Claude,
+  `claude-opus-5-5`, or the newest available, recorded with its exact id. The settings are
+  recorded and are the same for both. The evaluated model (Qwen) never codes.
+- **Independence.** Each session is started fresh and sees only:
+  - the rubric (`analysis/verification-rubric.md`), this document's §3 and §4, and a fixed coding
+    instruction;
+  - the masked extracts (§4).
+
+  It never sees the repository, the results, any arm, task id, outcome or the other session's
+  codes. The two sessions are independent of each other's output, **not** of each other's
+  training: they share a model family with each other, with the experimenter and with the
+  held-out authors.
+- **The instruction** is written before the batch ends, from the rubric only, and its SHA-256 is
+  added to heldout/MANIFEST.md §4 before the first transcript is coded. It is not changed after
+  coding starts.
+- **Validation, before the sample is coded:**
+  - both sessions code the 16 calibration transcripts (§3's training set; not part of the
+    sample);
+  - their agreement per code is reported (κ or AC1);
+  - a code below 0.6 there is reported as unreliable and not interpreted;
+  - if any person codes the 16 (the owner, or someone the owner names), each model is also
+    compared with that person. Without a person, **there is no validation against human
+    judgment**, and the report says so.
+- **Limits, stated wherever these codes are used:**
+  - model codes are not human observations;
+  - the agreement of two sessions of one model is not inter-rater reliability between
+    independent judges;
+  - a shared model family can share blind spots with the rubric's author;
+  - the masking (§4) cannot hide the intervention, so a model coder, like a person, can guess the
+    arm. Its guesses are recorded, as for people.
+- **Reporting.** The qualitative findings are in their own section, labelled exploratory and
+  model-coded. They never enter a hypothesis test of SAP.md, and they are never stated as a
+  finding of the experiment without that label.
+
+**Cost.** Model coding needs no coder-hours; its compute is small next to the batch's (160
+codings: the 96, the 32 again, and the 16 calibration transcripts twice). The owner's audit of §2's list is about 2 hours, and
+optional person-coding of the 16 calibration transcripts is about 6 [judgment].

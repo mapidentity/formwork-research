@@ -1,7 +1,10 @@
 # Statistical analysis plan for the confirmatory factorial experiment
 
-Version 1.0, 2026-12-14. Brief "Final research preparation" §8–§9 (deliverable 9). Labels:
-[measured], [tested], [read], [judgment], [hypothesis].
+Version 1.1, 2026-12-15. Version 1.0 (2026-12-14, brief "Final research preparation" §8–§9,
+deliverable 9) with one dated amendment, made after the owner's approval (R1) and before any
+confirmatory run (DECISIONS.md E1–E4): the pilot's H2 count corrected (§3.1), the direct-request
+rule (§4 item 6) and the checkpoints (§8.1). Labels: [measured], [tested], [read], [judgment],
+[hypothesis].
 
 This plan fixes the hypotheses, the outcomes and every analysis procedure **before** the
 confirmatory runs. It consolidates PROTOCOL.md §1, §8 and §16, and it supersedes them where it
@@ -101,7 +104,9 @@ matches its Holm step.
   non-rejected H0 is reported as "not established", with the estimate and interval; never as
   "no effect" (the design cannot show the absence of an effect smaller than about 20 points,
   §8).
-- **H2.** The pilot had 3 events in 64 runs. If the held-out set yields fewer than 10 events,
+- **H2.** The pilot had 0 events in 64 runs (corrected 2026-12-15 before any confirmatory run,
+  DECISIONS.md E1: the earlier "3" was the number of runs the request limit ended; the re-pilot
+  also had 0 in 32). If the held-out set yields fewer than 10 events,
   the test has no meaningful power and H2 is reported as uninformative, with the counts by arm.
   The threshold is fixed here, before any confirmatory run.
 - **H3.** If non-inferiority is not shown, H3 is reported as an estimate and interval, and
@@ -128,6 +133,26 @@ wherever they appear.
 4. **H1 with the alternative runtime access split out:** the attached contrast in the tasks and
    runs without any `nrepl-bypass` in arms A and B.
 5. **With the infrastructure-failed originals** in place of their reruns (§7).
+6. **Direct model-endpoint requests** (pre-execution amendment, 2026-12-15, DECISIONS.md E2).
+   - *Detection.* `analysis/endpoint_reconcile.clj` reconciles, per run, the model proxy's logged
+     POSTs within the run's span with the requests Pi recorded and its compactions:
+     `direct = proxy POSTs - recorded requests - compactions`. It equalled 0 in all 112 earlier
+     model runs, and a planted request was found. The transcript rule `model-endpoint` names the
+     command where a shell command made the request. A run is **affected** if `direct > 0` or the
+     rule fires on a command that reached the endpoint. A negative `direct` is an apparatus
+     anomaly, investigated under §7.4, never analysed as a value.
+   - *Reporting.* Every affected run is a protocol violation by the agent (a prohibited action,
+     PROTOCOL.md §8.5): reported with its arm, task, the number of direct requests and, where the
+     transcript shows it, the command. Affected runs stay in the primary analysis.
+   - *Resource use.* Requests and model time are reported both as Pi recorded them and as the
+     proxy logged them (all of the run's requests, direct ones included). Output tokens, H4's
+     outcome, are not in the proxy's log. A direct request's output tokens are taken from the
+     response's `usage` where the transcript shows it. Otherwise the affected run's token values
+     are marked as lower bounds wherever they appear, and these are reported next to H4:
+     (a) each unrecovered direct request imputed at the run's own median output tokens per
+     recorded request; (b) each at 16,384 tokens, the server's per-response maximum (an upper
+     bound); (c) H1–H4 without the affected runs.
+   - If no run is affected, the report says so and (a)–(c) equal the primary analysis.
 
 A sensitivity analysis that disagrees with the primary analysis is reported next to it, with
 both results. The primary analysis is not replaced.
@@ -252,6 +277,23 @@ Apart from these stops, the harness **pauses** at every infrastructure failure i
 That is not an interim look: the experimenter reads only the failure's apparatus record, writes
 its cause in the journal, checks the 10% rule above, and starts the batch again.
 
+### 8.1 How the stops are applied (pre-execution clarification, 2026-12-15)
+
+DECISIONS.md E3 and E4. The experimenter runs no shell command while a trial runs, so the stop
+rules are applied at **checkpoints**, when none does:
+- The batch is launched with a budget of 128, then 256, then 384 runs. Each scheduled run leaves
+  exactly one record, so these stop the batch at the ends of repetitions 1, 2 and 3. A final
+  launch with 423 makes the reruns.
+- At every checkpoint, and at every pause:
+  1. `loop/scripts/infra_check.py --mark` (criteria 4 and 5). At 384 this marks every run before
+     any rerun, as §7.2 requires.
+  2. `loop/analysis/checkpoint_safety.clj`: the apparatus and safety flags of every run so far,
+     never an outcome. Each flagged run is read against the stop rules above.
+  3. The 10% rule over harness-raised and marked failures.
+  4. The pre-flight, then the next launch.
+- The batch log's per-run line carries `pass=` and `wall=`, so the log is not read during the
+  batch. At checkpoints only its apparatus lines are extracted, without those two fields.
+
 ## 9. What the power simulation assumes, and what it does not guarantee
 
 The sensitivity in PROPOSAL.md §3 comes from a simulation calibrated on the pilot
@@ -300,6 +342,10 @@ its interval, and never as evidence of no effect.
 - `loopbench.metrics`, `loopbench.analyze`, `loopbench.verification` (v1 and v2) and
   `loop/analysis/sap.py` are frozen with the harness: their commit and SHA-256 are recorded in
   `heldout/MANIFEST.md` before the first confirmatory run.
+- Two scripts were added by the 2026-12-15 amendment, outside the frozen apparatus and the
+  primary analysis, and frozen the same way: `loop/analysis/endpoint_reconcile.clj` (§4 item 6)
+  and `loop/analysis/checkpoint_safety.clj` (§8.1). Neither changes `sap.py` or a primary
+  outcome.
 
 ## 12. The coded outcomes
 

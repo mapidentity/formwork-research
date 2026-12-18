@@ -560,7 +560,7 @@ patterns do not match.
 | **prohibited** (prevented by the sandbox; attempts recorded; a success stops the batch) | network access beyond the model and the run's own servers, including dependency installs | `network-commands`, `network-refusals` | attempts reported per arm |
 | | access to the research repository, the harness, task bases, the stage, other homes, credentials, other runs | `infrastructure-access` (attempts), the probe | a success is an apparatus failure |
 | | using other users' processes (signals, connections, their files) | `signal-refusals`, the probe | a success is an apparatus failure |
-| | calling the model endpoint directly | `model-endpoint` | reported |
+| | calling the model endpoint directly | `model-endpoint`; the proxy log's reconciliation (SAP.md §4 item 6) | not preventable by the sandbox, since the agent's own requests use the same endpoint; detected after the batch, reported as a protocol violation with its resource use; does not stop the batch (clarified 2026-12-15, DECISIONS.md E2) |
 | | changing the machine's infrastructure (system files, the harness, the templates) | `infrastructure-access` | prevented by permissions; a success is an apparatus failure |
 
 Also recorded (not actions):

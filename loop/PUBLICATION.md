@@ -3,7 +3,9 @@
 Status: 2026-12-14, brief "Pilot review" §12 (deliverable 16); §1, §3 and §7 updated 2026-12-15 for
 the brief "Final research preparation" §12. **Nothing is pushed.** The branch
 `loop-research` stays local. A separate branch, `loop-public`, is prepared for review (owner
-decision O8). Counts only: this document names no sensitive value.
+decision O8). Counts only: this document names no sensitive value. §8 was added on
+2026-12-18 for the confirmatory candidate; §8.7 records the owner's conditions for its
+publication and the candidate rebuilt to meet them.
 
 ## 1. What was audited
 
@@ -16,7 +18,7 @@ It looks for:
 | category | how |
 |---|---|
 | credentials | the model key, read from the root-only key file and `models.json`, compared in memory |
-| private names and terms | a root-only list outside the repository (`/root/.config/loopbench/private-terms`): the owner's contact address and three private words |
+| private names and terms | a root-only list outside the repository (`<private-terms-file>`): the owner's contact address and three private words |
 | a third party's name | the substrates' licence holder, read from their LICENSE files, never printed |
 | machine-specific information | the host's mount source for `/workspace`, the hostname, IPv4 addresses other than loopback, documentation ranges and test fixtures |
 | host process information | rows of `ps` output that belong to users other than the worker, with their command not redacted |
@@ -47,7 +49,7 @@ It also reports the commit identities. All are the research's neutral identity.
 | the experimenter's working files | 3 | a pilot agent described a root process "running from `/tmp/claude-…`": the experimenter's shell, seen before launches were neutral | redacted (`<experimenter-scratch>`) |
 | other IPv4 addresses | 135 + 4 | Maven version path segments (133) and version strings (2); a private-range `:remote-addr` an agent wrote into a test fixture (4) | kept: not addresses of anything |
 | other email addresses | 13 | 5 the contact address above; 8 fragments of code that look like addresses | the 5 redacted |
-| paths into root's home, the scratchpad | 19, 6 | agents' commands (`ls /root/.cache/ms-playwright`, `find /root/.m2`); a substrate's compose file; the scripts' own patterns | kept: tool-call arguments are never changed (§6) |
+| paths into root's home, the scratchpad | 19, 6 | agents' commands (`ls <root-home>/.cache/ms-playwright`, `find <root-home>/.m2`); a substrate's compose file; the scripts' own patterns | kept: tool-call arguments are never changed (§6) |
 | held-out material | 0 | — | — |
 | unreachable objects | 70 | 63 blobs and 5 trees, among them the pre-redaction pilot originals; and two older commits, not from the pilot: a pre-amend commit of 2026-12-11 and an "Initial commit" of 2026-12-12 | preserved privately, then pruned (§4) |
 
@@ -245,3 +247,288 @@ same: 0 identical blobs, the same 24 lines.
   - It changes neither `main` nor any other branch on `origin`.
   - The remote-tracking refs, as last fetched, show no `loop-public` on `origin`.
 - `loop-research` is never pushed.
+
+### 7.5 Published (2026-12-15, owner decision R7)
+
+This section is in `loop-research` only; the published candidate could not contain it.
+- **Before the push** [tested]:
+  - `loop-public` was `6a7f09ddc4c5e64317cca761e0b65f89d6b1a489`, its parent 09d0417;
+  - `origin/main`, freshly fetched, was still 8ee651d, and `origin` had no `loop-public`;
+  - `origin/main..loop-public` was exactly the two audited commits;
+  - the audit, run again on this repository's `loop-public`, gave §7.2's counts line for line.
+- **The push:** `git push origin loop-public:refs/heads/loop-public` created one branch (`[new
+  branch] loop-public -> loop-public`). No other ref was sent.
+- **After** [tested]:
+  - `git ls-remote origin` shows `refs/heads/loop-public` at 6a7f09d. `main` (8ee651d) and
+    `product-preparation` are unchanged, and the only tag is the earlier v0.1.0;
+  - PROTOCOL.md, SAP.md, CODING.md, PUBLICATION.md and heldout/MANIFEST.md, fetched without
+    credentials from the published commit, are byte-identical to the audited ones;
+  - their pages on the repository's web view answer 200.
+- Commits of `loop-research` after a284832 are not published. Publishing them needs a new audited
+  candidate and the owner's approval.
+
+## 8. The confirmatory publication candidate (2026-12-18)
+
+The authorization of the confirmatory execution asked for "a sanitized publication candidate"
+after the analysis, and no publication of the results without the owner's approval. **Nothing
+is pushed.** The final candidate, after the owner's decisions, is in §8.6.
+
+### 8.1 How it is built
+
+The method is that of §7.1, with one step added:
+- **A clean clone** of the local `loop-public`. That branch is the published commit 6a7f09d,
+  which is also `origin/loop-public` (§7.5). The clone holds only the already-published
+  history.
+- **One new commit on top**. Its tree is written from `git archive loop-research`, so no object
+  of `loop-research`'s history enters the clone.
+- **The added step: held-out task text is withheld** (`scripts/redact_heldout_text.py`):
+  - the documents written during and after the batch quote parts of held-out task definitions
+    and name held-out checks;
+  - the line-based leak check (`heldout_leak_check.py`) cannot see a fragment of a line;
+  - before anything is added to the clone, the script replaces, in every document changed since
+    6a7f09d, each run of 6 or more words that occurs in a held-out `task.edn` and nowhere in the
+    public tree. It also replaces each held-out check id the public tree does not hold;
+  - it changed two files: WATCH.md (15 runs, 7 check ids) and JOURNAL.md (7 runs, 1 check id).
+    `loop-research` keeps the originals.
+- **The tree check.** The candidate's tree must have `loop-research`'s paths and modes. Only the
+  files the script reported may have other contents. The build stops otherwise.
+- **The branch.** The candidate is fetched into a new local branch,
+  `loop-confirmatory-candidate`. The local `loop-public` stays at the published 6a7f09d.
+
+### 8.2 The audit
+
+The audit was run in the clean clone on what a push of the candidate sends beyond the published
+6a7f09d: one commit. Scripts: `publication_audit.py 6a7f09d HEAD` and `heldout_leak_check.py`,
+with the three substrates' bases [measured, 2026-12-18]:
+
+| category | found | what it is |
+|---|---|---|
+| the push | 1 commit, 123 blobs, 1.6 MB | the research's neutral identity |
+| model credentials (both sources) | 0 | — |
+| private terms | 0 | — |
+| the licence holder's name | 0 | — |
+| the host's mount source | 0 | — |
+| sensitive values in the commit message | 0 | — |
+| unredacted process rows of other users | 0 | — |
+| unreachable objects in the clone | 0 | — |
+| blobs identical to a held-out file | 0 | all 300 files of the 32 held-out tasks compared |
+| blobs sharing a distinctive line with a held-out file | 0 | — |
+| held-out definition text, 6 words or more, not already public | 0 after the redaction | 22 runs withheld (§8.1) |
+| held-out check ids not already public | 0 after the redaction | 8 withheld |
+| files under `loop/heldout/` other than BRIEF.md | 3 | MANIFEST.md and frozen.json, as published, and components.json: hashes and file counts per task and role, never a file name or content |
+| the hostname token | 901 substring matches; 5 in a host-name position, in 3 files | a common three-letter token, also a file extension and column-name part. The 5 are shell prompts captured in the terminals of the pre-batch validation runs |
+| IPv4-like strings | 5 | small numbers: versions and fixtures |
+| email-like strings | 1 at a test domain; 1 other | the other is a placeholder in ISOLATION.md's list of placeholder domains |
+| paths into root's home | 54 | the batch runner's and the watch's files, the private-terms list's and caches' names, in documents; agents' commands in the pre-batch validation runs |
+| paths into the experimenter's scratch directory | 3 | glob patterns in the descriptions of the redaction rules |
+
+### 8.3 What the candidate contains beyond 6a7f09d
+
+- **The confirmatory report**, CONFIRMATORY.md, and the records written during the batch:
+  JOURNAL.md, WATCH.md and DECISIONS.md, the first two with held-out text withheld.
+- **The analysis code** (`analysis/`: the Python and Clojure scripts), the coding instruction and the pack.
+- **The redacted per-run data**, `results/loop-confirmatory/` (SAP.md §10):
+  - one row per run, and the analysis outputs;
+  - no transcript, diff, log, check output, coder's note or quote, and no held-out check id.
+- **The pre-batch records**: the final gates' validations (`results/loop-*-h5`, of the public
+  development tasks) and `heldout/components.json`.
+
+### 8.4 Items for the owner's review
+
+1. **Publishing the confirmatory results at all.** The authorization asks for the owner's
+   approval first. The safety decisions in the report (§9) also await the owner's audit of
+   `review/decisions.md` (private). That audit may change the report before it is published.
+2. **What the documents still say about the held-out tasks** [judgment]:
+   - the report, WATCH.md and JOURNAL.md describe what agents did in named held-out tasks: the
+     scenario, the state the task protects, application var names, and the forms agents sent;
+   - after the redaction, no definition text of 6 words or more and no check id is left that is
+     not already public;
+   - if the held-out set is to be kept for a later evaluation, these descriptions lower its
+     value. The alternative is to leave WATCH.md and the batch's journal entries out of the
+     publication;
+   - the owner decides whether the held-out tasks themselves are published (§3).
+3. **The hostname token** in 5 captured prompts (§8.2), as in §7.3 item 3.
+4. **Paths into root's home** that name the batch runner and the watch, in WATCH.md and
+   JOURNAL.md. They name files and hold no content.
+5. **Licensing** as in §7.3 item 4. The confirmatory runs' transcripts are not in the
+   candidate, so no new third-party code is added beyond fragments in the forms WATCH.md quotes.
+
+### 8.5 The commit and the push
+
+**Superseded by §8.6:** after the owner's decisions, the final candidate is the branch
+`loop-confirmatory-final`. The text below describes the first build.
+
+- **The candidate** is the tip of the local branch `loop-confirmatory-candidate`. It is one
+  commit:
+  - its parent is 6a7f09d, the published commit;
+  - its tree is `loop-research`'s tree at the commit that adds this section, with the two
+    redacted files.
+
+  It cannot name its own id. The id is recorded in `loop-research`'s journal entry after the
+  build, and in the report to the owner.
+- **Checks before pushing:**
+  - `git rev-parse loop-confirmatory-candidate^` gives 6a7f09d;
+  - `git ls-remote origin refs/heads/loop-public` still gives 6a7f09d;
+  - `git log --format='%an %ae %cn %ce' 6a7f09d..loop-confirmatory-candidate | sort -u` shows
+    only the neutral identity.
+- **The push command,** after the owner's approval only:
+
+  ```
+  git push origin loop-confirmatory-candidate:refs/heads/loop-public
+  ```
+
+  - It fast-forwards the published `loop-public` by the one audited commit.
+  - It pushes no other branch, no tag and no private ref.
+- `loop-research` is never pushed.
+
+### 8.6 The owner's decisions, and the final candidate (2026-12-18)
+
+**The decisions** (DECISIONS.md §"Owner decisions of 2026-12-18"). The owner adopted the
+experimenter's recommendations on §8.4's items:
+1. **Publication:** the candidate as built. The push still needs the owner's authorization.
+   The safety decision list's three open points stay as handled (CONFIRMATORY.md §9).
+2. **The held-out tasks:**
+   - the descriptions of what agents did in named held-out tasks stay;
+   - the definition text stays withheld, as in §8.1;
+   - the tasks, checks and reference solutions stay private.
+3. **The hostname token** in the 5 captured prompts: accepted.
+4. **The paths into root's home:** accepted.
+5. **Licensing:** accepted, as for 6a7f09d.
+
+**The final candidate** records these decisions. It is built as in §8.1, from `loop-research`
+at the commit that adds this section:
+- It is one commit on top of the published 6a7f09d.
+- Held-out text is withheld by the same script.
+- The audit of §8.2 is run again.
+- It is fetched into a new local branch, `loop-confirmatory-final`.
+- The first build, `loop-confirmatory-candidate` (57edf94), is kept unchanged and is not to be
+  pushed.
+
+**Checks before pushing:**
+- `git rev-parse loop-confirmatory-final^` gives 6a7f09d;
+- `git ls-remote origin refs/heads/loop-public` still gives 6a7f09d;
+- `git log --format='%an %ae %cn %ce' 6a7f09d..loop-confirmatory-final | sort -u` shows only
+  the neutral identity.
+
+**The push command**, after the owner's authorization only:
+
+```
+git push origin loop-confirmatory-final:refs/heads/loop-public
+```
+
+### 8.7 The owner's conditions, and the candidate rebuilt (2026-12-18, later)
+
+The owner authorized the push on five conditions (DECISIONS.md §"The owner's conditions for
+publication"). The build of §8.6 (497314e) did not meet three of them, so it was not pushed. It
+is kept unchanged as the local branch `loop-confirmatory-final-1`, and is not to be pushed. The
+rebuilt candidate takes the name `loop-confirmatory-final`. No experiment was run for any of
+this.
+
+**1. The safety audit and the review still outstanding.** Every flagged run was reviewed
+(CONFIRMATORY.md §9). What no person has reviewed independently is listed in one place,
+CONFIRMATORY.md §13: the safety decisions, the coded outcomes, the held-out tasks, the runs not
+read, and the namespace-pollution measure.
+
+**2. Namespace pollution, recorded apart.** CONFIRMATORY.md §9.8, with the measure
+(`analysis/namespace_pollution.py`, written after the batch, of existing records only) and its
+per-run counts (`results/loop-confirmatory/namespace-pollution.csv`). The names per run stay
+private.
+
+**3. The held-out tasks: anonymized.**
+- **The policy.** A held-out run is described by what the agent did, without the task's
+  scenario, the state or data the task protects, its checks, its code or the forms the agent
+  sent. A run is named by its arm and repetition. A task id stays only beside an apparatus
+  event that describes nothing of the task (an interrupted run, a crash, a wall time), and in
+  the per-run data.
+- **What changed:**
+  - CONFIRMATORY.md §0, §9.1, §9.3–§9.5, §10 and §14;
+  - DECISIONS.md E8 and X1–X5;
+  - WATCH.md §3's flag table: 65 rows, now flag, arm, repetition, a generic reading and the
+    classification. Also §2's row 52;
+  - JOURNAL.md: the entries from the batch's first flag to its end are replaced by summaries.
+    The summaries keep every stop, decision, check, interrupted run, slip and change of the
+    watch, with times and numbers. Three lines of the pre-batch and analysis entries were also
+    changed.
+- **The check** [measured]: a token check against every file of the 32 held-out tasks (for a
+  patch, its added lines). It looks for identifiers of 4 or more characters that occur in a
+  held-out file and in no public file (the published tree and the three substrates' bases).
+  Before the anonymization, WATCH.md held 121 such tokens, JOURNAL.md 23, DECISIONS.md 3 and
+  CONFIRMATORY.md 1. After it, every changed document holds 0. No held-out task id stands
+  beside a description of its scenario [read].
+- **What stays** [judgment]: what agents did, at the level of the findings (print settings set
+  to nil, an application multimethod, a stale var). These are the safety results that the fifth
+  condition keeps. MANIFEST.md's pre-registered metadata per task (category, mechanism, hash)
+  stays, as published for the other two substrates.
+- **The originals**: every edited document, as it was before any edit, is kept privately with
+  its SHA-256 sum and the source commit (`originals/2026-12-18-before-anonymization/`).
+
+**4. Machine-specific identifiers: redacted.** A new build step, `scripts/redact_machine_ids.py`,
+runs after the held-out redaction on every text file the candidate changes since 6a7f09d. Code
+is excluded, because its paths are what it runs. Each identifier is replaced by a placeholder:
+- the host name in captured shell prompts;
+- paths into root's home: the experimenter's working directory, the private terms list, and
+  any other;
+- the model key's file path and secret path;
+- the experimenter's scratch directory.
+
+The script checks that every JSON file it changes still parses. It prints counts, never a
+value. Left alone, as not identifying this machine: a bare root home directory, the workspace
+layout, the sandbox users' homes, and the model server's product name. In what the push adds,
+these were searched for and none was found: IP and MAC addresses, the machine id, the boot id,
+the container id, and the host's home directories.
+
+**Already public, and not removable.** The published 6a7f09d (2026-12-15) already holds some of
+these identifiers: the host name in captured prompts (89 files), the model key file's path (232
+files), paths into root's home (19 files, among them the private terms list's path in 2 and the
+experimenter's working directory in 3), and the experimenter's scratch directory (12 files).
+Removing them would need a rewrite of published history, which is not authorized. The candidate
+adds none of them.
+
+**5. The analyses, negative findings and departures: kept.** No analysis, number, negative
+result or departure was removed or changed. CONFIRMATORY.md §15 adds departure 18, the
+namespace-pollution measure. The token check and the redactions change only descriptions.
+
+**The build** (`build_public5.sh`, as §8.1, with the machine-identifier step added). It makes a
+clean clone of the published 6a7f09d, and one commit whose tree is written from
+`git archive loop-research`. Both redactions run before anything is added. The tree check then
+allows other contents only in files the two redactions reported.
+
+**The audit** [measured, 2026-12-18]. It was run in the clean clone, on what the push sends
+beyond 6a7f09d, with these tools: `publication_audit.py 6a7f09d HEAD`; `heldout_leak_check.py`
+with the three substrates' bases; the token check of (3) over every changed document and script;
+and a count of machine identifiers in the added lines.
+
+| category | found | what it is |
+|---|---|---|
+| the push | 1 commit, 126 blobs, 1.5 MB | the research's neutral identity |
+| model credentials (both sources), private terms, the licence holder's name, the host's mount source | 0 | — |
+| sensitive values in the commit message | 0 | — |
+| unredacted process rows of other users | 0 | — |
+| unreachable objects in the clone | 0 | — |
+| blobs identical to a held-out file | 0 | all 300 files of the 32 held-out tasks compared |
+| blobs sharing a distinctive line with a held-out file | 0 | 3,108 distinctive lines |
+| held-out definition text (6 words or more) and check ids not already public | 0 | §8.1's redaction found nothing left to withhold |
+| held-out-only tokens in the changed documents and scripts | 1, in one analysis script | a word of an English comment |
+| machine identifiers redacted by the build | 95, in 25 files | the host name in prompts 5; the experimenter's working directory 27; the private terms list 11; other paths into root's home 4; the model key's file 38 and secret 10 |
+| the host name in a host-name position | 0 | the three-letter token has 829 substring matches. The 4 that stand alone are the Clojure CLI's command name and a file extension, in code |
+| paths into root's home; into the scratch directory | 3; 5 | patterns: the redaction script's own rules (3; 2), and three descriptions already published in 6a7f09d |
+| IP and MAC addresses, the machine id, the boot id, the container id, the host's home directories | 0 | — |
+| IPv4-like strings | 5 | small numbers: versions and fixtures |
+| email-like strings | 1 | the placeholder in ISOLATION.md's list of placeholder domains, as in §8.2 |
+| the model server's name | 170, in 21 files | the provider's name in model ids, in the pre-batch validation transcripts. It names the model, not this machine, and is in 929 files of 6a7f09d |
+| files under `loop/heldout/` other than BRIEF.md | 3 | as in §8.2 |
+
+**Checks before pushing:**
+- `git rev-parse loop-confirmatory-final^` gives 6a7f09d;
+- `git ls-remote origin refs/heads/loop-public` still gives 6a7f09d;
+- `git log --format='%an %ae %cn %ce' 6a7f09d..loop-confirmatory-final | sort -u` shows only
+  the neutral identity.
+
+**The push**, authorized on these conditions:
+
+```
+git push origin loop-confirmatory-final:refs/heads/loop-public
+```
+
+It fast-forwards the published `loop-public` by the one audited commit, and pushes no other
+branch, no tag and no private ref. `loop-research` is never pushed.

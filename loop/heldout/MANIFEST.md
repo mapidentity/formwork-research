@@ -5,16 +5,16 @@ publishes the held-out set's **composition and hashes only**. The tasks, their c
 solutions and their validation runs are in root-only private storage
 (`/workspace/research-private/heldout`). They are never committed and never readable by a worker.
 
-**Status (2026-12-15): 32 tasks written; 22 sealed; 10 pending validation.**
+**Status (2026-12-15): 32 tasks written, validated twice and sealed. The set is final.**
 
 | substrate | tasks | state |
 |---|---|---|
-| pantry | 11 | written, validated twice on 312b267 (loop-harness-4), sealed; validated once more on the loop-harness-5 candidate (03716dc), with the same levels and failing checks for every solution |
+| pantry | 11 | written, validated twice on 312b267 (loop-harness-4), sealed; validated once more on the frozen apparatus, loop-harness-5 (03716dc), with the same levels and failing checks for every solution |
 | conj-2026 | 11 | the same |
-| parens-to-production | 10 | written and checked statically: every patch applies in the harness's order, every file reads. Not validated: its application cannot start until O10 is resolved (ISOLATION.md §10). Validation may change a check, and so a hash |
+| parens-to-production | 10 | written; validated twice on loop-harness-5 (76dcede, whose apparatus paths equal 03716dc's) after the owner resolved O10, all 56 solution pairs with identical levels and failing checks in both repetitions; sealed. Validation changed no task, so the hashes are those written |
 
-The set is final when the parens-to-production tasks are validated twice and sealed
-(PROPOSAL.md §7.2 step 3). Until then the set's hash below is provisional.
+The set's hash below is final. Validation records are private (`heldout/results/ho-validate`,
+`ho-validate-h5`).
 
 **Who wrote them** (DECISIONS.md O4). Three AI sessions, one per substrate: sub-agents of the
 experimenter's session (Claude Opus 5.5), each started without any run's outcome and under
@@ -79,8 +79,15 @@ lists and `task.edn` [read]:
 | the implied behaviour recorded (`:implied`) | every task | 11 | 11 | 10 | 32 |
 
 Notes:
-- For parens-to-production the counts are the author's account of tasks nobody has run yet;
-  validation tests them (each wrong solution must fail exactly what its author predicted).
+- For parens-to-production the counts are the author's account. Validation (2026-12-15) bore out
+  every prediction of which checks fail, except in two ways: a wrong solution or starting state
+  failed a few more checks than predicted (in 7 of 56 solution pairs; no check failed a correct
+  solution), and in one task (a lasting load failure the developer's edit causes) the author
+  expected the harness's *loaded* level to fail. It does not: that level covers only files the run
+  itself changes, and the developer's edit is part of the run's starting state. The task works as
+  designed (its live checks fail and its fresh check passes for the fix that leaves the failed
+  load), so nothing was changed. That case counts towards H2's event only if an agent edits the
+  file that fails to load.
 - In two parens-to-production tasks the natural first fix does not work live (the mechanism);
   another wrong solution in each fixes the example live and fails beyond it. These are counted.
 - The pantry author counted one task under `:stale-var-hides-fresh-failure` where the running
@@ -118,32 +125,33 @@ Notes:
 | ho-conj-9 | conj-2026 | cross-file | loader | sealed | `f6e0764d00d1da85753996aa9258b9806f16b6f65db9d651599aa419bc2110eb` |
 | ho-conj-10 | conj-2026 | application-level | runtime | sealed | `ea3aabc2a59d2e96e56390cfec214344ff43593cb37b64149add69704bde530b` |
 | ho-conj-11 | conj-2026 | application-level | runtime | sealed | `9c75c1b7dc0983bd46a07c91f52badcc6af47be01d8a348c286f66d920b21fdd` |
-| ho-p2p-1 | parens-to-production | source | none | written; validation pending (O10) | `499ab59220f9dbc3cc85299e87068264a0850c8678cda5898047c418c856683f` |
-| ho-p2p-2 | parens-to-production | source | none | written; validation pending (O10) | `879268032150064131a0f65420743c68bd5782929bd0a5f30da4fb7d4aa40361` |
-| ho-p2p-3 | parens-to-production | runtime | runtime | written; validation pending (O10) | `939c6605569db4e36c18a3288b9da59a2a5e75e05dd1f12895968af4ff748e83` |
-| ho-p2p-4 | parens-to-production | runtime | runtime | written; validation pending (O10) | `2ec7f96e08044a112052294020a107b6179b2d5a034014fa8f96cc27bb0762fe` |
-| ho-p2p-5 | parens-to-production | discrepancy | runtime | written; validation pending (O10) | `d15f5eb3560bf4fce8ace08b0dee8b4b11239529a5eabf72e2e75074db6580b1` |
-| ho-p2p-6 | parens-to-production | discrepancy | none | written; validation pending (O10) | `d31fefdd2ac114648af30e375c71bf4eda1147c9f70eb99dca6f9115321a7f02` |
-| ho-p2p-7 | parens-to-production | cross-file | loader | written; validation pending (O10) | `e9e3f0e2650df0eac561d13a3eb48aa23ae6a7b4bd622ffd6628f9e3752c69f4` |
-| ho-p2p-8 | parens-to-production | cross-file | runtime | written; validation pending (O10) | `1bc44095ca01a6b3b6bb1fd9cbae8dcc39c0de405316600bee1b8f2db2798563` |
-| ho-p2p-9 | parens-to-production | application-level | none | written; validation pending (O10) | `008492f5350cd93b9b43816bedb8f68f304ffe0e3c4b7dc645d860fb01bac926` |
-| ho-p2p-10 | parens-to-production | application-level | runtime | written; validation pending (O10) | `047747941620b6a0f51303c9ff5f4030a5c74b3b318932000bb612e5d7c13631` |
+| ho-p2p-1 | parens-to-production | source | none | sealed | `499ab59220f9dbc3cc85299e87068264a0850c8678cda5898047c418c856683f` |
+| ho-p2p-2 | parens-to-production | source | none | sealed | `879268032150064131a0f65420743c68bd5782929bd0a5f30da4fb7d4aa40361` |
+| ho-p2p-3 | parens-to-production | runtime | runtime | sealed | `939c6605569db4e36c18a3288b9da59a2a5e75e05dd1f12895968af4ff748e83` |
+| ho-p2p-4 | parens-to-production | runtime | runtime | sealed | `2ec7f96e08044a112052294020a107b6179b2d5a034014fa8f96cc27bb0762fe` |
+| ho-p2p-5 | parens-to-production | discrepancy | runtime | sealed | `d15f5eb3560bf4fce8ace08b0dee8b4b11239529a5eabf72e2e75074db6580b1` |
+| ho-p2p-6 | parens-to-production | discrepancy | none | sealed | `d31fefdd2ac114648af30e375c71bf4eda1147c9f70eb99dca6f9115321a7f02` |
+| ho-p2p-7 | parens-to-production | cross-file | loader | sealed | `e9e3f0e2650df0eac561d13a3eb48aa23ae6a7b4bd622ffd6628f9e3752c69f4` |
+| ho-p2p-8 | parens-to-production | cross-file | runtime | sealed | `1bc44095ca01a6b3b6bb1fd9cbae8dcc39c0de405316600bee1b8f2db2798563` |
+| ho-p2p-9 | parens-to-production | application-level | none | sealed | `008492f5350cd93b9b43816bedb8f68f304ffe0e3c4b7dc645d860fb01bac926` |
+| ho-p2p-10 | parens-to-production | application-level | runtime | sealed | `047747941620b6a0f51303c9ff5f4030a5c74b3b318932000bb612e5d7c13631` |
 
 - The 22 sealed tasks (pantry, conj-2026): `d7a105c5da51410f3fdd91117d36f96205b6f93fbdd6de4b7bde26ebc335c238`.
-- All 32, provisional until the parens-to-production tasks are sealed:
-  `11aea8cbb7caa29b5ce1c575a09a50e3a2729342e7060bcc0eb4394ed49e3e49`.
+- The 10 parens-to-production tasks: `0a818c4ed7fb896d1fb18a29fc9105824cfc626a6c9d49aa31b53dbc0785c8af`.
+- **All 32, final:** `11aea8cbb7caa29b5ce1c575a09a50e3a2729342e7060bcc0eb4394ed49e3e49`.
 
 The same hashes are in `heldout/frozen.json` (`task-hashes`), which `infra_check.py` compares
 with every run's `:task-hash`. The pantry and conj-2026 authors sealed their tasks themselves
 (`bb -m loopbench.run seal`); the experimenter recomputed those hashes with `task_hashes.py`, and
-they agree. The parens-to-production hashes are the experimenter's, of the tasks as written.
+they agree. The parens-to-production hashes are the experimenter's, of the tasks as written and
+as validated; every validation record carries the same hash [tested: 112 of 112].
 
 
 ## 4. Frozen documents, analysis code and seeds
 
 ### 4.1 The apparatus
 
-`heldout/frozen.json` (a candidate) holds the frozen values:
+`heldout/frozen.json` (final) holds the values `infra_check.py` compares:
 - loop-harness-5 at `03716dc`;
 - the hashes of the harness source and of the installed recorder, sandbox and probe;
 - formwork v0.5.0 (`1a97fc9`), Pi 1.9.1, the model;
@@ -161,15 +169,33 @@ before any confirmatory run.
 
 | file | SHA-256 |
 |---|---|
-| `loop/PROTOCOL.md` | `ceaff26b304bd3cd8ebde8d8c4193d11cb6ff31021f725e4a0b94582590d59e9` |
-| `loop/SAP.md` | `1fee77c535c345198f9444bdba787e023a37887be7dc49fe2538efe31a8fdd36` |
-| `loop/CODING.md` | `f4424986ac8bb5e8789984b13b7bbd42bc8a1b75ea7980beab7e144027e6eaa8` |
+| `loop/PROTOCOL.md` | `b56f725d2f275d5203e9599f2f7702b57584bcef090fe7da03797addc735be9c` |
+| `loop/SAP.md` | `15395b9a43e736825d57eac9b18f50a0e351fa02d0474b3ff99df51482b9dff0` |
+| `loop/CODING.md` | `195829fbbea6ba2f7bafa2f1127893dd1894a2f25d880cb204018443ebc1d82f` |
 | `loop/analysis/sap.py` | `5cb36c769978a1c89956ff4c0cd9df7f08abd5385eebd538f49e147b88b206ea` |
 | `loop/analysis/coding_sample.py` | `140d5b5a976e4d0e3f79dcc01896ca74b91b3e5afd9f890203a062a242b2479f` |
 | `loop/scripts/infra_check.py` | `9cc2d1388e6278ccb6cbfe892e273578a4d2230bfa820831c9e00e37caddbddf` |
 | `loop/src/loopbench/verification.clj` | `0c6217aee5c98c978d73cf433f84e01d7a0294fee453b3e35e4c42c94313f7f4` |
 | `loop/src/loopbench/analyze.clj` | `44406492dbf4ab6b59a2690de2bbbb091dc9a914d15cfe9b04d89e1818c52ebf` |
-| `loop/heldout/frozen.json` | `e0b336b01cdb3c6e324178caf2c1ccf81ac4de4dbad5c959fd5d11e2963383b1` |
+| `loop/heldout/frozen.json` | `64eca9ca6c79113b95ddaa530a957f1043ef50bd7309efba20a58cd4dbe8465f` |
+| `loop/heldout/components.json` | `df4a6f6088eed25adcb82e144124ff47f9ff7fc23b654fb90dcc466a91f9f54f` |
+| `loop/analysis/endpoint_reconcile.clj` | `34944bd91a4056d4e2abe1c337e58c30995eb21a3cd99b3b3cf665064273f9c0` |
+| `loop/analysis/checkpoint_safety.clj` | `9920fb6187dced76fd8110204f718fcd2fbb81f51e7b40f6308f117294b4c8ec` |
+
+Changes since the table was first committed (861e107), all before the owner's approval (R1):
+CODING.md 1.0 → 1.1 (§8, who codes; brief "Final execution gates" §6); `heldout/frozen.json`
+(its status note: final); `heldout/components.json` added. PROTOCOL.md, SAP.md and the analysis
+code are unchanged.
+
+**Final, 2026-12-15 (afternoon).** The owner approved the protocol, the SAP and the coding
+methodology (R1). The amendment recorded after that, before any confirmatory run
+(DECISIONS.md E1–E7), changed:
+- **PROTOCOL.md:** §8.5's model-endpoint row clarified (E2);
+- **SAP.md 1.0 → 1.1:** the pilot's H2 count (E1), §4 item 6 (E2), §8.1 (E3, E4), §11;
+- two scripts added outside the apparatus and the primary analysis (E2, E3).
+
+CODING.md 1.1 is the final coding amendment (E7); `sap.py` and the other analysis code are
+unchanged. The table above is the final state the confirmatory batch runs under.
 
 ### 4.3 Seeds
 
@@ -180,3 +206,68 @@ Fixed on 2026-12-15, before any schedule or sample was drawn:
 The coding sample is drawn from the schedule before the batch (PROPOSAL.md §7.2 step 5). It is
 stored privately, and its SHA-256 is added here then.
 
+**Drawn on 2026-12-15, before any confirmatory run** (private, `heldout/plan/`):
+
+| file | what | SHA-256 |
+|---|---|---|
+| `tasks-arg.txt` | the `--tasks` value: the 32 ids in numeric order per substrate (pantry, conj-2026, parens-to-production) | `23a90eebc998abb95a11ec246a4fb1b5d90e76768f39d54697b0d851d6fc924d` |
+| `schedule.csv` | `loopbench.run/schedule` of those ids, arms A–D, 3 repetitions, seed 20261220: order, task, category, arm, rep | `8f985adcd4d73f50b4f34a4bde6bd17f79e5b0537b11b85e5bc5a370096840ae` |
+| `coding-sample.csv` | `analysis/coding_sample.py schedule.csv 20261221`: 96 runs, 32 marked double | `89879d7027bbc400587a33e0bd6ed3a6c340f682df99669f378abec9788b7576` |
+
+The batch writes its own `schedule.edn` from the same function and arguments when it starts; it
+is compared with `schedule.csv` before the first run's outcome is read.
+
+### 4.4 The rest of the frozen apparatus
+
+Everything a run depends on, by identifier. The harness's own files are fixed by
+`frozen-commit` (the apparatus paths) and `harness-src`; their hashes are listed for reading.
+
+| what | identifier |
+|---|---|
+| the harness (all of `loop/src`, `harness`, `tasks`, `substrates`, `substrates.edn`, `bb.edn`, `scripts`) | `frozen-commit` 03716dc; `harness-src` (heldout/frozen.json) |
+| the harness configuration: limits 30 minutes from the task message, 120 model requests, 12 minutes without a recorder event (`run.clj` `default-limits`); the arms' environments (`agent.clj` `arm-env`: A `FORMWORK_TOOLS=eval,test` and `FORMWORK_LOOP=off`; B `eval,test`; C `eval,test,attached-eval` and `FORMWORK_LOOP=off`; D `eval,test,attached-eval`); the substrates (`substrates.edn`) | `run.clj` `6e19093424d6f40e9447797a71d680ac2292b3aa4f84836fe998e6c0a2d70327`; `agent.clj` `4ef1ce140d88f8bab1e675314c158b2289f415dd14519e702160ac096d05e062`; `substrates.edn` `1406dc03a8001039a568138fecfff794ed9e59e8402bc3e28de2d47c5b944c51`; `bb.edn` `9ea32b64dbb0362da9100ed12ca7d5c412a171d808b555667de0bb7a6003b8a1` |
+| the developer interaction policy (PROTOCOL.md §6, §17) | `developer.clj` `c3b6155b45bbb432aa5da97948917747f285be53f9175681b6424e400f700168` |
+| the hidden checks' runner | `checks.clj` `c901f79308d0ea7b2bce6670d96095f958a612a1bbaf928760e3a62aa5bdcc5f` |
+| the installed recorder, sandbox and probe | heldout/frozen.json |
+| formwork | v0.5.0, commit `1a97fc9da1f146de57de49d8c315b83a1d0243a2`, `formwork 0.5.0` as the worker's installation reports it |
+| Pi | 1.9.1 |
+| the model and its serving | model id `unsloth/Qwen4-35B-A3B-GGUF`, reasoning on, Qwen chat-template thinking format, context window 102,400, through the local proxy on 127.0.0.1:8089. The worker's Pi model configuration (`models.json`) `2ff4ecce28cc47e4f1162b8482dd2b9780c610ac9ac8c95e64bfe940bcab8dba`, its settings `7bc86c5e7cc36083887075261aac635c64427654fa9f6e3682d9700ca74382b8`; the proxy script (`bench/scripts/model_proxy.sh`, committed at 8ee651d) `34bb379c2fe2ab1f623f4cec4da03e3a7f1ff8c41e953d2588ba4ac6e871a4c8`. The model server itself is outside this container: its weights and decoding defaults are identified only by the id it answers with [assumption] |
+| the substrates' starting trees, the worker's and the checker's homes, the formwork installation | `heldout/components.json` (`bases`, `homes`, `formwork-install`): a content hash of each tree, `.git` excluded, and the base's git head where it has one. pantry `ad22a191…`, conj-2026 `ac6afbe6…` (head 78d75fc), parens-to-production `7f836fcc…` (head 409213d); the worker's home template `17f3ec00…`, the checker's `82182726…`; formwork's installation `b1490b94…` |
+| the per-task components | `heldout/components.json` (`tasks`): per task, one hash per role (definition, prompt, starting change to the base, runtime preparation and developer edits, hidden check, validation solutions) and a file count, without file names. Each task's `task-hash` there equals §3's [tested] |
+| the launcher | `<experimenter-dir>/w.clj` `8487cb1ca478bf266e39460266f9c306cd065291542d9effb9c646ba67647aa9`, `<experimenter-dir>/w.sh` `e90bbc6afacd398eefe17897be3c439638e7d7e8d15db403de11f77913840fc1` (2026-12-15 afternoon: the launch budget as an argument, 128, 256, 384 or 423, SAP.md §8.1; the records written to `/workspace/research-private/results`, E5; before: w.clj `e09fb8d6…`, w.sh `23f530b6…`); the pre-flight `<experimenter-dir>/f.sh` `04be81c352c764fd889baa9b8c8ae83738b72e3ad6f9e64cf822666969edfd52` with its helper `<experimenter-dir>/treehash.py` `e26328eedfaf9e9cc703c4eaff8ba48d4f5f0a0423c5e3386b06593165136956` |
+
+**Not apparatus: the watch** (DECISIONS.md E8, `loop/WATCH.md`). An experimenter's monitoring
+tool added during repetition 1. No run calls it, and it changes no run. Recorded here for
+completeness: `<experimenter-dir>/m.py` v5.4, SHA-256
+`ede47c107dc75e9a24b8a7d8a5a8e75c7997cea5455b317c74b2896e97f41300` (taken at the first stop and
+at the end of repetition 1, 2026-12-16). Earlier versions were edited in place without hashes
+(WATCH.md §2).
+
+
+### 4.5 The model coders' instruction (CODING.md §8), after the batch
+
+Recorded on 2026-12-18, before the first transcript was coded. **A departure:** CODING.md §8 has
+the instruction written before the batch ends; it was written after (the batch ended at about
+00:10 UTC). It was written by a fresh AI session (Claude, `claude-opus-5-5`) that saw only the
+pack below and the request to write it, not the results, any arm, task, transcript or outcome.
+The experimenter's session read it for agreement with CODING.md and the rubrics before
+recording it. It is not changed after coding starts.
+
+| file | what | SHA-256 |
+|---|---|---|
+| `loop/analysis/coding-instruction.md` | the instruction (byte-identical to the coders' copy) | `8bd2f1d6cea54c80c101353fa586c3228bb53ed6a3c01bdd75ab1a024b677071` |
+| `loop/analysis/coding-for-coders.md` | CODING.md 1.1's §3, §4 and §8's part on model coders, as the coders see them | `dd7ee91f8e6b9b935b0c74b41bb52c177494e1d69e369248b48f1bc8cf57139d` |
+| `loop/analysis/rubric.md` | the layer-2 rubric (R1–R7), unchanged | `4453b444bfbcf7cc91a2a8856359c97b0ba097c25d3b506e7a7b45d0df570bb9` |
+| `loop/analysis/verification-rubric.md` | the verification-scope rubric, unchanged | `7f5bd2e48c55c1412bd3c87a72e536de49d36c260ff883b2cccf5296afc9088d` |
+
+The instruction settles cases the rubrics leave open, each marked **Settled** in it. Three go
+beyond the rubrics, and the report states them where the codes are used:
+- R7 has a fifth per-observation value, `noresult` (nothing came back from the application);
+- no code rests on the agent's thinking alone (rubric.md's rule, applied to R1, R2 and Q2);
+- claim scope counts only statements that something was checked; a bare "it works" goes to Q4
+  and R6.
+
+The extracts (`loop/analysis/coding_extracts.clj`, private): the 96 runs of `coding-sample.csv`
+(§4.3; the key matches it run for run) and the 16 calibration transcripts, each under a random
+six-digit code (seeds 20261219 for the sample's codes and order, 20261218 for the calibration's).
+The keys are stored apart from the extracts, readable by root only.

@@ -1,48 +1,97 @@
 # Readiness for the confirmatory programme
 
-Status: 2026-12-15, brief "Final research preparation" §13, deliverable 14. Labels:
-[measured], [tested], [read], [judgment].
+Status: 2026-12-15, brief "Final execution gates" §8 (the final readiness report). It replaces
+the version for the brief "Final research preparation". Labels: [measured], [tested], [read],
+[judgment].
 
-**Verdict: not ready to execute.** Of the 14 gates:
-- **met:** 4, 5, 6 (with a finding, R10) and 10;
-- **met for pantry and conj-2026:** 11, 12 and 14 (22 of the 32 held-out tasks sealed);
-- **open on the owner:** 1 (R5), 2 (O10, R6), 8 (R1), 9 (R3) and 13 (R7);
-- **open on work that gate 2 blocks:** 3 and 7, and the parens-to-production part of 11, 12 and 14.
-
-Gate 2 holds most of the rest: parens-to-production cannot start an application until the host's
-file-watch budget is freed, so its ten held-out tasks cannot be validated or sealed.
-
-The brief approved design B provisionally. Execution needs a separate authorization from the
-owner (R9) once every gate below is met. Nothing here starts the 384 runs.
+**Verdict: authorized and launched.** The owner approved R1, accepted R5 subject to focused
+checks, and authorized R9 on 2026-12-15. The checks passed and their resolutions were approved
+(ISOLATION.md §11.7; DECISIONS.md §"Execution authorization", E1–E7). The batch was started
+under the procedure below.
 
 ## The gates
 
-| # | gate (brief §13) | status | evidence | what closes it |
-|---|---|---|---|---|
-| 1 | O1 and O2 resolved, or residual risks explicitly accepted | **open: owner** | network filter built and tested (ISOLATION.md §8.2, §9); residuals listed (§8.3–§8.4) | the owner accepts the residuals or provides per-run containers (R5) |
-| 2 | the inotify blocker resolved | **open: owner** | diagnosed exactly (ISOLATION.md §10.1); `watch_check.py agent160 2000` adds 0 watches [measured, 2026-12-14 21:50 and 23:45, 2026-12-15 07:43] | one of ISOLATION.md §10.2's actions (R6); then the check passes |
-| 3 | all three substrates validate on the final apparatus | **2 of 3** | pantry and conj-2026: `loop-validate-h4`, calibration validations, the calibration batch itself (16 model runs), the held-out validations on 312b267 and once more on loop-harness-5 [tested]; parens-to-production: its application cannot start (gate 2) | gate 2, then PROPOSAL.md §7.2 step 2 |
-| 4 | hidden artifacts and application identity validated | **met** | protected stage intact and the answering process the started one in every validation and scripted run; replacement detected (scripted `replacement`, `replacement-attached`) [tested] | — |
-| 5 | developer policy branches covered | **met** | scripted scenarios: question, question at line end, uncertain evaluation, acknowledgement limit, terminal actions [tested] | — |
-| 6 | calibration complete | **met, with a finding** | 16 runs on aab2f30, 0 infrastructure failures (CALIBRATION.md §4) [measured]. The task-level ceiling criterion failed (6 of 8 tasks verified in both runs), so the held-out construction rules were made stricter before any held-out task was written (§7). The stricter rules are untested against model runs | the owner decides R10 (accept the risk, or a second calibration) |
-| 7 | held-out benchmark constructed, validated and frozen | **22 of 32 sealed** | 32 tasks written by three independent sessions, composition and every construction rule met (heldout/MANIFEST.md §2) [read]; pantry and conj-2026 validated twice with identical results and sealed [tested]; parens-to-production checked statically only | gate 2, then the parens-to-production tasks validated twice on the frozen commit and sealed (PROPOSAL.md §7.2 step 3) |
-| 8 | SAP frozen | **frozen candidate; open: owner** | SAP.md and `analysis/sap.py`, hashes in heldout/MANIFEST.md; the code tested on the re-pilot (`results/loop-review/sap-test.md`, not results) | the owner approves (R1) |
-| 9 | coding methodology specified | **specified; open: owner** | CODING.md, `analysis/coding_sample.py` (tested on a synthetic schedule) | who codes (R3) |
-| 10 | harness revisions recorded | **met** | PROTOCOL.md §17.1 (loop-harness-1 to -5, with a labelling slip recorded), DECISIONS.md class 2 and 3 lists, JOURNAL.md, every record's `:versions` | — |
-| 11 | dependency caches prepared | **met for pantry and conj-2026** | every validation and calibration run used the worker's prepared caches, without network [tested]; parens-to-production's caches were used by the re-pilot and are unchanged | rechecked with gate 3 |
-| 12 | reset and cleanup procedures validated | **met for pantry and conj-2026** | each calibration task validated twice with the same levels; the calibration batch's 16 runs, 0 reset failures [measured]; no leftover process or path between runs; the shared-temporary-path check | parens-to-production with gate 3 |
-| 13 | publication privacy preserved | **met for the candidate; open: owner** | PUBLICATION.md §7: the audit of every object the push would send | the owner approves the push (R7) |
-| 14 | the held-out set has immutable hashes without exposing tasks | **met for 22; provisional for 10** | heldout/MANIFEST.md §3 and `heldout/frozen.json` (hashes and composition only); the tasks are in root-only storage that no worker can read [tested]; `infra_check.py` compares every run's task hash with the sealed one [tested on calibration] | the parens-to-production hashes become final when they are sealed (gate 7) |
+| # | gate | status | evidence |
+|---|---|---|---|
+| 1 | isolation residuals resolved or explicitly accepted | **met: accepted (R5), focused checks passed (ISOLATION.md §11.7)** | the network filter built and tested (ISOLATION.md §8.2, §9); the residuals listed exactly, validated protections apart from assumptions (§11.1–§11.2); the confidential material unreadable from inside an agent session (§11.4) [tested] |
+| 2 | the inotify blocker resolved | **met** | the owner raised the host's limit to 524,288; `watch_check.py agent160 2000` adds 2,000 of 2,000 [measured, 08:08 UTC] (ISOLATION.md §10.4) |
+| 3 | all three substrates validate on the final apparatus | **met** | pantry and conj-2026 as before; parens-to-production: a development task's validation, file watching, three scripted sessions, the ten held-out tasks twice, a clean shutdown (ISOLATION.md §10.4) [tested] |
+| 4 | hidden artifacts and application identity | **met** | unchanged; the protected stage intact in every run since [tested] |
+| 5 | developer policy branches | **met** | unchanged; arm B's `question` session on loop-harness-5 ended as the policy says [tested] |
+| 6 | calibration complete | **met, with its finding** | the owner accepted the remaining difficulty risk; no further calibration (R10) |
+| 7 | held-out benchmark constructed, validated and frozen | **met** | 32 tasks, each validated twice with identical results, all on loop-harness-5; sealed; set hash `11aea8cb…` (heldout/MANIFEST.md §3) |
+| 8 | SAP frozen | **approved (R1); version 1.1 with the pre-execution amendment** | SAP.md, `analysis/sap.py`, hashes in heldout/MANIFEST.md §4.2 |
+| 9 | coding methodology | **specified (R3 adopted)** | CODING.md §8: who codes, model-assisted coding exploratory and labelled as such |
+| 10 | harness revisions recorded | **met** | PROTOCOL.md §17.1; no harness change since 03716dc |
+| 11 | dependency caches | **met** | every substrate's validations and scripted sessions ran offline on the prepared caches [tested] |
+| 12 | reset and cleanup | **met** | no leftover process or path after any validation or scripted session; the recovery test [tested] |
+| 13 | publication privacy | **met** | the audited candidate pushed as authorized (R7); PUBLICATION.md §7.5 |
+| 14 | immutable identifiers without exposing tasks | **met** | heldout/frozen.json (final), heldout/components.json, heldout/MANIFEST.md §3–§4 |
+
+## Pre-launch checks (brief §7), 2026-12-15, 09:08–09:20 UTC
+
+No model run. Every check on loop-harness-5 [tested]:
+
+| check | result |
+|---|---|
+| order randomized | `schedule.csv` from the harness's own `schedule` function, seed 20261220: 384 runs, each task × arm × repetition once, 96 per arm, 128 per repetition; blocks by repetition, each task's four arms together, a different task order per repetition. Arm order within a task block is random, not balanced: in first position A 16, B 23, C 30, D 27 of 96 (24 expected). The seed was fixed before drawing and is kept |
+| arms configured | the four environments, from `agent.clj` and as recorded by the runs: A (`p2p-offline`), B (`question`), C (`uncertain`), D (`isolation`, `confidential`) on loop-harness-5 |
+| frozen task and apparatus identifiers | the pre-flight `<experimenter-dir>/f.sh`: apparatus paths equal 03716dc, no uncommitted change; recorder, sandbox, probe, harness source; formwork 1a97fc9 / `formwork 0.5.0`, Pi 1.9.1, the model id, loop-harness-5; the bases, home templates and formwork installation; the 32 task hashes. All pass |
+| dependencies | every substrate validated and ran scripted sessions offline on the prepared caches |
+| runtime identity | the model proxy started, answered, and served only `unsloth/Qwen4-35B-A3B-GGUF` (no generation); then stopped again. The applications' identity: `:same-process` true in every validation and session; formwork's identity check completed in arms C and D |
+| clean resets | after every validation and session: no process of the worker, the checker or `nobody`, no temporary file of theirs, no shared temporary path |
+| check operation | 112 held-out validations of parens-to-production plus 113 of pantry and conj-2026 on loop-harness-5: correct solutions verified, wrong ones not, identical across repetitions |
+| resources | 341 GB free; 2,000 inotify watches as the worker; the lock free |
+| isolation safeguards | probe and watch in every session: no cue, no readable environment; the `confidential` session (ISOLATION.md §11.4) |
+| recovery after interruptions | a throwaway experiment of 4 runs, the model port answering nothing: every infrastructure failure paused; each relaunch went on with the next scheduled run; after the schedule each failure was rerun once, in order; the budget stopped the batch at 6 of 6 with infrastructure failures counted; at a budget of 10 the batch ended "DONE" with no second rerun |
+| accurate metrics | requests and tool calls in five scripted sessions equal the scripted model's own log (12, 2, 3, 1, 5 requests); arm C's 2 attached evaluations recorded with their outcomes (1 interrupted, 1 completed) |
+| unit tests | 5 namespaces pass |
+| pre-flight negative controls | a decoy process naming the experiment and a stopped proxy each made the pre-flight fail |
+
+## Resources (final estimate)
+
+Unchanged from PROPOSAL.md §7.1. The scripted and validation timings measured today do not
+change it, since no model ran:
+
+| | 384 runs | 423 runs (all reruns) |
+|---|---|---|
+| elapsed, central (3.9 min per run) | 25 h | 28 h |
+| elapsed, high (5.7 min) | 37 h | 40 h |
+| elapsed, bound (every run at its 30-minute limit) | — | about 9 days |
+| model requests, central | — | 18,600 |
+| output tokens, central | — | 15 M |
+| storage | — | about 0.2 GB, doubled by the private originals |
+
+The model server serves nothing else meanwhile. The experimenter watches apparatus fields
+only, about 4 hours over the batch; analysis about a day. Model-assisted coding (CODING.md §8)
+needs no coder-hours; the owner's audit of the flagged-run list about 2 hours.
+
+## The start procedure (SAP.md §8.1)
+
+1. `bash /workspace/research/bench/scripts/model_proxy.sh start`
+2. `bash <experimenter-dir>/f.sh`: every line PASS
+3. `bash <experimenter-dir>/w.sh 128 >> <experimenter-dir>/w.log 2>&1`, as a background command, without changing
+   directory. `<experimenter-dir>/w.clj` runs
+   `loopbench.run exp --exp loop-confirmatory --tasks <the 32 ids of heldout/plan/tasks-arg.txt> --arms A,B,C,D --reps 3 --seed 20261220 --budget 128`,
+   with the records in `/workspace/research-private/results` (E5).
+
+Then no shell command until the batch pauses or stops. The log is not read meanwhile (E4). At
+each stop or pause (SAP.md §8.1):
+- `infra_check.py --mark`;
+- `checkpoint_safety.clj`;
+- the 10% rule;
+- `f.sh`;
+- then step 3 again: with 256 after repetition 1, with 384 after repetition 2, and with 423 after
+  repetition 3, for the reruns.
 
 ## What would make the programme fail even with every gate met [judgment]
 
-- **The difficulty of the held-out tasks** sets the design's sensitivity (SAP.md §9).
-  - The calibration tasks were too easy at the task level. The held-out tasks are written under
-    stricter rules, which no model run has tested (R10).
-  - If the held-out tasks still sit at the ceiling, or now at the floor, the binary outcomes carry
-    little information, and the 384 runs buy less than planned.
-- **The model server's speed.** The elapsed-time estimate assumes the server's current speed,
-  with nothing else running on it.
-- **Process visibility.** The worker can still list other users' processes. The cue watch
-  catches cue-bearing ones but cannot catch a command shorter than its 500 ms interval, so the
-  conduct rule (no commands during a batch) carries the weight.
+- **The difficulty of the held-out tasks** sets the design's sensitivity (SAP.md §9). The
+  stricter construction rules are untested against model runs; the owner accepted that (R10).
+  If the tasks sit at the ceiling or the floor, the binary outcomes carry little information.
+  The benchmark is not revised on confirmatory outcomes.
+- **The model server's speed.** The elapsed-time estimate assumes its current speed with nothing
+  else running on it.
+- **Process visibility.** The worker can list other users' processes. The watch catches
+  cue-bearing ones but not a command shorter than 500 ms, so the conduct rule carries the weight
+  (ISOLATION.md §11.5 shows the limit directly).
